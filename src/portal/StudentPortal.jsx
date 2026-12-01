@@ -9,7 +9,7 @@ import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import AttendanceCalendar from "../components/AttendanceCalendar";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
-import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isItCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
@@ -149,6 +149,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [loadingScoreCardId, setLoadingScoreCardId] = useState("");
   const [submissionDraft, setSubmissionDraft] = useState(null);
   const [submissionModeByAssignment, setSubmissionModeByAssignment] = useState({});
+  const [selectedFileByAssignment, setSelectedFileByAssignment] = useState({});
   const [driveSubTab, setDriveSubTab] = useState("materials");
   const [newSubject, setNewSubject] = useState("");
   const [messageDraft, setMessageDraft] = useState("");
@@ -730,15 +731,21 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const subMode = formData.get("submission_type") || submissionModeByAssignment[assignment.id] || "file";
     const answerText = String(formData.get("answer_text") ?? "").trim();
     const linkUrl = String(formData.get("submission_link") ?? "").trim();
-    const file = formData.get("attachment");
-    const actualFile = file instanceof File && file.size > 0 ? file : null;
+    const formFile = formData.get("attachment");
+    const pickedFile = selectedFileByAssignment[assignment.id];
+    const actualFile =
+      pickedFile instanceof File && pickedFile.size > 0
+        ? pickedFile
+        : formFile instanceof File && formFile.size > 0
+        ? formFile
+        : null;
 
     if (subMode === "link" && !linkUrl) {
       setError("Please provide a valid URL link (e.g. Google Drive, GitHub repo, or external URL).");
       return;
     }
     if (subMode === "file" && !actualFile && !submissionByAssignment.get(assignment.id)?.file_path && !answerText) {
-      setError("Please attach a document (PDF, DOCX, ZIP) or write a response.");
+      setError("Please attach a document (PDF, DOCX, ZIP, image) or write a response.");
       return;
     }
     if (actualFile && actualFile.size > MAX_FILE_SIZE) {
@@ -750,21 +757,31 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setError("");
     setNotice("");
     const previous = submissionByAssignment.get(assignment.id);
+    const submissionStudentId = (isAdminPreview && activeStudent?.id) ? activeStudent.id : (user?.id || effectiveUser?.id);
     let uploadedPath = null;
     try {
       if (actualFile && subMode === "file") {
         const safeName = actualFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const folderId = user?.id || effectiveUser?.id;
-        uploadedPath = `${folderId}/${assignment.id}/${crypto.randomUUID()}-${safeName}`;
+        const folderId = submissionStudentId || user?.id || effectiveUser?.id;
+        const objectPath = `${folderId}/${assignment.id}/${crypto.randomUUID()}-${safeName}`;
+        const contentType = actualFile.type || "application/octet-stream";
 
         const { error: uploadError } = await supabase.storage
           .from("assignment-files")
-          .upload(uploadedPath, actualFile, { contentType: actualFile.type || "application/octet-stream", upsert: true });
+          .upload(objectPath, actualFile, { contentType, upsert: true });
 
-        if (uploadError) {
-          console.warn("Storage upload warning, checking fallback:", uploadError.message);
-          // If storage bucket RLS blocks upload, fallback to Data URL for files under 4MB so submission never breaks
-          if (actualFile.size <= 4 * 1024 * 1024) {
+        if (!uploadError) {
+          uploadedPath = objectPath;
+        } else {
+          console.warn("assignment-files upload warning, trying course-materials fallback:", uploadError.message);
+          const fallbackPath = `submissions/${objectPath}`;
+          const { error: cmErr } = await supabase.storage
+            .from("course-materials")
+            .upload(fallbackPath, actualFile, { contentType, upsert: true });
+
+          if (!cmErr) {
+            uploadedPath = `course-materials:${fallbackPath}`;
+          } else if (actualFile.size <= 4 * 1024 * 1024) {
             uploadedPath = await new Promise((resolve) => {
               const reader = new FileReader();
               reader.onload = () => resolve(reader.result);
@@ -775,8 +792,6 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           if (!uploadedPath) throw uploadError;
         }
       }
-
-      const submissionStudentId = (isAdminPreview && activeStudent?.id) ? activeStudent.id : (user?.id || effectiveUser?.id);
 
       const submissionPayload = {
         assignment_id: assignment.id,
@@ -811,14 +826,21 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
       if (saveError) {
         if (uploadedPath && !uploadedPath.startsWith("data:")) {
-          await supabase.storage.from("assignment-files").remove([uploadedPath]).catch(() => {});
+          const loc = parseStorageLocation(uploadedPath, "assignment-files");
+          if (loc.cleanPath) await supabase.storage.from(loc.bucket).remove([loc.cleanPath]).catch(() => {});
         }
         throw saveError;
       }
       if (uploadedPath && previous?.file_path && !previous.file_path.startsWith("data:")) {
-        await supabase.storage.from("assignment-files").remove([previous.file_path]).catch(() => {});
+        const prevLoc = parseStorageLocation(previous.file_path, "assignment-files");
+        if (prevLoc.cleanPath) await supabase.storage.from(prevLoc.bucket).remove([prevLoc.cleanPath]).catch(() => {});
       }
       setSubmissionDraft(null);
+      setSelectedFileByAssignment((prev) => {
+        const next = { ...prev };
+        delete next[assignment.id];
+        return next;
+      });
       if (event?.currentTarget?.reset) event.currentTarget.reset();
       setNotice("Work submitted successfully! Assignment status automatically changed to Completed.");
       // Optimistic instant state update to prevent any render lag or blank screen
@@ -836,19 +858,18 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   async function openSubmissionFile(path) {
     if (!path) return;
-    if (path.startsWith("data:")) {
-      const win = window.open();
-      if (win) {
-        win.document.write(`<iframe src="${path}" frameborder="0" style="border:0; top:0px; left:0px; bottom:0px; right:0px; width:100%; height:100%;" allowfullscreen></iframe>`);
-      }
-      return;
+    setError("");
+    try {
+      await triggerDocumentDownload(
+        supabase,
+        path,
+        getSubmissionFileName(path, "submitted-document"),
+        "",
+        "assignment-files"
+      );
+    } catch (err) {
+      setError(err?.message || "Could not open submitted file.");
     }
-    const { data: fileData, error: fileError } = await supabase.storage.from("assignment-files").createSignedUrl(path, 60);
-    if (fileError) {
-      setError(fileError.message);
-      return;
-    }
-    window.open(fileData.signedUrl, "_blank", "noopener,noreferrer");
   }
 
   async function removeSubmissionFile(assignment, submission) {
@@ -1264,15 +1285,49 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       />
                     </label>
                   ) : (
-                    <label className="file-drop">
-                      <Upload size={16} />
-                      <span>Attach completed document <small>PDF, DOC, DOCX, ZIP, or TXT · Up to 10 MB</small></span>
-                      <input
-                        name="attachment"
-                        type="file"
-                        accept=".pdf,.doc,.docx,.zip,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/zip,text/plain"
-                      />
-                    </label>
+                    <div>
+                      <label className="file-drop">
+                        <Upload size={16} />
+                        <span>
+                          {selectedFileByAssignment[assignment.id]
+                            ? `Selected: ${selectedFileByAssignment[assignment.id].name}`
+                            : "Attach completed document"}
+                          <small>
+                            {selectedFileByAssignment[assignment.id]
+                              ? `${(selectedFileByAssignment[assignment.id].size / 1024).toFixed(0)} KB · Ready to submit`
+                              : "PDF, DOC, DOCX, ZIP, TXT, Office, or Image · Up to 10 MB"}
+                          </small>
+                        </span>
+                        <input
+                          name="attachment"
+                          type="file"
+                          accept=".pdf,.doc,.docx,.zip,.txt,.csv,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/zip,text/plain,image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setSelectedFileByAssignment((prev) => ({ ...prev, [assignment.id]: f }));
+                          }}
+                        />
+                      </label>
+                      {selectedFileByAssignment[assignment.id] && (
+                        <small style={{ display: "inline-flex", alignItems: "center", gap: "8px", marginTop: "6px", color: "#15803d", fontWeight: 600 }}>
+                          <CheckCircle2 size={12} /> File attached: {selectedFileByAssignment[assignment.id].name}
+                          <button
+                            type="button"
+                            className="text-link"
+                            style={{ fontSize: "11px", color: "#991b1b" }}
+                            onClick={() =>
+                              setSelectedFileByAssignment((prev) => {
+                                const next = { ...prev };
+                                delete next[assignment.id];
+                                return next;
+                              })
+                            }
+                          >
+                            Clear
+                          </button>
+                        </small>
+                      )}
+                    </div>
                   )}
 
                   {submission?.file_path && currentMode === "file" && (
@@ -1629,8 +1684,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 {myUploads.map((sub) => {
                   const assignment = assignments.find((a) => a.id === sub.assignment_id);
                   const course = coursesById[assignment?.course_id];
-                  const rawName = sub.file_path ? sub.file_path.split("/").pop() : "File";
-                  const cleanName = rawName.replace(/^[a-f0-9-]{36}_?/, "");
+                  const cleanName = getSubmissionFileName(sub.file_path, "Uploaded File");
 
                   return (
                     <article className="card material-card material-card-pdf" key={sub.id}>

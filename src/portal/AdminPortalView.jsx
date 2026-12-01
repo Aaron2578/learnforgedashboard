@@ -5,9 +5,10 @@ import {
   Monitor, Paperclip, Pencil, Play, Plus, Send, ShieldCheck, Trash2, Users, X,
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
-import { uploadDocumentAttachment, resolveStorageSignedUrl, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { uploadDocumentAttachment, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
+import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditAssignmentModal from "../components/EditAssignmentModal";
 import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
@@ -183,6 +184,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const [testCohortFilter, setTestCohortFilter] = useState({});
   const [gradingModal, setGradingModal] = useState(null);
   const [gradingSubmitting, setGradingSubmitting] = useState(false);
+  const [evaluatingSubmission, setEvaluatingSubmission] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -192,8 +194,18 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     setError("");
     if (view === "Assignments") {
       const [assignmentResult, submissionResult, studentResult, recipientResult] = await Promise.all([
-        supabase.from("assignments").select("id, title, description, due_at, created_at, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false }),
-        supabase.from("assignment_submissions").select("id, assignment_id, student_id, answer_text, file_path, submitted_at, grade, feedback, graded_at").order("submitted_at", { ascending: false }),
+        supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false }).then(async (r) => {
+          if (r.error) {
+            return supabase.from("assignments").select("id, title, description, due_at, created_at").order("created_at", { ascending: false });
+          }
+          return r;
+        }),
+        supabase.from("assignment_submissions").select("id, assignment_id, student_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").order("submitted_at", { ascending: false }).then(async (r) => {
+          if (r.error) {
+            return supabase.from("assignment_submissions").select("id, assignment_id, student_id, answer_text, file_path, submitted_at, grade, feedback, graded_at").order("submitted_at", { ascending: false });
+          }
+          return r;
+        }),
         supabase.from("profiles").select("id, full_name, email").eq("role", "student").eq("is_approved", true),
         supabase.from("assignment_recipients").select("assignment_id, student_id"),
       ]);
@@ -515,14 +527,15 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   }
 
   async function gradeStudentSubmission(assignment, student, existingSubmission) {
+    const maxMarks = Number(assignment?.total_marks) > 0 ? Number(assignment.total_marks) : 100;
     const draftKey = existingSubmission?.id || `${assignment.id}-${student.id}`;
     const draft = gradeDrafts[draftKey] ?? {
       grade: existingSubmission?.grade ?? "",
       feedback: existingSubmission?.feedback ?? "",
     };
     const numericGrade = Number(draft.grade);
-    if (!Number.isFinite(numericGrade) || numericGrade < 0 || numericGrade > 100) {
-      setError("Enter a grade from 0 to 100.");
+    if (draft.grade === "" || !Number.isFinite(numericGrade) || numericGrade < 0 || numericGrade > maxMarks) {
+      setError(`Enter a grade from 0 to ${maxMarks}.`);
       return;
     }
     setBusy(true);
@@ -535,6 +548,10 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         feedback: (draft.feedback ?? "").trim() || null,
         graded_at: new Date().toISOString(),
         answer_text: existingSubmission?.answer_text || "Instructor Evaluation",
+        submission_type: existingSubmission?.submission_type || (existingSubmission?.submission_link ? "Link" : "File"),
+        submission_link: existingSubmission?.submission_link || null,
+        file_path: existingSubmission?.file_path || null,
+        submitted_at: existingSubmission?.submitted_at || new Date().toISOString(),
         status: "Completed",
       };
       if (existingSubmission?.id) {
@@ -545,7 +562,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         .upsert(payload, { onConflict: "assignment_id,student_id" });
 
       if (gradeError) throw gradeError;
-      onToast(`Assignment grade (${numericGrade}/100) saved for ${student.full_name || student.email}.`);
+      onToast(`Assignment grade (${numericGrade}/${maxMarks}) saved for ${student.full_name || student.email}.`);
       await loadAdminData();
     } catch (err) {
       setError(`Could not save grade: ${err.message}`);
@@ -561,9 +578,19 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   };
 
   async function downloadSubmission(path) {
-    const { data, error: fileError } = await supabase.storage.from("assignment-files").createSignedUrl(path, 60);
-    if (fileError) setError(fileError.message);
-    else window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    if (!path) return;
+    setError("");
+    try {
+      await triggerDocumentDownload(
+        supabase,
+        path,
+        getSubmissionFileName(path, "student-submission"),
+        "",
+        "assignment-files"
+      );
+    } catch (err) {
+      setError(err?.message || "Could not download student submission file.");
+    }
   }
 
   async function deleteStudentSubmissionFile(submission) {
@@ -844,34 +871,89 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
             const submission = rows.find((s) => s.student_id === student.id);
             const draftKey = submission?.id || `${assignment.id}-${student.id}`;
             const draft = gradeDrafts[draftKey] ?? { grade: submission?.grade ?? "", feedback: submission?.feedback ?? "" };
+            const maxMarks = Number(assignment.total_marks) > 0 ? Number(assignment.total_marks) : 100;
+            const submissionLink = submission?.submission_link || (submission?.submission_type === "Link" ? submission?.answer_text : "");
+            const attachedFileName = submission?.file_path ? getSubmissionFileName(submission.file_path, "Submitted File") : "";
 
             return <div className="admin-submission" key={student.id}>
               <div className="admin-student"><span className="student-avatar">{(student?.full_name || student?.email || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span><strong>{student?.full_name || "Student"}</strong><small>{student?.email || "Student account"}</small></span></div>
               {submission ? (
-                <span className="submission-time" style={{ color: "#166534", fontWeight: 600 }}>Submitted {submission.submitted_at ? prettyDate(submission.submitted_at, "Recently") : "Recently"}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span className="submission-time" style={{ color: "#166534", fontWeight: 600 }}>Submitted {submission.submitted_at ? prettyDate(submission.submitted_at, "Recently") : "Recently"}</span>
+                  <span className="badge blue" style={{ fontSize: "10.5px" }}>{submission.submission_type || (submission.file_path ? "File" : "Text")}</span>
+                  {submission.graded_at && (
+                    <span className="badge green" style={{ fontSize: "10.5px", fontWeight: 700 }}>
+                      Graded: {submission.grade} / {maxMarks}
+                    </span>
+                  )}
+                </div>
               ) : (
                 <span className="badge amber" style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
                   <Clock3 size={11} /> Pending submission / In-Class
                 </span>
               )}
-              {submission?.answer_text && <p className="submission-answer">{submission.answer_text}</p>}
-              {submission?.file_path && (
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", margin: "6px 0", flexWrap: "wrap" }}>
-                  <button className="text-link" type="button" onClick={() => downloadSubmission(submission.file_path)}>
-                    <Download size={13} /> Download student file
-                  </button>
+              {submission?.answer_text && submission.submission_type !== "Link" && submission.answer_text !== "(File attachment)" && (
+                <p className="submission-answer">{submission.answer_text}</p>
+              )}
+              {(submission?.file_path || submissionLink) && (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: "6px 0", flexWrap: "wrap" }}>
                   <button
-                    className="button compact"
+                    className="button primary compact"
                     type="button"
-                    style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b", height: "26px", fontSize: "11px", padding: "0 8px" }}
-                    onClick={() => deleteStudentSubmissionFile(submission)}
-                    title="Manually delete student uploaded file from storage"
+                    onClick={() => setEvaluatingSubmission({ assignment, student, submission })}
+                    title="Preview submitted document and evaluate"
                   >
-                    <Trash2 size={11} /> Delete file manually
+                    <Eye size={13} /> View &amp; Evaluate
                   </button>
+                  {submission?.file_path && (
+                    <button
+                      className="button compact"
+                      type="button"
+                      onClick={() => downloadSubmission(submission.file_path)}
+                      title={`Download ${attachedFileName}`}
+                    >
+                      <Download size={13} /> Download ({attachedFileName.slice(0, 26)}{attachedFileName.length > 26 ? "…" : ""})
+                    </button>
+                  )}
+                  {submissionLink && (
+                    <a
+                      className="button compact"
+                      href={submissionLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ textDecoration: "none" }}
+                    >
+                      <ExternalLink size={13} /> Open Link
+                    </a>
+                  )}
+                  {submission?.file_path && (
+                    <button
+                      className="button compact"
+                      type="button"
+                      style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b", height: "28px", fontSize: "11px", padding: "0 8px" }}
+                      onClick={() => deleteStudentSubmissionFile(submission)}
+                      title="Manually delete student uploaded file from storage"
+                    >
+                      <Trash2 size={11} /> Delete file manually
+                    </button>
+                  )}
                 </div>
               )}
-              <div className="grading-controls"><label className="form-field"><span>Grade / 100</span><input type="number" min="0" max="100" step="0.5" value={draft.grade} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, grade: event.target.value } }))} placeholder="Marks" /></label><label className="form-field"><span>Feedback</span><input maxLength="2000" value={draft.feedback} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, feedback: event.target.value } }))} placeholder="Optional feedback for the student" /></label><button className="button primary" disabled={busy} onClick={() => gradeStudentSubmission(assignment, student, submission)}><CheckCircle2 size={14} />{submission?.graded_at ? "Update grade" : "Save grade"}</button></div>
+              <div className="grading-controls">
+                <label className="form-field"><span>Grade / {maxMarks}</span><input type="number" min="0" max={maxMarks} step="0.5" value={draft.grade} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, grade: event.target.value } }))} placeholder="Marks" /></label>
+                <label className="form-field"><span>Feedback</span><input maxLength="2000" value={draft.feedback} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, feedback: event.target.value } }))} placeholder="Optional feedback for the student" /></label>
+                <button className="button primary" disabled={busy} onClick={() => gradeStudentSubmission(assignment, student, submission)}><CheckCircle2 size={14} />{submission?.graded_at ? "Update grade" : "Save grade"}</button>
+                {!submission?.file_path && !submissionLink && (
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={() => setEvaluatingSubmission({ assignment, student, submission: submission || null })}
+                    title="Open full evaluation modal"
+                  >
+                    <Eye size={14} /> Evaluate
+                  </button>
+                )}
+              </div>
             </div>;
           })}</div> : <div className="admin-no-submissions"><Users size={15} />No students assigned to this coursework.</div>}
         </article>;
@@ -1264,6 +1346,26 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         userEmail={user.email}
         isSuperuser={true}
         onClose={() => setPreviewTest(null)}
+      />
+    )}
+
+    {evaluatingSubmission && (
+      <SubmissionEvaluationModal
+        supabase={supabase}
+        assignment={evaluatingSubmission.assignment}
+        student={evaluatingSubmission.student}
+        submission={evaluatingSubmission.submission}
+        evaluatorRole="Administrator"
+        onClose={() => setEvaluatingSubmission(null)}
+        onSaved={(savedRow) => {
+          onToast(
+            `Evaluation (${savedRow.grade}/${evaluatingSubmission.assignment?.total_marks || 100}) saved for ${
+              evaluatingSubmission.student?.full_name || evaluatingSubmission.student?.email || "Student"
+            }.`
+          );
+          setEvaluatingSubmission(null);
+          loadAdminData();
+        }}
       />
     )}
 

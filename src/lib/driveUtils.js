@@ -61,7 +61,93 @@ export function getDriveDownloadExportUrl(url) {
   return trimmed;
 }
 
-export async function resolveStorageSignedUrl(supabase, filePath, fallbackUrl = "") {
+export function getSubmissionFileName(filePath, fallback = "Submitted Document") {
+  if (!filePath || typeof filePath !== "string") return fallback;
+  if (filePath.startsWith("data:")) {
+    const mimeMatch = filePath.match(/^data:([^;,]+)/i);
+    const mime = mimeMatch ? mimeMatch[1].toLowerCase() : "";
+    const extMap = {
+      "application/pdf": "pdf",
+      "application/msword": "doc",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+      "application/vnd.ms-excel": "xls",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+      "application/vnd.ms-powerpoint": "ppt",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+      "application/zip": "zip",
+      "application/x-zip-compressed": "zip",
+      "text/plain": "txt",
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/webp": "webp",
+    };
+    const ext = extMap[mime] || "";
+    return ext ? `${fallback}.${ext}` : fallback;
+  }
+  const clean = filePath.split(/[?#]/)[0];
+  const rawName = clean.split("/").pop() || fallback;
+  const stripped = rawName.replace(/^[a-f0-9-]{36}[-_]?/i, "").replace(/^\d{10,14}_/, "");
+  return stripped || rawName;
+}
+
+export function getSubmissionMimeType(filePath) {
+  if (!filePath || typeof filePath !== "string") return "";
+  if (filePath.startsWith("data:")) {
+    const mimeMatch = filePath.match(/^data:([^;,]+)/i);
+    return mimeMatch ? mimeMatch[1] : "";
+  }
+  return "";
+}
+
+export function parseStorageLocation(filePath, defaultBucket = "course-materials") {
+  if (!filePath || typeof filePath !== "string") {
+    return { bucket: defaultBucket || "course-materials", cleanPath: "" };
+  }
+  let bucket = defaultBucket || "course-materials";
+  let cleanPath = filePath.trim();
+  if (cleanPath.startsWith("course-materials:")) {
+    bucket = "course-materials";
+    cleanPath = cleanPath.slice("course-materials:".length);
+  } else if (cleanPath.startsWith("assignment-files:")) {
+    bucket = "assignment-files";
+    cleanPath = cleanPath.slice("assignment-files:".length);
+  } else if (cleanPath.startsWith("course-materials/")) {
+    bucket = "course-materials";
+    cleanPath = cleanPath.slice("course-materials/".length);
+  } else if (cleanPath.startsWith("assignment-files/")) {
+    bucket = "assignment-files";
+    cleanPath = cleanPath.slice("assignment-files/".length);
+  }
+  cleanPath = cleanPath.replace(/^\/+/, "");
+  return { bucket, cleanPath };
+}
+
+export async function downloadStorageBlob(supabase, filePath, defaultBucket = "assignment-files") {
+  if (!supabase || !filePath) {
+    return { blob: null, errorMessage: "No storage path specified." };
+  }
+  const { bucket, cleanPath } = parseStorageLocation(filePath, defaultBucket);
+  if (!cleanPath) {
+    return { blob: null, errorMessage: "Empty storage path." };
+  }
+  const otherBucket = bucket === "course-materials" ? "assignment-files" : "course-materials";
+  let lastErr = "";
+
+  for (const targetBucket of [bucket, otherBucket]) {
+    try {
+      const { data, error } = await supabase.storage.from(targetBucket).download(cleanPath);
+      if (!error && data) {
+        return { blob: data, errorMessage: "" };
+      }
+      if (error?.message) lastErr = error.message;
+    } catch (err) {
+      if (err?.message) lastErr = err.message;
+    }
+  }
+  return { blob: null, errorMessage: lastErr || "File could not be retrieved from storage." };
+}
+
+export async function resolveStorageSignedUrl(supabase, filePath, fallbackUrl = "", defaultBucket = "course-materials") {
   const finalUrl = fallbackUrl || "";
   if (!filePath) return finalUrl;
 
@@ -69,14 +155,8 @@ export async function resolveStorageSignedUrl(supabase, filePath, fallbackUrl = 
     return filePath;
   }
 
-  let bucket = "course-materials";
-  let cleanPath = filePath;
-  if (filePath.startsWith("course-materials:")) {
-    cleanPath = filePath.replace("course-materials:", "");
-  } else if (filePath.startsWith("assignment-files:")) {
-    bucket = "assignment-files";
-    cleanPath = filePath.replace("assignment-files:", "");
-  }
+  const { bucket, cleanPath } = parseStorageLocation(filePath, defaultBucket);
+  if (!cleanPath) return finalUrl;
 
   try {
     const { data, error } = await supabase.storage.from(bucket).createSignedUrl(cleanPath, 3600);
@@ -131,9 +211,34 @@ export async function uploadDocumentAttachment(supabase, file, prefix = "assignm
   };
 }
 
-export async function triggerDocumentDownload(supabase, filePath, fileName = "", fallbackUrl = "") {
-  const url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl);
+export async function triggerDocumentDownload(supabase, filePath, fileName = "", fallbackUrl = "", defaultBucket = "course-materials") {
+  const url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl, defaultBucket);
+  if (!url && filePath && !filePath.startsWith("http") && !filePath.startsWith("data:")) {
+    const { blob, errorMessage } = await downloadStorageBlob(supabase, filePath, defaultBucket);
+    if (blob) {
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = fileName || getSubmissionFileName(filePath, "document");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+      return;
+    }
+    throw new Error(errorMessage || "No download link could be generated for this file.");
+  }
   if (!url) throw new Error("No download link could be generated for this file.");
+
+  if (url.startsWith("data:")) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName || getSubmissionFileName(filePath, "document");
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return;
+  }
 
   if (/supabase\.co\/storage\/v1\/object\//i.test(url)) {
     try {

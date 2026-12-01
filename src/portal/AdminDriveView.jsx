@@ -25,11 +25,13 @@ import {
   GraduationCap,
   Copy,
   ShieldCheck,
+  Award,
 } from "lucide-react";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
+import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import AssignMaterialModal from "../components/AssignMaterialModal";
-import { getDriveDocTypeLabel } from "../lib/driveUtils.js";
+import { getDriveDocTypeLabel, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 
 export default function AdminDriveView({ supabase, user, query = "", onToast = () => {} }) {
@@ -59,6 +61,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
   // Secure viewer state
   const [viewingMaterial, setViewingMaterial] = useState(null);
+  const [evaluatingSubmission, setEvaluatingSubmission] = useState(null);
 
   // New Material Form
   const [formSource, setFormSource] = useState("upload"); // 'upload' | 'drive'
@@ -133,14 +136,30 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           }),
         supabase
           .from("assignment_submissions")
-          .select("id, assignment_id, student_id, file_path, submission_type, submission_link, submitted_at, grade, answer_text")
+          .select("id, assignment_id, student_id, file_path, submission_type, submission_link, submitted_at, grade, feedback, graded_at, status, answer_text")
           .not("file_path", "is", null)
           .order("submitted_at", { ascending: false })
-          .then((r) => r.error ? { data: [] } : r),
+          .then(async (r) => {
+            if (r.error) {
+              const fb = await supabase
+                .from("assignment_submissions")
+                .select("id, assignment_id, student_id, file_path, submitted_at, grade, feedback, graded_at, answer_text")
+                .not("file_path", "is", null)
+                .order("submitted_at", { ascending: false });
+              return fb.error ? { data: [] } : fb;
+            }
+            return r;
+          }),
         supabase
           .from("assignments")
-          .select("id, title, course_id")
-          .then((r) => r.error ? { data: [] } : r),
+          .select("id, title, course_id, total_marks, description, due_at")
+          .then(async (r) => {
+            if (r.error) {
+              const fb = await supabase.from("assignments").select("id, title, course_id, description, due_at");
+              return fb.error ? { data: [] } : fb;
+            }
+            return r;
+          }),
       ]);
 
       if (materialsRes.error) throw materialsRes.error;
@@ -1451,9 +1470,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                     const student = students[sub.student_id];
                     const assignment = assignmentsList.find((a) => a.id === sub.assignment_id);
                     const course = courses.find((c) => c.id === assignment?.course_id);
-                    const rawFileName = sub.file_path ? sub.file_path.split("/").pop() : "File";
-                    const cleanFileName = rawFileName.replace(/^[a-f0-9-]{36}_?/, "");
+                    const cleanFileName = getSubmissionFileName(sub.file_path, "Submitted File");
                     const studentInitial = (student?.full_name || student?.email || "S").slice(0, 1).toUpperCase();
+                    const maxMarks = Number(assignment?.total_marks) > 0 ? Number(assignment.total_marks) : 100;
 
                     return (
                       <tr key={sub.id}>
@@ -1489,27 +1508,44 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                         <td>
                           {sub.grade !== null && sub.grade !== undefined ? (
                             <span className="badge green" style={{ fontSize: "11px", fontWeight: 700 }}>
-                              Grade: {sub.grade} pts
+                              Grade: {sub.grade} / {maxMarks} pts
                             </span>
                           ) : (
                             <span className="badge amber" style={{ fontSize: "11px" }}>
-                              Pending Grade
+                              Pending Evaluation
                             </span>
                           )}
                         </td>
                         <td style={{ textAlign: "right" }}>
-                          <div style={{ display: "inline-flex", gap: "6px", alignItems: "center" }}>
+                          <div style={{ display: "inline-flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                            <button
+                              className="button primary compact"
+                              type="button"
+                              onClick={() => setEvaluatingSubmission({
+                                assignment: assignment || { id: sub.assignment_id, title: "Coursework Assignment", total_marks: 100 },
+                                student: student || { id: sub.student_id, full_name: "Student", email: "" },
+                                submission: sub,
+                                course,
+                              })}
+                              title="View submitted document and evaluate"
+                            >
+                              <Eye size={12} /> View &amp; Evaluate
+                            </button>
                             <button
                               className="button compact"
                               type="button"
-                              onClick={() => handleOpenViewer({
-                                title: cleanFileName,
-                                subtitle: `${student?.full_name || "Student"} · ${assignment?.title || "Submission"}`,
-                                file_path: sub.file_path,
-                              })}
-                              title="Preview student document"
+                              onClick={() =>
+                                triggerDocumentDownload(
+                                  supabase,
+                                  sub.file_path,
+                                  cleanFileName,
+                                  sub.submission_link || "",
+                                  "assignment-files"
+                                ).catch((err) => setError(err?.message || "Could not download file."))
+                              }
+                              title={`Download ${cleanFileName}`}
                             >
-                              <Eye size={12} /> View
+                              <Download size={12} /> Download
                             </button>
                             <button
                               className="button compact"
@@ -1983,6 +2019,27 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           onAssignStudent={handleAssignStudent}
           onRevokeStudent={handleRevokeStudent}
           onPreviewDoc={handleOpenViewer}
+        />
+      )}
+
+      {evaluatingSubmission && (
+        <SubmissionEvaluationModal
+          supabase={supabase}
+          assignment={evaluatingSubmission.assignment}
+          student={evaluatingSubmission.student}
+          submission={evaluatingSubmission.submission}
+          course={evaluatingSubmission.course}
+          evaluatorRole="Administrator"
+          onClose={() => setEvaluatingSubmission(null)}
+          onSaved={(savedRow) => {
+            onToast(
+              `Evaluation (${savedRow.grade}/${evaluatingSubmission.assignment?.total_marks || 100}) saved for ${
+                evaluatingSubmission.student?.full_name || evaluatingSubmission.student?.email || "Student"
+              }.`
+            );
+            setEvaluatingSubmission(null);
+            loadData(false);
+          }}
         />
       )}
     </div>

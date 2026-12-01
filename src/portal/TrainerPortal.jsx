@@ -48,11 +48,12 @@ import {
   BarChart3,
 } from "lucide-react";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
+import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
-import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isItCourse } from "../lib/courseUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
@@ -268,6 +269,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
   // Secure Viewer
   const [viewingDoc, setViewingDoc] = useState(null);
+  const [evaluatingSubmission, setEvaluatingSubmission] = useState(null);
 
   // 1. Initial Data Fetch
   const loadTrainerData = useCallback(async (showSpinner = false) => {
@@ -1159,10 +1161,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   async function handleSaveGrade(assignmentId, studentId, existingSubmissionId, maxScore = 100) {
     const curKey = existingSubmissionId || `${assignmentId}-${studentId}`;
     const cur = gradingState[curKey] || {};
+    const existingSub = assignmentSubmissions.find(
+      (s) =>
+        (existingSubmissionId && s.id === existingSubmissionId) ||
+        (s.assignment_id === assignmentId && s.student_id === studentId)
+    );
     const gradeVal = cur.grade !== undefined && cur.grade !== "" ? Number(cur.grade) : null;
     const feedbackVal = (cur.feedback || "").trim();
 
-    if (gradeVal !== null && (isNaN(gradeVal) || gradeVal < 0 || gradeVal > maxScore)) {
+    if (gradeVal === null || isNaN(gradeVal) || gradeVal < 0 || gradeVal > maxScore) {
       setError(`Grade must be between 0 and ${maxScore}.`);
       return;
     }
@@ -1176,12 +1183,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         grade: gradeVal,
         feedback: feedbackVal || null,
         graded_at: new Date().toISOString(),
-        answer_text: cur.answer_text || "Trainer Evaluation",
+        answer_text: existingSub?.answer_text || cur.answer_text || "Trainer Evaluation",
+        submission_type: existingSub?.submission_type || (existingSub?.submission_link ? "Link" : "File"),
+        submission_link: existingSub?.submission_link || null,
+        file_path: existingSub?.file_path || null,
         status: "Completed",
-        submitted_at: cur.submitted_at || new Date().toISOString(),
+        submitted_at: existingSub?.submitted_at || cur.submitted_at || new Date().toISOString(),
       };
-      if (existingSubmissionId) {
-        payload.id = existingSubmissionId;
+      if (existingSubmissionId || existingSub?.id) {
+        payload.id = existingSubmissionId || existingSub.id;
       }
 
       const { data: savedSub, error: gradeErr } = await supabase
@@ -1284,16 +1294,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }
 
   async function handleDownloadSubmissionFile(filePath) {
+    if (!filePath) return;
+    setError("");
     try {
-      let cleanPath = filePath;
-      if (filePath.startsWith("assignment-files:")) {
-        cleanPath = filePath.replace("assignment-files:", "");
-      }
-      const { data, error } = await supabase.storage.from("assignment-files").createSignedUrl(cleanPath, 3600);
-      if (error) throw error;
-      if (data?.signedUrl) {
-        window.open(data.signedUrl, "_blank", "noopener,noreferrer");
-      }
+      await triggerDocumentDownload(
+        supabase,
+        filePath,
+        getSubmissionFileName(filePath, "student-submission"),
+        "",
+        "assignment-files"
+      );
     } catch (err) {
       setError("Could not open student submission file: " + err.message);
     }
@@ -2176,7 +2186,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       </small>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       {isGraded ? (
                         <span className="badge purple" style={{ fontWeight: 700 }}>
                           Score: {sub.grade} / {assignment?.total_marks || 100}
@@ -2190,7 +2200,23 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         className="button primary compact"
                         type="button"
                         onClick={() => {
-                          if (assignment) {
+                          const targetAssignment = assignment || { id: sub.assignment_id, title: "Coursework Assignment", total_marks: 100 };
+                          const targetStudent = student || { id: sub.student_id, full_name: "Student", email: "" };
+                          setEvaluatingSubmission({
+                            assignment: targetAssignment,
+                            student: targetStudent,
+                            submission: sub,
+                            course: assignment ? coursesById[assignment.course_id] : null,
+                          });
+                        }}
+                      >
+                        <Eye size={13} /> View &amp; Evaluate
+                      </button>
+                      {assignment && (
+                        <button
+                          className="button compact"
+                          type="button"
+                          onClick={() => {
                             setSelectedAssignmentForSubmissions(assignment);
                             const state = {};
                             submissions.filter((s) => s.assignment_id === assignment.id).forEach((s) => {
@@ -2198,13 +2224,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                             });
                             setGradingState(state);
                             setShowSubmissionsModal(true);
-                          } else {
-                            setActiveTab("Assignments");
-                          }
-                        }}
-                      >
-                        {isGraded ? "Edit Grade" : "Review & Grade"}
-                      </button>
+                          }}
+                        >
+                          All Submissions
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -3967,6 +3991,23 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     );
     const myDownloadRequests = downloadRequests.filter((r) => myAssignedStudentIds.has(r.student_id));
     const pendingRequests = myDownloadRequests.filter((r) => r.status === "pending");
+    const studentUploadedDocs = myTrainerSubmissions.filter((s) => s.file_path || s.submission_link);
+    const pendingEvalUploadsCount = studentUploadedDocs.filter((s) => s.grade === null || s.grade === undefined).length;
+    const filteredStudentUploadedDocs = studentUploadedDocs.filter((sub) => {
+      if (!query.trim()) return true;
+      const q = query.trim().toLowerCase();
+      const student = studentsById[sub.student_id];
+      const assignment = assignments.find((a) => a.id === sub.assignment_id);
+      const course = coursesById[assignment?.course_id];
+      const fName = sub.file_path ? getSubmissionFileName(sub.file_path, "") : "";
+      return (
+        student?.full_name?.toLowerCase().includes(q) ||
+        student?.email?.toLowerCase().includes(q) ||
+        assignment?.title?.toLowerCase().includes(q) ||
+        course?.code?.toLowerCase().includes(q) ||
+        fName.toLowerCase().includes(q)
+      );
+    });
     const filteredMaterials = myMaterials.filter((m) => {
       if (selectedMaterialCategoryFilter !== "all" && m.category !== selectedMaterialCategoryFilter) {
         return false;
@@ -3988,7 +4029,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div>
             <div className="eyebrow">Cloud Storage &amp; Documents</div>
             <h1>Drive &amp; Course Materials</h1>
-            <p>Upload class notes, practice data sets, projects, and review student download requests.</p>
+            <p>Upload class notes, practice data sets, projects, review student uploaded submissions, and approve download requests.</p>
           </div>
           <div className="heading-actions">
             <button
@@ -4001,7 +4042,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
         </div>
 
-        {/* Sub-Tabs: Materials vs Download Requests */}
+        {/* Sub-Tabs: Materials vs Student Submissions vs Download Requests */}
         <div className="portal-tabs" role="tablist" style={{ marginBottom: "18px" }}>
           <button
             className={`portal-tab ${materialActiveSubTab === "files" ? "active" : ""}`}
@@ -4010,6 +4051,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           >
             <HardDrive size={15} />
             <span>Materials ({myMaterials.length})</span>
+          </button>
+          <button
+            className={`portal-tab ${materialActiveSubTab === "submissions" ? "active" : ""}`}
+            type="button"
+            onClick={() => setMaterialActiveSubTab("submissions")}
+          >
+            <Upload size={15} />
+            <span>Student Submissions ({studentUploadedDocs.length})</span>
+            {pendingEvalUploadsCount > 0 && (
+              <span className="portal-tab-count pending">{pendingEvalUploadsCount}</span>
+            )}
           </button>
           <button
             className={`portal-tab ${materialActiveSubTab === "requests" ? "active" : ""}`}
@@ -4024,7 +4076,127 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </button>
         </div>
 
-        {materialActiveSubTab === "requests" ? (
+        {materialActiveSubTab === "submissions" ? (
+          <div className="card" style={{ padding: "16px" }}>
+            <div style={{ marginBottom: "14px" }}>
+              <h2 style={{ fontSize: "16px", fontWeight: 700, margin: 0 }}>
+                Student Uploaded Documents &amp; Links ({studentUploadedDocs.length})
+              </h2>
+              <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
+                Preview files or links submitted by your students and evaluate them directly.
+              </p>
+            </div>
+
+            {filteredStudentUploadedDocs.length > 0 ? (
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: "left", padding: "10px 14px" }}>Student</th>
+                      <th style={{ textAlign: "left", padding: "10px 14px" }}>Assignment / Course</th>
+                      <th style={{ textAlign: "left", padding: "10px 14px" }}>Submitted File / Link</th>
+                      <th style={{ textAlign: "left", padding: "10px 14px" }}>Submitted</th>
+                      <th style={{ textAlign: "left", padding: "10px 14px" }}>Evaluation</th>
+                      <th style={{ textAlign: "right", padding: "10px 14px" }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredStudentUploadedDocs.map((sub) => {
+                      const student = studentsById[sub.student_id];
+                      const assignment = assignments.find((a) => a.id === sub.assignment_id);
+                      const course = coursesById[assignment?.course_id];
+                      const cleanName = sub.file_path
+                        ? getSubmissionFileName(sub.file_path, "Submitted File")
+                        : "External Link";
+                      const maxMarks = Number(assignment?.total_marks) > 0 ? Number(assignment.total_marks) : 100;
+
+                      return (
+                        <tr key={sub.id} style={{ borderBottom: "1px solid var(--line)" }}>
+                          <td style={{ padding: "10px 14px" }}>
+                            <strong style={{ fontSize: "13px", display: "block" }}>
+                              {student?.full_name || "Student"}
+                            </strong>
+                            <small style={{ color: "var(--muted)" }}>{student?.email || ""}</small>
+                          </td>
+                          <td style={{ padding: "10px 14px" }}>
+                            <strong style={{ fontSize: "13px", display: "block" }}>
+                              {assignment?.title || "Coursework Assignment"}
+                            </strong>
+                            {course && (
+                              <small style={{ color: "var(--muted)" }}>
+                                {course.code} · {course.name}
+                              </small>
+                            )}
+                          </td>
+                          <td style={{ padding: "10px 14px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                              <FileText size={14} style={{ color: "var(--blue)", flexShrink: 0 }} />
+                              <span style={{ fontSize: "12.5px", fontWeight: 600 }}>{cleanName}</span>
+                            </div>
+                            <small style={{ color: "var(--muted)", fontSize: "11px" }}>
+                              {sub.submission_type || (sub.file_path ? "File Upload" : "Link")}
+                            </small>
+                          </td>
+                          <td style={{ padding: "10px 14px", fontSize: "12px", color: "var(--muted)" }}>
+                            {formatDateTime(sub.submitted_at, "Recently")}
+                          </td>
+                          <td style={{ padding: "10px 14px" }}>
+                            {sub.grade !== null && sub.grade !== undefined ? (
+                              <span className="badge green" style={{ fontSize: "11px", fontWeight: 700 }}>
+                                {sub.grade} / {maxMarks} pts
+                              </span>
+                            ) : (
+                              <span className="badge amber" style={{ fontSize: "11px" }}>
+                                Pending Evaluation
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ padding: "10px 14px", textAlign: "right" }}>
+                            <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                              <button
+                                className="button primary compact"
+                                type="button"
+                                onClick={() =>
+                                  setEvaluatingSubmission({
+                                    assignment: assignment || { id: sub.assignment_id, title: "Coursework Assignment", total_marks: 100 },
+                                    student: student || { id: sub.student_id, full_name: "Student", email: "" },
+                                    submission: sub,
+                                    course,
+                                  })
+                                }
+                              >
+                                <Eye size={12} /> View &amp; Evaluate
+                              </button>
+                              {sub.file_path && (
+                                <button
+                                  className="button compact"
+                                  type="button"
+                                  onClick={() => handleDownloadSubmissionFile(sub.file_path)}
+                                  title="Download submitted file"
+                                >
+                                  <Download size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="card portal-empty">
+                <Upload size={22} />
+                <span>
+                  {studentUploadedDocs.length
+                    ? "No submissions match your search."
+                    : "No student files or links have been submitted yet."}
+                </span>
+              </div>
+            )}
+          </div>
+        ) : materialActiveSubTab === "requests" ? (
           /* Download Requests Management */
           <div className="card" style={{ padding: "16px" }}>
             <h2 style={{ fontSize: "16px", fontWeight: 700, margin: "0 0 12px" }}>
@@ -6538,157 +6710,217 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "14px", maxHeight: "65vh", overflowY: "auto", paddingRight: "4px" }}>
-              {myAssignedStudents.map((student) => {
-                const sub = assignmentSubmissions.find((s) => s.assignment_id === selectedAssignmentForSubmissions.id && s.student_id === student.id);
-                const hasSubmission = Boolean(sub);
-                const draftKey = sub?.id || `${selectedAssignmentForSubmissions.id}-${student.id}`;
-                const currentGrading = gradingState[draftKey] ?? { grade: sub?.grade ?? "", feedback: sub?.feedback ?? "" };
+              {(() => {
+                const recipIds = new Set(
+                  assignmentRecipients
+                    .filter((r) => r.assignment_id === selectedAssignmentForSubmissions.id)
+                    .map((r) => r.student_id)
+                );
+                const subStudentIds = new Set(
+                  assignmentSubmissions
+                    .filter((s) => s.assignment_id === selectedAssignmentForSubmissions.id)
+                    .map((s) => s.student_id)
+                );
+                const rosterMap = new Map();
+                myAssignedStudents.forEach((s) => rosterMap.set(s.id, s));
+                students.forEach((s) => {
+                  if (recipIds.has(s.id) || subStudentIds.has(s.id)) {
+                    rosterMap.set(s.id, s);
+                  }
+                });
+                const modalStudents = Array.from(rosterMap.values());
+                if (!modalStudents.length) {
+                  return (
+                    <div className="card portal-empty">
+                      <span>No students assigned to your profile yet.</span>
+                    </div>
+                  );
+                }
+                return modalStudents.map((student) => {
+                  const sub = assignmentSubmissions.find((s) => s.assignment_id === selectedAssignmentForSubmissions.id && s.student_id === student.id);
+                  const hasSubmission = Boolean(sub);
+                  const draftKey = sub?.id || `${selectedAssignmentForSubmissions.id}-${student.id}`;
+                  const currentGrading = gradingState[draftKey] ?? { grade: sub?.grade ?? "", feedback: sub?.feedback ?? "" };
+                  const subLink = sub?.submission_link || (sub?.submission_type === "Link" ? sub?.answer_text : "");
+                  const cleanSubFileName = sub?.file_path ? getSubmissionFileName(sub.file_path, "Submitted File") : "";
+                  const assignCourse = coursesById[selectedAssignmentForSubmissions.course_id] || null;
 
-                return (
-                  <div
-                    key={student.id}
-                    className="card"
-                    style={{
-                      padding: "16px",
-                      background: hasSubmission ? "#ffffff" : "#f8fafc",
-                      border: hasSubmission ? "1px solid var(--line)" : "1px dashed var(--line)",
-                      borderRadius: "10px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "10px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        <span className="student-avatar" style={{ width: "32px", height: "32px", fontSize: "12px" }}>
-                          {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
-                        </span>
-                        <div>
-                          <strong style={{ fontSize: "13.5px", color: "var(--ink)", display: "block" }}>
-                            {student.full_name || "Unnamed Student"}
-                          </strong>
-                          <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>{student.email}</small>
+                  return (
+                    <div
+                      key={student.id}
+                      className="card"
+                      style={{
+                        padding: "16px",
+                        background: hasSubmission ? "#ffffff" : "#f8fafc",
+                        border: hasSubmission ? "1px solid var(--line)" : "1px dashed var(--line)",
+                        borderRadius: "10px",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "10px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                          <span className="student-avatar" style={{ width: "32px", height: "32px", fontSize: "12px" }}>
+                            {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
+                          </span>
+                          <div>
+                            <strong style={{ fontSize: "13.5px", color: "var(--ink)", display: "block" }}>
+                              {student.full_name || "Unnamed Student"}
+                            </strong>
+                            <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>{student.email}</small>
+                          </div>
                         </div>
+
+                        {hasSubmission ? (
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                            <span className="badge green" style={{ fontWeight: 700, fontSize: "11px" }}>
+                              <Check size={11} strokeWidth={3} /> Completed
+                            </span>
+                            <span className="badge blue" style={{ fontSize: "11px" }}>
+                              {sub.submission_type || "File"}
+                            </span>
+                            <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
+                              {formatDateTime(sub.submitted_at, "Recently")}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="badge amber" style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            <Clock3 size={11} /> Pending Online / In-Person Evaluation
+                          </span>
+                        )}
                       </div>
 
-                      {hasSubmission ? (
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                          <span className="badge green" style={{ fontWeight: 700, fontSize: "11px" }}>
-                            <Check size={11} strokeWidth={3} /> Completed
-                          </span>
-                          <span className="badge blue" style={{ fontSize: "11px" }}>
-                            {sub.submission_type || "File"}
-                          </span>
-                          <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
-                            {formatDateTime(sub.submitted_at, "Recently")}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="badge amber" style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                          <Clock3 size={11} /> Pending Online / In-Person Evaluation
-                        </span>
-                      )}
-                    </div>
-
-                    <div style={{ marginTop: "10px", paddingTop: "10px", borderTop: "1px solid var(--line)" }}>
-                      {/* Submission Deliverables (if any) */}
-                      {hasSubmission && (
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
-                          {sub.file_path && (
-                            <>
+                      <div style={{ marginTop: "10px", paddingTop: "10px", borderTop: "1px solid var(--line)" }}>
+                        {/* Submission Deliverables (if any) */}
+                        {hasSubmission && (
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
+                            {(sub.file_path || subLink) && (
                               <button
-                                className="button compact"
+                                className="button primary compact"
                                 type="button"
-                                onClick={() => handleDownloadSubmissionFile(sub.file_path)}
-                                style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#f0fdf4", borderColor: "#bbf7d0", color: "#166534" }}
+                                onClick={() =>
+                                  setEvaluatingSubmission({
+                                    assignment: selectedAssignmentForSubmissions,
+                                    student,
+                                    submission: sub,
+                                    course: assignCourse,
+                                  })
+                                }
+                                title="Preview submitted document and evaluate"
                               >
-                                <Download size={13} /> Download Submitted File
+                                <Eye size={13} /> View &amp; Evaluate
                               </button>
-                              <button
+                            )}
+                            {sub.file_path && (
+                              <>
+                                <button
+                                  className="button compact"
+                                  type="button"
+                                  onClick={() => handleDownloadSubmissionFile(sub.file_path)}
+                                  style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#f0fdf4", borderColor: "#bbf7d0", color: "#166534" }}
+                                  title={`Download ${cleanSubFileName}`}
+                                >
+                                  <Download size={13} /> Download ({cleanSubFileName.slice(0, 24)}{cleanSubFileName.length > 24 ? "…" : ""})
+                                </button>
+                                <button
+                                  className="button compact"
+                                  type="button"
+                                  onClick={() => handleDeleteStudentSubmissionFile(sub)}
+                                  style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
+                                  title="Manually delete student uploaded file"
+                                >
+                                  <Trash2 size={12} /> Delete File Manually
+                                </button>
+                              </>
+                            )}
+                            {subLink && (
+                              <a
                                 className="button compact"
-                                type="button"
-                                onClick={() => handleDeleteStudentSubmissionFile(sub)}
-                                style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
-                                title="Manually delete student uploaded file"
+                                href={subLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#eff6ff", borderColor: "#bfdbfe", color: "#1e40af", textDecoration: "none" }}
                               >
-                                <Trash2 size={12} /> Delete File Manually
-                              </button>
-                            </>
-                          )}
-                          {(sub.submission_link || (sub.submission_type === "Link" && sub.answer_text)) && (
-                            <a
-                              className="button compact"
-                              href={sub.submission_link || sub.answer_text}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#eff6ff", borderColor: "#bfdbfe", color: "#1e40af", textDecoration: "none" }}
-                            >
-                              <ExternalLink size={13} /> Open Submission URL ({sub.submission_link || sub.answer_text})
-                            </a>
-                          )}
-                          {sub.answer_text && sub.submission_type !== "Link" && (
-                            <div style={{ width: "100%", fontSize: "12.5px", background: "#f8fafc", padding: "8px 12px", borderRadius: "6px", border: "1px solid var(--line)", marginTop: "4px" }}>
-                              <strong>Student Notes:</strong> {sub.answer_text}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                                <ExternalLink size={13} /> Open Submission URL
+                              </a>
+                            )}
+                            {sub.answer_text && sub.submission_type !== "Link" && sub.answer_text !== "(File attachment)" && (
+                              <div style={{ width: "100%", fontSize: "12.5px", background: "#f8fafc", padding: "8px 12px", borderRadius: "6px", border: "1px solid var(--line)", marginTop: "4px" }}>
+                                <strong>Student Notes:</strong> {sub.answer_text}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-                      {/* Inline Grading Form for All Students */}
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", background: "#f8fafc", padding: "12px", borderRadius: "8px" }}>
-                        <label style={{ display: "flex", alignItems: "center", gap: "6px", margin: 0 }}>
-                          <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>Score:</span>
+                        {/* Inline Grading Form for All Students */}
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", background: "#f8fafc", padding: "12px", borderRadius: "8px" }}>
+                          <label style={{ display: "flex", alignItems: "center", gap: "6px", margin: 0 }}>
+                            <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>Score:</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max={selectedAssignmentForSubmissions.total_marks || 100}
+                              step="0.5"
+                              placeholder="Marks"
+                              value={currentGrading?.grade ?? ""}
+                              onChange={(e) =>
+                                setGradingState((prev) => ({
+                                  ...prev,
+                                  [draftKey]: { ...(prev[draftKey] || {}), grade: e.target.value },
+                                }))
+                              }
+                              style={{ width: "70px", height: "32px", fontSize: "12px", padding: "0 6px" }}
+                            />
+                            <span style={{ fontSize: "12px", color: "var(--muted)" }}>/ {selectedAssignmentForSubmissions.total_marks || 100}</span>
+                          </label>
+
                           <input
-                            type="number"
-                            min="0"
-                            max={selectedAssignmentForSubmissions.total_marks || 100}
-                            placeholder="Marks"
-                            value={currentGrading?.grade ?? ""}
+                            placeholder="Feedback comments for student..."
+                            value={currentGrading?.feedback ?? ""}
                             onChange={(e) =>
                               setGradingState((prev) => ({
                                 ...prev,
-                                [draftKey]: { ...(prev[draftKey] || {}), grade: e.target.value },
+                                [draftKey]: { ...(prev[draftKey] || {}), feedback: e.target.value },
                               }))
                             }
-                            style={{ width: "70px", height: "32px", fontSize: "12px", padding: "0 6px" }}
+                            style={{ flex: 1, minWidth: "180px", height: "32px", fontSize: "12px", padding: "0 8px" }}
                           />
-                          <span style={{ fontSize: "12px", color: "var(--muted)" }}>/ {selectedAssignmentForSubmissions.total_marks || 100}</span>
-                        </label>
 
-                        <input
-                          placeholder="Feedback comments for student..."
-                          value={currentGrading?.feedback ?? ""}
-                          onChange={(e) =>
-                            setGradingState((prev) => ({
-                              ...prev,
-                              [draftKey]: { ...(prev[draftKey] || {}), feedback: e.target.value },
-                            }))
-                          }
-                          style={{ flex: 1, minWidth: "180px", height: "32px", fontSize: "12px", padding: "0 8px" }}
-                        />
+                          <button
+                            className="button primary compact"
+                            type="button"
+                            disabled={savingGradeId === draftKey}
+                            onClick={() => handleSaveGrade(selectedAssignmentForSubmissions.id, student.id, sub?.id, selectedAssignmentForSubmissions.total_marks || 100)}
+                          >
+                            <Check size={12} /> {savingGradeId === draftKey ? "Saving..." : sub?.graded_at ? "Update Grade" : "Save Grade"}
+                          </button>
 
-                        <button
-                          className="button primary compact"
-                          type="button"
-                          disabled={savingGradeId === draftKey}
-                          onClick={() => handleSaveGrade(selectedAssignmentForSubmissions.id, student.id, sub?.id, selectedAssignmentForSubmissions.total_marks || 100)}
-                        >
-                          <Check size={12} /> {savingGradeId === draftKey ? "Saving..." : sub?.graded_at ? "Update Grade" : "Save Grade"}
-                        </button>
-                      </div>
-
-                      {sub?.graded_at && (
-                        <div style={{ marginTop: "6px", fontSize: "11px", color: "#15803d", display: "flex", alignItems: "center", gap: "4px" }}>
-                          <CheckCircle2 size={12} /> Graded: {sub.grade} / {selectedAssignmentForSubmissions.total_marks || 100} pts {sub.feedback ? `· "${sub.feedback}"` : ""}
+                          {!sub?.file_path && !subLink && (
+                            <button
+                              className="button compact"
+                              type="button"
+                              onClick={() =>
+                                setEvaluatingSubmission({
+                                  assignment: selectedAssignmentForSubmissions,
+                                  student,
+                                  submission: sub || null,
+                                  course: assignCourse,
+                                })
+                              }
+                            >
+                              <Eye size={12} /> Evaluate
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
 
-              {!myAssignedStudents.length && (
-                <div className="card portal-empty">
-                  <span>No students assigned to your profile yet.</span>
-                </div>
-              )}
+                        {sub?.graded_at && (
+                          <div style={{ marginTop: "6px", fontSize: "11px", color: "#15803d", display: "flex", alignItems: "center", gap: "4px" }}>
+                            <CheckCircle2 size={12} /> Graded: {sub.grade} / {selectedAssignmentForSubmissions.total_marks || 100} pts {sub.feedback ? `· "${sub.feedback}"` : ""}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             <div className="modal-actions" style={{ marginTop: "16px" }}>
@@ -6924,6 +7156,42 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           trainer={activeTrainer || profile || { id: activeTrainerId, email: user?.email }}
           onClose={() => setEditingMyProfile(false)}
           onSave={handleUpdateMyProfile}
+        />
+      )}
+
+      {evaluatingSubmission && (
+        <SubmissionEvaluationModal
+          supabase={supabase}
+          assignment={evaluatingSubmission.assignment}
+          student={evaluatingSubmission.student}
+          submission={evaluatingSubmission.submission}
+          course={evaluatingSubmission.course}
+          evaluatorRole="Trainer"
+          onClose={() => setEvaluatingSubmission(null)}
+          onSaved={(savedSub) => {
+            setAssignmentSubmissions((prev) => {
+              const idx = prev.findIndex(
+                (s) => s.assignment_id === savedSub.assignment_id && s.student_id === savedSub.student_id
+              );
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = { ...next[idx], ...savedSub };
+                return next;
+              }
+              return [savedSub, ...prev];
+            });
+            const draftKey = savedSub.id || `${savedSub.assignment_id}-${savedSub.student_id}`;
+            setGradingState((prev) => ({
+              ...prev,
+              [draftKey]: { grade: savedSub.grade ?? "", feedback: savedSub.feedback ?? "" },
+            }));
+            setToast(
+              `Evaluation (${savedSub.grade}/${evaluatingSubmission.assignment?.total_marks || 100}) saved for ${
+                evaluatingSubmission.student?.full_name || evaluatingSubmission.student?.email || "Student"
+              }.`
+            );
+            setEvaluatingSubmission(null);
+          }}
         />
       )}
     </div>
