@@ -10803,6 +10803,9 @@ body,
 }
 
 .scorecard-candidate-name {
+  display: block;
+  width: 100%;
+  text-align: center;
   font-size: 26px;
   font-weight: 850;
   color: #0f172a;
