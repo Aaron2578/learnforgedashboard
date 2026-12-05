@@ -523,11 +523,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       if (assignmentsWithAnyRecipients.has(item.id)) {
         return permittedAssignmentIds.has(item.id);
       }
-      // If course enrollment is defined
-      if (item.course_id && enrolledCourseIds.size > 0) {
+      // Strictly isolate course-linked assignments to enrolled courses
+      if (item.course_id) {
         return enrolledCourseIds.has(item.course_id);
       }
-      return true;
+      return enrolledCourseIds.size > 0;
     });
   }, [assignments, submissionByAssignment, assignmentsWithAnyRecipients, permittedAssignmentIds, enrolledCourseIds]);
 
@@ -2721,6 +2721,22 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         <button className="button" onClick={loadPortal}>Refresh data</button>
       </div>
 
+      {!loading && enrolledCourseIds.size === 0 && (
+        <div
+          className="portal-alert"
+          style={{
+            marginBottom: "18px",
+            background: "#fffbeb",
+            borderColor: "#fde68a",
+            color: "#92400e",
+          }}
+        >
+          <span>
+            <strong>No courses assigned yet.</strong> Once your administrator manually adds your course(s), your syllabus, assignments, and course content will appear here.
+          </span>
+        </div>
+      )}
+
       <section className="metrics student-metrics">
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Assignments")}>
           <div className="metric-top"><span>Assignments Due</span><span className="metric-icon blue"><BookOpen size={17} /></span></div>
@@ -2752,14 +2768,19 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           {!allowedAssignments.length && <div className="portal-empty compact"><BookOpen size={18} /><span>No assignments are published yet.</span></div>}
         </article>
         <article className="card panel"><div className="panel-heading"><div><h2>Course Syllabus &amp; Roadmaps</h2><p>Access outlines and official syllabi</p></div><button className="text-link" onClick={() => navigate("Syllabus")}>All syllabi <ArrowRight size={13} /></button></div>
-          {(enrolledCourseIds.size > 0 ? courses.filter((c) => enrolledCourseIds.has(c.id)) : courses).slice(0, 3).map((course) => (
+          {courses.filter((c) => enrolledCourseIds.has(c.id)).slice(0, 3).map((course) => (
             <div className="overview-work-item" key={course.id} style={{ cursor: "pointer" }} onClick={() => { setSyllabusCourseFilter(course.id); navigate("Syllabus"); }}>
               <span className="portal-item-icon" style={{ background: "#f0fdf4", color: "#166534" }}><FileSpreadsheet size={15} /></span>
               <span><strong>{course.code} · {course.name}</strong><small>{course.instructor ? `Faculty: ${course.instructor}` : "Syllabus available"}</small></span>
               <button className="quiet-icon" type="button" aria-label={`Open syllabus for ${course.name}`}><ArrowRight size={15} /></button>
             </div>
           ))}
-          {!courses.length && <div className="portal-empty compact"><FileSpreadsheet size={18} /><span>No course syllabi available yet.</span></div>}
+          {courses.filter((c) => enrolledCourseIds.has(c.id)).length === 0 && (
+            <div className="portal-empty compact">
+              <FileSpreadsheet size={18} />
+              <span>No courses enrolled yet. Course syllabi appear here once added by your administrator.</span>
+            </div>
+          )}
         </article>
       </section>
     </>;

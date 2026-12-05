@@ -1,20 +1,23 @@
 import { useState } from "react";
 import {
-  BookOpen, Check, ClipboardList, Clock3, Copy, ExternalLink, Eye,
+  BookOpen, Check, CheckCircle2, ClipboardList, Clock3, Copy, ExternalLink, Eye,
   FileText, GraduationCap, HardDrive, KeyRound, Link2, Lock, Pencil, Plus,
-  ShieldCheck, Trash2, Unlock, Upload, Users, X
+  Send, ShieldCheck, Trash2, Unlock, Upload, Users, X
 } from "lucide-react";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel } from "../lib/driveUtils.js";
+import { getFunctionErrorMessage } from "../lib/functionErrors.js";
 
 export default function StudentAccessModal({
   student,
   courses,
+  trainers = [],
   enrollments,
   materials,
   assessments,
   studentNotes,
   assessmentRecipients,
   materialRecipients,
+  supabase,
   onClose,
   onPermitNote,
   onRevokeNote,
@@ -25,7 +28,9 @@ export default function StudentAccessModal({
   onDeleteManualNote,
   onEnrollStudent,
   onUnenrollStudent,
+  onCreateAndEnrollCourse,
   onPreviewDoc,
+  onToast = () => {},
 }) {
   const [activeTab, setActiveTab] = useState("courses"); // "courses" | "notes"
   const [showAddNoteForm, setShowAddNoteForm] = useState(false);
@@ -36,8 +41,21 @@ export default function StudentAccessModal({
   const [savingNote, setSavingNote] = useState(false);
   const [selectedEnrollCourse, setSelectedEnrollCourse] = useState("");
   const [enrolling, setEnrolling] = useState(false);
+  const [showNewCourseForm, setShowNewCourseForm] = useState(false);
+  const [newCourseName, setNewCourseName] = useState("");
+  const [newCourseCode, setNewCourseCode] = useState("");
+  const [newCourseDept, setNewCourseDept] = useState("");
+  const [newCourseTrainerId, setNewCourseTrainerId] = useState(student.trainer_id || "");
+  const [creatingCourse, setCreatingCourse] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
   const [notice, setNotice] = useState("");
+  const [showCredentialsBox, setShowCredentialsBox] = useState(false);
+  const [inviteLink, setInviteLink] = useState("");
+  const [loadingLink, setLoadingLink] = useState(false);
+  const [linkError, setLinkError] = useState("");
+  const [copiedCreds, setCopiedCreds] = useState(false);
+  const [sendingCredNotice, setSendingCredNotice] = useState(false);
+  const [credNoticeSent, setCredNoticeSent] = useState(false);
 
   const enrolledCourseIds = new Set(
     enrollments.filter((e) => e.student_id === student.id).map((e) => e.course_id)
@@ -132,6 +150,131 @@ export default function StudentAccessModal({
     }
   }
 
+  async function handleFetchCredentials() {
+    setShowCredentialsBox(true);
+    if (!supabase || !student?.email || inviteLink || loadingLink) return;
+    setLoadingLink(true);
+    setLinkError("");
+    try {
+      const { data, error: fnErr } = await supabase.functions.invoke("admin-actions", {
+        body: {
+          action: "get_invite_link",
+          email: student.email,
+          appUrl: window.location.origin,
+        },
+      });
+      if (fnErr || data?.error) {
+        throw new Error(fnErr ? await getFunctionErrorMessage(fnErr) : data.error);
+      }
+      if (data?.actionLink) {
+        setInviteLink(data.actionLink);
+      }
+    } catch (err) {
+      setLinkError(err.message || "Could not fetch direct sign-in link.");
+    } finally {
+      setLoadingLink(false);
+    }
+  }
+
+  async function handleCopyCredentials() {
+    const courseLines = studentCourses.map((c) => `  • ${c.code} - ${c.name}`).join("\n");
+    const text = [
+      "========================================",
+      " LearnForge - Student Access Credentials",
+      "========================================",
+      `Student:    ${student.full_name || "Student"}`,
+      `Email:      ${student.email}`,
+      `Portal URL: ${window.location.origin}`,
+      ...(student.timing ? [`Timing:     ${student.timing}`] : []),
+      "Assigned Courses:",
+      courseLines || "  • General Portal Access",
+      ...(inviteLink ? ["", `Direct Sign-In Link:\n${inviteLink}`] : []),
+      "========================================",
+      "Sign in at the portal URL to access your",
+      "courses, syllabus, assignments, and notes.",
+    ].join("\n");
+
+    await navigator.clipboard.writeText(text);
+    setCopiedCreds(true);
+    onToast(`Access credentials copied for ${student.email}!`);
+    setTimeout(() => setCopiedCreds(false), 3000);
+  }
+
+  async function handleSendCredentialsNotice() {
+    if (!supabase) return;
+    setSendingCredNotice(true);
+    const courseNames = studentCourses.map((c) => `${c.code} (${c.name})`).join(", ");
+    const subject = "Your LearnForge Courses & Access Credentials Are Ready";
+    const body = [
+      `Hello ${student.full_name || "Student"},`,
+      "",
+      `Your LearnForge courses have been activated: ${courseNames}.`,
+      `Portal URL: ${window.location.origin}`,
+      ...(inviteLink ? ["", `Direct Sign-In Link: ${inviteLink}`] : []),
+      "",
+      "Sign in to access your course syllabus, assignments, tests, and materials.",
+    ].join("\n");
+
+    try {
+      const { data, error: fnErr } = await supabase.functions.invoke("admin-actions", {
+        body: {
+          action: "notify_students",
+          studentIds: [student.id],
+          subject,
+          body,
+        },
+      });
+      if (fnErr || data?.error) {
+        const { error: insertErr } = await supabase.from("student_notifications").insert({
+          student_id: student.id,
+          title: subject,
+          body,
+        });
+        if (insertErr) throw insertErr;
+        onToast(`In-app course access notification sent to ${student.email}.`);
+      } else if (data?.emailSent > 0) {
+        onToast(`Credentials & course notice emailed to ${student.email}!`);
+      } else {
+        onToast(`Course access notification sent to ${student.email}'s portal.`);
+      }
+      setCredNoticeSent(true);
+    } catch (err) {
+      setNotice("Could not send notification: " + (err.message || "Unknown error"));
+    } finally {
+      setSendingCredNotice(false);
+    }
+  }
+
+  async function handleCreateCourseAndEnroll() {
+    if (!onCreateAndEnrollCourse || !newCourseName.trim() || !newCourseCode.trim()) return;
+    setCreatingCourse(true);
+    try {
+      const matchedTrainer = trainers.find((t) => t.id === newCourseTrainerId);
+      const created = await onCreateAndEnrollCourse(
+        {
+          name: newCourseName.trim(),
+          code: newCourseCode.trim().toUpperCase(),
+          department: newCourseDept.trim(),
+          trainer_id: newCourseTrainerId || null,
+          instructor: matchedTrainer ? (matchedTrainer.full_name || matchedTrainer.email) : "",
+        },
+        student.id
+      );
+      if (created) {
+        setNewCourseName("");
+        setNewCourseCode("");
+        setNewCourseDept("");
+        setShowNewCourseForm(false);
+        setNotice(`Course "${created.code} · ${created.name}" created & enrolled! Access credentials are ready below.`);
+        handleFetchCredentials();
+      }
+    } catch (err) {
+      setNotice("Could not create course: " + (err.message || "Unknown error"));
+    } finally {
+      setCreatingCourse(false);
+    }
+  }
+
   // Campus-wide or unlinked materials
   const generalMaterials = materials.filter((m) => !m.course_id);
 
@@ -173,7 +316,7 @@ export default function StudentAccessModal({
                 </span>
               </div>
               <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)", textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
-                {student.email} · Class Timing: <strong style={{ color: "var(--ink)" }}>{student.timing || "10:00 AM - 12:00 PM"}</strong>
+                {student.email} · Class Timing: <strong style={{ color: "var(--ink)" }}>{student.timing || "Full Time (09:30 AM - 06:30 PM)"}</strong>
               </p>
             </div>
           </div>
@@ -656,47 +799,234 @@ export default function StudentAccessModal({
               <div className="card portal-empty" style={{ padding: "24px", background: "#f8fafc" }}>
                 <BookOpen size={24} />
                 <strong>No courses enrolled yet</strong>
-                <span>Enroll this student in a course below to view available notes and tests ready to permit.</span>
+                <span>Manually select an existing course or enter a new course below to unlock content and share access credentials.</span>
               </div>
             )}
 
-            {/* Quick Course Enrollment Section */}
-            {availableToEnrollCourses.length > 0 && (
-              <div className="modal-enroll-box">
-                <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
-                  <GraduationCap size={15} style={{ color: "#4f46e5" }} />
-                  Enroll {student.full_name || student.email} in a Course:
-                </span>
-                <div className="modal-enroll-controls">
-                  <select
-                    value={selectedEnrollCourse}
-                    onChange={(e) => setSelectedEnrollCourse(e.target.value)}
-                    className="status-select"
-                    style={{ flex: 1, height: "40px", borderRadius: "8px" }}
-                  >
-                    <option value="">Select a course to enroll…</option>
-                    {availableToEnrollCourses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} · {c.name} ({c.department || "General"})
-                      </option>
-                    ))}
-                  </select>
+            {/* Access Credentials Box (unlocked when >= 1 course is added) */}
+            {studentCourses.length > 0 && (
+              <div
+                style={{
+                  marginBottom: "16px",
+                  padding: "14px 16px",
+                  borderRadius: "10px",
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <KeyRound size={16} style={{ color: "#15803d" }} />
+                    <div>
+                      <strong style={{ fontSize: "13px", color: "#166534", display: "block" }}>
+                        Student Access Credentials ({studentCourses.length} Course{studentCourses.length === 1 ? "" : "s"} Unlocked)
+                      </strong>
+                      <small style={{ fontSize: "11.5px", color: "#15803d" }}>
+                        Share login link or notify {student.email} to access their assigned course content.
+                      </small>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    className="modal-btn-enroll"
-                    disabled={!selectedEnrollCourse || enrolling}
-                    onClick={async () => {
-                      if (!selectedEnrollCourse) return;
-                      setEnrolling(true);
-                      await onEnrollStudent(selectedEnrollCourse, student.id);
-                      setSelectedEnrollCourse("");
-                      setEnrolling(false);
-                      setNotice("Student enrolled in course! Available course notes and tests are ready.");
+                    className="button compact"
+                    style={{ background: "#ffffff", borderColor: "#86efac", color: "#166534", fontWeight: 600 }}
+                    onClick={() => {
+                      if (showCredentialsBox) setShowCredentialsBox(false);
+                      else handleFetchCredentials();
                     }}
                   >
-                    <Plus size={14} /> {enrolling ? "Enrolling…" : "Enroll"}
+                    <KeyRound size={13} /> {showCredentialsBox ? "Hide Credentials" : "View / Share Credentials"}
                   </button>
                 </div>
+
+                {showCredentialsBox && (
+                  <div
+                    style={{
+                      marginTop: "12px",
+                      padding: "12px",
+                      background: "#ffffff",
+                      borderRadius: "8px",
+                      border: "1px solid #dcfce7",
+                      display: "grid",
+                      gap: "8px",
+                      fontSize: "12.5px",
+                    }}
+                  >
+                    <div>
+                      <span style={{ color: "var(--muted)" }}>Portal URL: </span>
+                      <strong>{window.location.origin}</strong> · <span style={{ color: "var(--muted)" }}>Email: </span>
+                      <strong>{student.email}</strong>
+                    </div>
+
+                    {loadingLink ? (
+                      <span style={{ color: "var(--muted)" }}>Generating direct sign-in link…</span>
+                    ) : inviteLink ? (
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                        <input
+                          type="text"
+                          readOnly
+                          value={inviteLink}
+                          style={{ flex: 1, fontSize: "12px", padding: "5px 8px", border: "1px solid #cbd5e1", borderRadius: "6px" }}
+                        />
+                        <button
+                          type="button"
+                          className="button compact"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(inviteLink);
+                            onToast(`Sign-in link copied for ${student.email}!`);
+                          }}
+                        >
+                          <Link2 size={12} /> Copy Link
+                        </button>
+                      </div>
+                    ) : linkError ? (
+                      <span style={{ color: "#b45309", fontSize: "12px" }}>{linkError}</span>
+                    ) : null}
+
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
+                      <button type="button" className="button primary compact" onClick={handleCopyCredentials}>
+                        {copiedCreds ? <><Check size={13} /> Copied!</> : <><Copy size={13} /> Copy Full Credentials</>}
+                      </button>
+                      <button
+                        type="button"
+                        className="button compact"
+                        disabled={sendingCredNotice || credNoticeSent}
+                        onClick={handleSendCredentialsNotice}
+                      >
+                        {credNoticeSent ? (
+                          <><CheckCircle2 size={13} /> Notification Sent</>
+                        ) : (
+                          <><Send size={13} /> {sendingCredNotice ? "Sending…" : "Send Credentials Notice"}</>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Quick Course Enrollment & Manual Creation Section */}
+            {(availableToEnrollCourses.length > 0 || onCreateAndEnrollCourse) && (
+              <div className="modal-enroll-box">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                  <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <GraduationCap size={15} style={{ color: "#4f46e5" }} />
+                    Enroll {student.full_name || student.email} in a Course:
+                  </span>
+                  {onCreateAndEnrollCourse && (
+                    <button
+                      type="button"
+                      className="button compact"
+                      style={{ fontSize: "11.5px" }}
+                      onClick={() => setShowNewCourseForm((v) => !v)}
+                    >
+                      {showNewCourseForm ? <><X size={12} /> Cancel New Course</> : <><Plus size={12} /> Enter New Course Manually</>}
+                    </button>
+                  )}
+                </div>
+
+                {showNewCourseForm && onCreateAndEnrollCourse && (
+                  <div
+                    style={{
+                      padding: "12px",
+                      background: "#ffffff",
+                      border: "1px solid #c7d2fe",
+                      borderRadius: "8px",
+                      marginBottom: "10px",
+                    }}
+                  >
+                    <div className="form-grid-2" style={{ gap: "8px" }}>
+                      <label className="form-field">
+                        <span>Course Name *</span>
+                        <input
+                          type="text"
+                          maxLength={150}
+                          value={newCourseName}
+                          onChange={(e) => setNewCourseName(e.target.value)}
+                          placeholder="e.g. Full Stack Python"
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>Course Code *</span>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={newCourseCode}
+                          onChange={(e) => setNewCourseCode(e.target.value)}
+                          placeholder="e.g. TMIT01"
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>Department</span>
+                        <input
+                          type="text"
+                          maxLength={100}
+                          value={newCourseDept}
+                          onChange={(e) => setNewCourseDept(e.target.value)}
+                          placeholder="e.g. IT or SAP"
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>Instructor / Trainer</span>
+                        <select
+                          value={newCourseTrainerId}
+                          onChange={(e) => setNewCourseTrainerId(e.target.value)}
+                        >
+                          <option value="">Select trainer (optional)</option>
+                          {trainers.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.full_name || t.email}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "8px" }}>
+                      <button
+                        type="button"
+                        className="button primary compact"
+                        disabled={creatingCourse || !newCourseName.trim() || !newCourseCode.trim()}
+                        onClick={handleCreateCourseAndEnroll}
+                      >
+                        <Plus size={13} /> {creatingCourse ? "Creating…" : "Create & Enroll Student"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {availableToEnrollCourses.length > 0 && (
+                  <div className="modal-enroll-controls">
+                    <select
+                      value={selectedEnrollCourse}
+                      onChange={(e) => setSelectedEnrollCourse(e.target.value)}
+                      className="status-select"
+                      style={{ flex: 1, height: "40px", borderRadius: "8px" }}
+                    >
+                      <option value="">Select a course to enroll…</option>
+                      {availableToEnrollCourses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.code} · {c.name} ({c.department || "General"})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="modal-btn-enroll"
+                      disabled={!selectedEnrollCourse || enrolling}
+                      onClick={async () => {
+                        if (!selectedEnrollCourse) return;
+                        setEnrolling(true);
+                        await onEnrollStudent(selectedEnrollCourse, student.id);
+                        setSelectedEnrollCourse("");
+                        setEnrolling(false);
+                        setNotice("Student enrolled in course! Access credentials are ready above.");
+                        handleFetchCredentials();
+                      }}
+                    >
+                      <Plus size={14} /> {enrolling ? "Enrolling…" : "Enroll"}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

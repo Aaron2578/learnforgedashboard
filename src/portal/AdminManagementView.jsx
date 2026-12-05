@@ -13,6 +13,7 @@ import EditMaterialModal from "../components/EditMaterialModal";
 import AttendanceCalendar from "../components/AttendanceCalendar";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import StudentAccessModal from "../components/StudentAccessModal";
+import ApproveStudentModal from "../components/ApproveStudentModal";
 import CreateTrainerModal from "../components/CreateTrainerModal";
 import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
@@ -61,6 +62,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [editingCourse, setEditingCourse] = useState(null);
   const [editingRecord, setEditingRecord] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
+  const [approvingStudent, setApprovingStudent] = useState(null);
   const [editingTrainer, setEditingTrainer] = useState(null);
   const [inviteMode, setInviteMode] = useState("single");
   const [studentStatus, setStudentStatus] = useState("all");
@@ -255,32 +257,168 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     };
   }, [supabase, view, loadData]);
 
+  async function createCourseInline({ name, code, department = "", instructor = "", trainer_id = null }) {
+    const { data: created, error: createError } = await supabase
+      .from("courses")
+      .insert({
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        department: department.trim(),
+        instructor: instructor.trim(),
+        trainer_id: trainer_id || null,
+        schedule: null,
+        room: "",
+        description: "",
+        created_by: user.id,
+      })
+      .select("*")
+      .single();
+
+    if (createError) throw createError;
+    if (created) {
+      setCourses((prev) => [created, ...prev]);
+    }
+    return created;
+  }
+
+  async function syncAssignmentsForCourseIds(studentId, courseIds) {
+    // Only grant published assignments for the explicitly enrolled courses
+    if (!courseIds || courseIds.length === 0) return;
+    const { data: courseAssignments } = await supabase
+      .from("assignments")
+      .select("id")
+      .eq("published", true)
+      .in("course_id", courseIds);
+
+    if (courseAssignments?.length) {
+      await supabase
+        .from("assignment_recipients")
+        .upsert(
+          courseAssignments.map((a) => ({ assignment_id: a.id, student_id: studentId })),
+          { onConflict: "assignment_id,student_id" }
+        );
+    }
+  }
+
   async function approveStudent(student, isApproved) {
+    if (isApproved) {
+      // Open manual course assignment & credentials approval flow instead of auto-enrolling
+      setApprovingStudent(student);
+      return;
+    }
+
     setBusy(true);
     setError("");
-    const { error: updateError } = await supabase.from("profiles").update({ is_approved: isApproved }).eq("id", student.id);
+    const { error: updateError } = await supabase.from("profiles").update({ is_approved: false }).eq("id", student.id);
     if (updateError) setError(updateError.message);
     else {
-      if (isApproved) {
-        const { data: assignResult } = await supabase.from("assignments").select("id").eq("published", true);
-        if (assignResult?.length) {
-          await supabase.from("assignment_recipients").upsert(assignResult.map((a) => ({ assignment_id: a.id, student_id: student.id })), { onConflict: "assignment_id,student_id" });
-        }
-        // Auto-enroll if student is not enrolled in any course yet
-        const hasEnrollment = enrollments.some((e) => e.student_id === student.id);
-        if (!hasEnrollment && courses.length > 0) {
-          const defaultCourse = courses[0];
-          await supabase.from("course_enrollments").insert({
-            course_id: defaultCourse.id,
-            student_id: student.id,
-          });
-          setEnrollments((prev) => [...prev, { course_id: defaultCourse.id, student_id: student.id }]);
-        }
-      }
-      onToast(isApproved ? `${student.full_name || student.email} approved.` : "Student access suspended.");
+      onToast("Student access suspended.");
       await loadData();
     }
     setBusy(false);
+  }
+
+  async function handleConfirmApproveStudent(student, { timing, trainer_id, courseIds = [] }) {
+    setBusy(true);
+    setError("");
+    try {
+      const priorEnrollments = enrollments
+        .filter((e) => e.student_id === student.id)
+        .map((e) => e.course_id);
+
+      const profileUpdates = { is_approved: true };
+      if (timing !== undefined) profileUpdates.timing = timing;
+      if (trainer_id !== undefined) profileUpdates.trainer_id = trainer_id || null;
+
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update(profileUpdates)
+        .eq("id", student.id);
+
+      if (updateError) throw updateError;
+
+      // Sync optional trainer mapping
+      if (trainer_id) {
+        await supabase
+          .from("trainer_students")
+          .upsert({ trainer_id, student_id: student.id }, { onConflict: "trainer_id,student_id" });
+      } else if (trainer_id === null) {
+        await supabase.from("trainer_students").delete().eq("student_id", student.id);
+      }
+
+      // Ensure course_enrollments reflects ONLY manually selected courses (clean up any legacy DB trigger auto-enrollments)
+      const selectedSet = new Set(courseIds);
+      const { data: currentRows } = await supabase
+        .from("course_enrollments")
+        .select("course_id")
+        .eq("student_id", student.id);
+
+      const existingIds = new Set((currentRows || []).map((r) => r.course_id));
+      const toRemove = Array.from(existingIds).filter((cid) => !selectedSet.has(cid));
+      const toAdd = courseIds.filter((cid) => !existingIds.has(cid));
+
+      if (toRemove.length > 0) {
+        await supabase
+          .from("course_enrollments")
+          .delete()
+          .eq("student_id", student.id)
+          .in("course_id", toRemove);
+      }
+
+      if (toAdd.length > 0) {
+        const { error: enrollErr } = await supabase
+          .from("course_enrollments")
+          .insert(toAdd.map((cid) => ({ course_id: cid, student_id: student.id })));
+        if (enrollErr) throw enrollErr;
+      }
+
+      // If student was newly approved and had no prior courses, remove any legacy DB trigger auto-assigned coursework outside selected courses
+      if (!student.is_approved && priorEnrollments.length === 0) {
+        if (courseIds.length === 0) {
+          await supabase.from("assignment_recipients").delete().eq("student_id", student.id);
+          await supabase.from("assessment_recipients").delete().eq("student_id", student.id);
+        } else {
+          const { data: allPublishedAssignments } = await supabase.from("assignments").select("id, course_id");
+          const disallowedAssignmentIds = (allPublishedAssignments || [])
+            .filter((a) => !a.course_id || !selectedSet.has(a.course_id))
+            .map((a) => a.id);
+          if (disallowedAssignmentIds.length > 0) {
+            await supabase
+              .from("assignment_recipients")
+              .delete()
+              .eq("student_id", student.id)
+              .in("assignment_id", disallowedAssignmentIds);
+          }
+
+          const { data: allAssessments } = await supabase.from("assessments").select("id, course_id");
+          const disallowedTestIds = (allAssessments || [])
+            .filter((t) => !t.course_id || !selectedSet.has(t.course_id))
+            .map((t) => t.id);
+          if (disallowedTestIds.length > 0) {
+            await supabase
+              .from("assessment_recipients")
+              .delete()
+              .eq("student_id", student.id)
+              .in("assessment_id", disallowedTestIds);
+          }
+        }
+      }
+
+      // Grant published assignments strictly for the manually selected courses
+      await syncAssignmentsForCourseIds(student.id, courseIds);
+
+      onToast(
+        courseIds.length > 0
+          ? `${student.full_name || student.email} accepted & enrolled in ${courseIds.length} course(s)!`
+          : `${student.full_name || student.email} approved (no courses added automatically).`
+      );
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Failed to approve student.");
+      throw err;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function deleteStudent(student) {
@@ -519,7 +657,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       setEnrollments((prev) => prev.filter((e) => !(e.course_id === courseId && e.student_id === studentId)));
       await loadData();
     } else {
-      onToast("Student enrolled in course.");
+      await syncAssignmentsForCourseIds(studentId, [courseId]);
+      onToast("Student enrolled in course! Access credentials are ready.");
     }
     setBusy(false);
   }
@@ -540,6 +679,17 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       if (removed) setEnrollments((prev) => [...prev, removed]);
       await loadData();
     } else {
+      const { data: courseAssignments } = await supabase
+        .from("assignments")
+        .select("id")
+        .eq("course_id", courseId);
+      if (courseAssignments?.length) {
+        await supabase
+          .from("assignment_recipients")
+          .delete()
+          .eq("student_id", studentId)
+          .in("assignment_id", courseAssignments.map((a) => a.id));
+      }
       onToast("Student removed from course.");
     }
     setBusy(false);
@@ -770,6 +920,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   async function updateStudentProfile(studentId, updates) {
     setBusy(true);
     setError("");
+    const existingStudent = students.find((s) => s.id === studentId);
+    const priorEnrollments = enrollments
+      .filter((e) => e.student_id === studentId)
+      .map((e) => e.course_id);
+
     const { error: updateError } = await supabase.from("profiles").update(updates).eq("id", studentId);
     if (updateError) {
       setError(updateError.message);
@@ -782,17 +937,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       } else if (updates.trainer_id === null) {
         await supabase.from("trainer_students").delete().eq("student_id", studentId);
       }
-      if (updates.is_approved) {
-        const hasEnrollment = enrollments.some((e) => e.student_id === studentId);
-        if (!hasEnrollment && courses.length > 0) {
-          const defaultCourse = courses[0];
-          await supabase.from("course_enrollments").insert({
-            course_id: defaultCourse.id,
-            student_id: studentId,
-          });
-          setEnrollments((prev) => [...prev, { course_id: defaultCourse.id, student_id: studentId }]);
-        }
+
+      // If newly approved via profile edit with 0 prior courses, prevent any legacy DB trigger from auto-enrolling default courses
+      if (!existingStudent?.is_approved && updates.is_approved && priorEnrollments.length === 0) {
+        await supabase.from("course_enrollments").delete().eq("student_id", studentId);
+        await supabase.from("assignment_recipients").delete().eq("student_id", studentId);
+        await supabase.from("assessment_recipients").delete().eq("student_id", studentId);
       }
+
       setEditingStudent(null);
       onToast("Student profile updated.");
       await loadData();
@@ -1882,7 +2034,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     </div>}
 
     {showForm && view === "Students" && <form className="card admin-create-form" onSubmit={inviteStudent}>
-      <div className="panel-heading"><div><h2>Add students by email</h2><p>We create pending student accounts and generate secure sign-in invitations. Students can enter the portal after you approve them.</p></div></div>
+      <div className="panel-heading"><div><h2>Add students by email</h2><p>Create pending student accounts without automatic course assignment. Approve the student and manually add courses to share their access credentials.</p></div></div>
       <div className="form-actions invite-mode-switch" role="group" aria-label="Invitation size">
         <button className={`button ${inviteMode === "single" ? "primary" : ""}`} type="button" onClick={() => setInviteMode("single")}>One student</button>
         <button className={`button ${inviteMode === "bulk" ? "primary" : ""}`} type="button" onClick={() => setInviteMode("bulk")}>Multiple students</button>
@@ -2348,7 +2500,19 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               <span className="student-avatar">{(student.full_name || student.email).slice(0, 1).toUpperCase()}</span>
               <span><strong>{student.full_name || "Student"}</strong><small>{student.email}</small></span>
             </span>
-            <span className={`portal-status ${student.is_approved ? "submitted" : "pending"}`}>{student.is_approved ? "Approved" : "Pending"}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              {!student.is_approved && (
+                <button
+                  type="button"
+                  className="button compact button-approve-accent"
+                  onClick={() => approveStudent(student, true)}
+                  title="Accept student and manually assign courses"
+                >
+                  <Check size={12} /> Accept
+                </button>
+              )}
+              <span className={`portal-status ${student.is_approved ? "submitted" : "pending"}`}>{student.is_approved ? "Approved" : "Pending"}</span>
+            </div>
           </div>)}
           {!students.length && <div className="portal-empty compact">No student accounts yet.</div>}
         </article>
@@ -2538,9 +2702,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         ) : null;
                       })
                     ) : (
-                      <span style={{ fontSize: "11px", color: "var(--muted)", fontStyle: "italic" }}>
-                        None enrolled
-                      </span>
+                      <button
+                        type="button"
+                        className="button compact"
+                        onClick={() => (student.is_approved ? setManagingStudentAccess(student) : setApprovingStudent(student))}
+                        style={{ fontSize: "11px", padding: "2px 8px", borderStyle: "dashed", color: "#4f46e5" }}
+                        title="Manually assign courses so student can access content & credentials"
+                      >
+                        <Plus size={11} /> Add Course
+                      </button>
                     )}
                   </div>
                 </div>
@@ -2593,9 +2763,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       type="button"
                       disabled={busy}
                       onClick={() => approveStudent(student, !student.is_approved)}
-                      title={student.is_approved ? "Suspend student portal access" : "Approve student portal access"}
+                      title={student.is_approved ? "Suspend student portal access" : "Accept student, assign courses manually, and get credentials"}
                     >
-                      {student.is_approved ? "Suspend Access" : <><Check size={13} /> Approve Access</>}
+                      {student.is_approved ? "Suspend Access" : <><Check size={13} /> Accept &amp; Assign</>}
                     </button>
 
                     <button
@@ -3613,12 +3783,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       <StudentAccessModal
         student={managingStudentAccess}
         courses={courses}
+        trainers={trainers}
         enrollments={enrollments}
         materials={materials}
         assessments={assessments}
         studentNotes={allStudentNotes}
         assessmentRecipients={assessmentRecipients}
         materialRecipients={materialRecipients}
+        supabase={supabase}
         onClose={() => setManagingStudentAccess(null)}
         onPermitNote={handlePermitNoteForStudent}
         onRevokeNote={handleRevokeNoteForStudent}
@@ -3629,7 +3801,31 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         onDeleteManualNote={handleDeleteManualNoteForStudent}
         onEnrollStudent={enrollStudentInCourse}
         onUnenrollStudent={unenrollStudentFromCourse}
+        onCreateAndEnrollCourse={async (coursePayload, studentId) => {
+          const created = await createCourseInline(coursePayload);
+          if (created?.id && studentId) {
+            await enrollStudentInCourse(created.id, studentId);
+          }
+          return created;
+        }}
         onPreviewDoc={(title, subtitle, url) => setViewingNoteDoc({ title, subtitle, url })}
+        onToast={onToast}
+      />
+    )}
+    {approvingStudent && (
+      <ApproveStudentModal
+        student={approvingStudent}
+        courses={courses}
+        trainers={trainers}
+        existingCourseIds={enrollments
+          .filter((e) => e.student_id === approvingStudent.id)
+          .map((e) => e.course_id)}
+        supabase={supabase}
+        onCreateCourse={createCourseInline}
+        onConfirmApprove={handleConfirmApproveStudent}
+        onOpenAccessModal={(stu) => setManagingStudentAccess(stu)}
+        onClose={() => setApprovingStudent(null)}
+        onToast={onToast}
       />
     )}
     {showTrainerModal && (
