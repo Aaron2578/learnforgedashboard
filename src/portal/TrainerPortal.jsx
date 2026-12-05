@@ -39,6 +39,7 @@ import {
   Shield,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Unlock,
   Upload,
@@ -58,6 +59,7 @@ import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insert
 import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
+import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
@@ -248,6 +250,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Student Detail Modal
   const [selectedStudentDetail, setSelectedStudentDetail] = useState(null);
   const [editingMyProfile, setEditingMyProfile] = useState(false);
+  const [viewingMyProfileModal, setViewingMyProfileModal] = useState(false);
+  const [trainerReviews, setTrainerReviews] = useState([]);
+  const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
   const [enrollingCourseId, setEnrollingCourseId] = useState("");
   const [enrollBusy, setEnrollBusy] = useState(false);
 
@@ -295,6 +300,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         assignmentsRes,
         assignmentSubmissionsRes,
         assignmentRecipientsRes,
+        reviewsRes,
       ] = await Promise.all([
         supabase.from("courses").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("profiles").select("*").eq("role", "student").eq("is_approved", true).order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
@@ -313,6 +319,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         supabase.from("assignments").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("assignment_submissions").select("*").order("submitted_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("assignment_recipients").select("*").then((r) => r.error ? { data: [] } : r),
+        supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       ]);
 
       if (coursesRes.error) console.warn("TrainerPortal courses query warning:", coursesRes.error);
@@ -337,6 +344,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       setAssignments(assignmentsRes.data || []);
       setAssignmentSubmissions(assignmentSubmissionsRes.data || []);
       setAssignmentRecipients(assignmentRecipientsRes.data || []);
+      if (reviewsRes?.error) {
+        const msg = (reviewsRes.error.message || "").toLowerCase();
+        if (msg.includes("trainer_reviews") || reviewsRes.error.code === "42P01") {
+          setReviewsTableMissing(true);
+        }
+        setTrainerReviews([]);
+      } else {
+        setReviewsTableMissing(false);
+        setTrainerReviews(reviewsRes?.data || []);
+      }
     } catch (err) {
       console.error("TrainerPortal load error:", err);
       setError(err.message || "Failed to load trainer records.");
@@ -379,6 +396,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "download_requests" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, debouncedTrainerReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "trainer_reviews" }, debouncedTrainerReload)
       .subscribe();
 
     return () => {
@@ -495,6 +513,20 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }, [courses, activeTrainerId, activeTrainer]);
 
   const myTrainerCourseIds = useMemo(() => new Set(myTrainerCourses.map((c) => c.id)), [myTrainerCourses]);
+  const myTrainerReviews = useMemo(
+    () =>
+      trainerReviews
+        .filter((r) => r.trainer_id === activeTrainerId)
+        .sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at)),
+    [trainerReviews, activeTrainerId]
+  );
+  const myAvgRating = useMemo(
+    () =>
+      myTrainerReviews.length
+        ? (myTrainerReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / myTrainerReviews.length).toFixed(1)
+        : "0.0",
+    [myTrainerReviews]
+  );
   const trainerItCourses = useMemo(() => myTrainerCourses.filter(isLabEligibleCourse), [myTrainerCourses]);
   const trainerHasItLab = trainerItCourses.length > 0 || myTrainerCourses.length === 0;
   const trainerRecommendedModes = useMemo(
@@ -1929,6 +1961,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 className="button"
                 style={{ background: "rgba(255, 255, 255, 0.22)", color: "#ffffff", border: "1px solid rgba(255, 255, 255, 0.35)", fontWeight: 600 }}
                 type="button"
+                onClick={() => setViewingMyProfileModal(true)}
+                title="View your trainer profile and student reviews"
+              >
+                <Star size={15} fill="#fbbf24" style={{ color: "#fbbf24" }} />
+                Profile &amp; Reviews ({myTrainerReviews.length > 0 ? `${myAvgRating}★` : "0"})
+              </button>
+              <button
+                className="button"
+                style={{ background: "rgba(255, 255, 255, 0.22)", color: "#ffffff", border: "1px solid rgba(255, 255, 255, 0.35)", fontWeight: 600 }}
+                type="button"
                 onClick={() => setEditingMyProfile(true)}
                 title="Edit your trainer profile and shift timing"
               >
@@ -2137,6 +2179,70 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
           </article>
         </div>
+
+        {/* Trainer Profile & Student Reviews Panel */}
+        <section className="card panel" style={{ marginTop: "24px" }}>
+          <div className="panel-heading">
+            <div>
+              <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span>My Profile &amp; Student Reviews</span>
+                {myTrainerReviews.length > 0 && (
+                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a" }}>
+                    <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {myAvgRating} / 5 ({myTrainerReviews.length})
+                  </span>
+                )}
+              </h2>
+              <p>
+                {(isAdminPreview ? activeTrainer?.full_name : profile?.full_name) || "Instructor"} ·{" "}
+                {(isAdminPreview ? activeTrainer?.timing : profile?.timing) || "Full Time (09:30 AM - 06:30 PM)"}
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button className="button compact" type="button" onClick={() => setViewingMyProfileModal(true)}>
+                <Star size={13} style={{ color: "#f59e0b" }} /> Full Profile &amp; Reviews
+              </button>
+              <button className="button compact" type="button" onClick={() => setEditingMyProfile(true)}>
+                <Pencil size={13} /> Edit Profile
+              </button>
+            </div>
+          </div>
+
+          {myTrainerReviews.length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+              {myTrainerReviews.slice(0, 6).map((rev) => (
+                <div
+                  key={rev.id}
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: "10px",
+                    background: "#f8fafc",
+                    border: "1px solid var(--line)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                    <StarRow rating={rev.rating} size={13} />
+                  </div>
+                  {rev.review_text && (
+                    <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45 }}>
+                      {rev.review_text}
+                    </p>
+                  )}
+                  <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                    {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
+                      new Date(rev.updated_at || rev.created_at)
+                    )}
+                  </small>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="portal-empty compact" style={{ padding: "18px" }}>
+              <Star size={18} />
+              <span>No student reviews yet. Reviews shared by students on your trainer profile will appear here.</span>
+            </div>
+          )}
+        </section>
 
         {/* Recent Submissions & Reviews Section */}
         {submissions.length > 0 && (
@@ -5619,8 +5725,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <div
           className="profile"
           style={{ cursor: "pointer" }}
-          onClick={() => setEditingMyProfile(true)}
-          title="Click to edit trainer profile"
+          onClick={() => setViewingMyProfileModal(true)}
+          title="Click to view trainer profile and student reviews"
         >
           <span className="profile-avatar">
             {((isAdminPreview ? activeTrainer?.full_name : profile?.full_name) || "TR").slice(0, 2).toUpperCase()}
@@ -5628,9 +5734,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <span className="profile-copy">
             <strong style={{ display: "flex", alignItems: "center", gap: "4px" }}>
               {(isAdminPreview ? activeTrainer?.full_name : (profile?.full_name || user?.email)) || "Trainer"}
-              <Pencil size={11} style={{ opacity: 0.6 }} />
+              <Star size={11} fill={myTrainerReviews.length ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
             </strong>
-            <small>{isAdminPreview ? `Instructor (${activeTrainer?.email || "Preview"})` : "Instructor (Click to edit)"}</small>
+            <small>
+              {isAdminPreview
+                ? `Instructor (${activeTrainer?.email || "Preview"})`
+                : myTrainerReviews.length > 0
+                ? `${myAvgRating}★ · ${myTrainerReviews.length} review${myTrainerReviews.length === 1 ? "" : "s"}`
+                : "View Profile & Reviews"}
+            </small>
           </span>
         </div>
 
@@ -7192,6 +7304,19 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             );
             setEvaluatingSubmission(null);
           }}
+        />
+      )}
+
+      {viewingMyProfileModal && (
+        <TrainerProfileReviewsModal
+          trainer={activeTrainer || profile || { id: activeTrainerId, email: user?.email }}
+          courses={myTrainerCourses}
+          reviews={trainerReviews}
+          isOwnProfile={true}
+          canReview={false}
+          reviewsTableMissing={reviewsTableMissing}
+          onEditProfile={() => setEditingMyProfile(true)}
+          onClose={() => setViewingMyProfileModal(false)}
         />
       )}
     </div>

@@ -3,12 +3,13 @@ import {
   ArrowLeft, ArrowRight, Award, BookOpen, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
   Copy, Download, ExternalLink, Eye, FileSpreadsheet, FileText, GraduationCap, HardDrive, LayoutDashboard, Link2,
   Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Paperclip, Plus, Send,
-  Shield, ShieldCheck, Sparkles, Trash2, Unlock, Upload, Users, X,
+  Shield, ShieldCheck, Sparkles, Star, Trash2, Unlock, Upload, Users, X,
 } from "lucide-react";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import AttendanceCalendar from "../components/AttendanceCalendar";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
+import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
@@ -28,6 +29,7 @@ const STUDENT_NAV = [
   { label: "Code Lab", icon: Code2 },
   { label: "Drive & Files", icon: HardDrive },
   { label: "Courses", icon: GraduationCap },
+  { label: "My Trainer", icon: Users },
   { label: "Updates", icon: Mail },
   { label: "Messages", icon: MessageSquare },
 ];
@@ -163,6 +165,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [syllabusScope, setSyllabusScope] = useState("all");
   const [expandedCourseSyllabus, setExpandedCourseSyllabus] = useState(() => new Set());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [trainersList, setTrainersList] = useState([]);
+  const [trainerStudents, setTrainerStudents] = useState([]);
+  const [studentDirectTrainerId, setStudentDirectTrainerId] = useState("");
+  const [trainerReviews, setTrainerReviews] = useState([]);
+  const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
+  const [viewingTrainerProfile, setViewingTrainerProfile] = useState(null);
 
   const loadPortal = useCallback(async (forceLoading = false) => {
     const studentId = effectiveUser?.id;
@@ -227,13 +235,16 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       assessmentRecipientsResult,
       enrollmentResult,
       assignmentRecipientsResult,
+      trainerAssignmentsRpc,
+      trainerProfilesResult,
+      reviewsResult,
     ] = await Promise.all([
       supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
       supabase.from("assignment_submissions").select("id, assignment_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").eq("student_id", studentId),
       supabase.from("assessments").select("id, title, description, course_id, due_at, external_url, file_path, show_marks, duration_minutes, require_camera, allow_camera_off, track_tab_switches, max_tab_switches, passing_percentage, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
       supabase.from("assessment_attempts").select("id, assessment_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").eq("student_id", studentId),
       supabase.from("conversations").select("id, subject, created_at").eq("student_id", studentId).order("created_at", { ascending: false }),
-      supabase.from("courses").select("id, name, code, description, department, instructor, schedule, room").order("name"),
+      supabase.from("courses").select("id, name, code, description, department, instructor, trainer_id, schedule, room").order("name"),
       noteQuery,
       supabase.from("attendance_records").select("id, course_id, attendance_date, status, note").eq("student_id", studentId).order("attendance_date", { ascending: false }),
       supabase.from("student_notifications").select("id, title, body, read_at, created_at").eq("student_id", studentId).order("created_at", { ascending: false }),
@@ -243,6 +254,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       assessmentRecipientsQuery,
       supabase.from("course_enrollments").select("course_id").eq("student_id", studentId).then((r) => (r.error ? { data: [] } : r)),
       supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => (r.error ? { data: [] } : r)),
+      supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
+      supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => (r.error ? { data: [] } : r)),
+      supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
     ]);
     const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult].find((result) => result.error);
     if (failed) {
@@ -291,6 +305,33 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setAttempts(attemptResult.data ?? []);
     setConversations(loadedConversations);
     setMessages(messageResult.data ?? []);
+
+    // Merge trainer roster from security-definer RPC & profiles query
+    const rpcData = trainerAssignmentsRpc?.data || {};
+    const rpcTrainers = Array.isArray(rpcData.trainers) ? rpcData.trainers : [];
+    const directTrainers = Array.isArray(trainerProfilesResult?.data) ? trainerProfilesResult.data : [];
+    const trainerMap = new Map();
+    for (const t of [...rpcTrainers, ...directTrainers]) {
+      if (t?.id) trainerMap.set(t.id, t);
+    }
+    setTrainersList(Array.from(trainerMap.values()));
+    setTrainerStudents(Array.isArray(rpcData.assignments) ? rpcData.assignments : []);
+    const rpcStudentMatch = Array.isArray(rpcData.students)
+      ? rpcData.students.find((s) => s.id === studentId)
+      : null;
+    setStudentDirectTrainerId(rpcStudentMatch?.trainer_id || "");
+
+    if (reviewsResult?.error) {
+      const msg = (reviewsResult.error.message || "").toLowerCase();
+      if (msg.includes("trainer_reviews") || reviewsResult.error.code === "42P01") {
+        setReviewsTableMissing(true);
+      }
+      setTrainerReviews([]);
+    } else {
+      setReviewsTableMissing(false);
+      setTrainerReviews(reviewsResult?.data ?? []);
+    }
+
     setLoading(false);
   }, [supabase, effectiveUser?.id]);
 
@@ -393,6 +434,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         }
         debouncedReload();
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "trainer_reviews" }, debouncedReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "trainer_students" }, debouncedReload)
       .subscribe();
 
     return () => {
@@ -436,6 +479,59 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const submissionByAssignment = useMemo(() => new Map(submissions.map((item) => [item.assignment_id, item])), [submissions]);
   const attemptByTest = useMemo(() => new Map(attempts.map((item) => [item.assessment_id, item])), [attempts]);
   const coursesById = useMemo(() => Object.fromEntries(courses.map((c) => [c.id, c])), [courses]);
+
+  const myTrainers = useMemo(() => {
+    const studentId = effectiveUser?.id;
+    const assignedIds = new Set();
+    if (studentDirectTrainerId) assignedIds.add(studentDirectTrainerId);
+    if (activeStudent?.trainer_id) assignedIds.add(activeStudent.trainer_id);
+    for (const ts of trainerStudents) {
+      if (ts.student_id === studentId && ts.trainer_id) {
+        assignedIds.add(ts.trainer_id);
+      }
+    }
+
+    const activeCourses = courses.filter((c) => enrolledCourseIds.has(c.id));
+    for (const c of activeCourses) {
+      if (c.trainer_id) assignedIds.add(c.trainer_id);
+      if (c.instructor) {
+        const match = trainersList.find(
+          (t) =>
+            (t.full_name && t.full_name.toLowerCase().trim() === c.instructor.toLowerCase().trim()) ||
+            (t.email && t.email.toLowerCase().trim() === c.instructor.toLowerCase().trim())
+        );
+        if (match?.id) assignedIds.add(match.id);
+      }
+    }
+
+    return trainersList.filter((t) => assignedIds.has(t.id));
+  }, [effectiveUser?.id, studentDirectTrainerId, activeStudent?.trainer_id, trainerStudents, courses, enrolledCourseIds, trainersList]);
+
+  async function handleSubmitTrainerReview({ trainerId, studentId, studentName, rating, reviewText }) {
+    const { error: upsertErr } = await supabase
+      .from("trainer_reviews")
+      .upsert(
+        {
+          trainer_id: trainerId,
+          student_id: studentId,
+          student_name: studentName || activeStudent?.full_name || effectiveUser?.email || "Student",
+          rating,
+          review_text: reviewText,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "trainer_id,student_id" }
+      );
+    if (upsertErr) throw upsertErr;
+    setNotice("Your review has been saved and shared on your trainer's profile!");
+    await loadPortal(false);
+  }
+
+  async function handleDeleteTrainerReview(reviewId) {
+    const { error: delErr } = await supabase.from("trainer_reviews").delete().eq("id", reviewId);
+    if (delErr) throw delErr;
+    setNotice("Your review has been deleted.");
+    await loadPortal(false);
+  }
   const enrolledItCourses = useMemo(
     () => courses.filter((c) => enrolledCourseIds.has(c.id) && isLabEligibleCourse(c)),
     [courses, enrolledCourseIds]
@@ -1946,6 +2042,24 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           </div>
 
           <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
+            {(() => {
+              const matchedTrainer =
+                trainersList.find(
+                  (t) =>
+                    t.id === course.trainer_id ||
+                    (course.instructor && t.full_name && t.full_name.toLowerCase().trim() === course.instructor.toLowerCase().trim())
+                ) || myTrainers[0];
+              return matchedTrainer ? (
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => setViewingTrainerProfile(matchedTrainer)}
+                  title={`View ${matchedTrainer.full_name || "Trainer"}'s profile & share a review`}
+                >
+                  <Star size={13} style={{ color: "#f59e0b" }} /> Trainer &amp; Review
+                </button>
+              ) : null;
+            })()}
             {isLabEligibleCourse(course) && (
               <button
                 type="button"
@@ -2712,11 +2826,29 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           <div className="eyebrow">{new Intl.DateTimeFormat("en", { weekday: "long", year: "numeric", month: "long", day: "numeric" }).format(new Date())}</div>
           <h1>Welcome, {activeStudent?.full_name || effectiveUser?.email?.split("@")[0]} <Sparkles className="greeting-icon" size={19} /></h1>
           <p>Your assignments, tests, and campus messages in one place.</p>
-          {activeStudent?.timing && (
-            <div className="student-timing-chip" style={{ marginTop: "6px", width: "fit-content" }}>
-              <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
-            </div>
-          )}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
+            {activeStudent?.timing && (
+              <div className="student-timing-chip" style={{ width: "fit-content" }}>
+                <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
+              </div>
+            )}
+            {myTrainers.length > 0 && (
+              <button
+                type="button"
+                className="student-timing-chip"
+                onClick={() => setViewingTrainerProfile(myTrainers[0])}
+                style={{ cursor: "pointer", background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe" }}
+                title="View your trainer's profile and share a review"
+              >
+                <GraduationCap size={13} />
+                <span>
+                  Trainer: <strong>{myTrainers[0].full_name || myTrainers[0].email}</strong>
+                </span>
+                <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b", marginLeft: "2px" }} />
+                <span>Profile &amp; Review</span>
+              </button>
+            )}
+          </div>
         </div>
         <button className="button" onClick={loadPortal}>Refresh data</button>
       </div>
@@ -2786,12 +2918,125 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     </>;
   }
 
+  function renderMyTrainer() {
+    if (myTrainers.length === 0) {
+      return (
+        <div className="card portal-empty" style={{ padding: "48px 24px", textAlign: "center" }}>
+          <GraduationCap size={36} style={{ color: "var(--muted)", margin: "0 auto 12px" }} />
+          <strong style={{ fontSize: "16px", color: "var(--ink)", display: "block" }}>No Trainer Assigned Yet</strong>
+          <p style={{ maxWidth: "460px", margin: "8px auto 0", color: "var(--muted)", fontSize: "13.5px", lineHeight: 1.5 }}>
+            Once your administrator assigns an instructor or enrolls you in a course with a trainer, their profile and review options will appear here.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <section className="portal-list" style={{ gap: "18px" }}>
+        {myTrainers.map((trainer) => {
+          const tReviews = trainerReviews.filter((r) => r.trainer_id === trainer.id);
+          const avg = tReviews.length
+            ? (tReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tReviews.length).toFixed(1)
+            : "0.0";
+          const myRev = tReviews.find((r) => r.student_id === effectiveUser?.id);
+          const tCourses = courses.filter(
+            (c) =>
+              enrolledCourseIds.has(c.id) &&
+              (c.trainer_id === trainer.id ||
+                (trainer.full_name && c.instructor && c.instructor.toLowerCase().trim() === trainer.full_name.toLowerCase().trim()))
+          );
+
+          return (
+            <article className="card" key={trainer.id} style={{ padding: "22px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "14px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "14px", minWidth: 0 }}>
+                  <span
+                    style={{
+                      width: "52px",
+                      height: "52px",
+                      borderRadius: "12px",
+                      background: "linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)",
+                      color: "#ffffff",
+                      display: "grid",
+                      placeItems: "center",
+                      fontSize: "18px",
+                      fontWeight: 800,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {(trainer.full_name || trainer.email || "TR").slice(0, 2).toUpperCase()}
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: "18px", color: "var(--ink)" }}>
+                        {trainer.full_name || "Instructor"}
+                      </strong>
+                      <span className="badge blue">Trainer / Instructor</span>
+                    </div>
+                    <div style={{ fontSize: "13px", color: "var(--muted)", marginTop: "3px" }}>
+                      {trainer.email} {trainer.timing ? `· Shift: ${trainer.timing}` : ""}
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
+                      <StarRow rating={Math.round(Number(avg))} size={14} />
+                      <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{avg} / 5</strong>
+                      <span style={{ fontSize: "12px", color: "var(--muted)" }}>
+                        ({tReviews.length} review{tReviews.length === 1 ? "" : "s"})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => setViewingTrainerProfile(trainer)}
+                >
+                  <Star size={14} /> {myRev ? "View Profile & Edit Review" : "View Profile & Share Review"}
+                </button>
+              </div>
+
+              {tCourses.length > 0 && (
+                <div style={{ marginTop: "14px", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
+                  <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Your Courses with This Trainer:</span>
+                  {tCourses.map((c) => (
+                    <span key={c.id} className="course-code-badge" style={{ fontSize: "11px" }}>
+                      {c.code} · {c.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {myRev ? (
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "12px 14px",
+                    borderRadius: "8px",
+                    background: "#f8fafc",
+                    border: "1px solid #bfdbfe",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <strong style={{ fontSize: "12.5px", color: "#1d4ed8" }}>Your Submitted Review</strong>
+                    <StarRow rating={myRev.rating} size={13} />
+                  </div>
+                  <p style={{ margin: "6px 0 0", fontSize: "13px", color: "var(--ink)" }}>{myRev.review_text}</p>
+                </div>
+              ) : null}
+            </article>
+          );
+        })}
+      </section>
+    );
+  }
+
   const pageTitles = {
     "My learning": ["Student portal", "My learning", "Your coursework and campus conversations."],
     "Drive & Files": ["My campus", "Drive & Files", "Protected study materials, lecture PDFs, and Drive documents."],
     Assignments: ["Coursework", "Assignments", "Read the instructions, then submit written work or an attachment."],
     Tests: ["Coursework", "Tests", "Complete your online tests and see your score immediately."],
     Courses: ["My campus", "Courses", "Courses your administrator has enrolled you in."],
+    "My Trainer": ["Faculty & Mentorship", "My Trainer & Reviews", "View your assigned trainer profile and share your review."],
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
     "Code Lab": ["IT & SAP ABAP Practice Environment", "Code Lab & Compiler", "Run SAP ABAP S/4HANA (MARA, ACDOCA, SFLIGHT), Python, Java, C/C++, SQL, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
     Tasks: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
@@ -2967,7 +3212,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <div className="portal-alert success" role="status"><CheckCircle2 size={15} />{notice}<button type="button" onClick={() => setNotice("")}>Dismiss</button></div>}
-        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" || activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" || activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 
@@ -3024,6 +3269,21 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         summary={previewScoreCardSummary}
         onClose={() => setPreviewScoreCardSummary(null)}
         onToast={setNotice}
+      />
+    )}
+
+    {viewingTrainerProfile && (
+      <TrainerProfileReviewsModal
+        trainer={viewingTrainerProfile}
+        courses={courses}
+        reviews={trainerReviews}
+        currentStudentId={effectiveUser?.id}
+        currentStudentName={activeStudent?.full_name || effectiveUser?.email}
+        canReview={!isAdminPreview}
+        onSubmitReview={handleSubmitTrainerReview}
+        onDeleteReview={handleDeleteTrainerReview}
+        reviewsTableMissing={reviewsTableMissing}
+        onClose={() => setViewingTrainerProfile(null)}
       />
     )}
   </div>;

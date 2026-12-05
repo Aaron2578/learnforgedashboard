@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight, BookOpen, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
   FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, Mail, MapPin,
-  Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2, Upload, Users, X
+  Pencil, Plus, RefreshCw, Search, ShieldCheck, Star, Trash2, Upload, Users, X
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
 import EditCourseModal from "../components/EditCourseModal";
@@ -16,6 +16,7 @@ import StudentAccessModal from "../components/StudentAccessModal";
 import ApproveStudentModal from "../components/ApproveStudentModal";
 import CreateTrainerModal from "../components/CreateTrainerModal";
 import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal";
+import TrainerProfileReviewsModal from "../components/TrainerProfileReviewsModal";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, resolveStorageSignedUrl } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
@@ -64,6 +65,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [editingStudent, setEditingStudent] = useState(null);
   const [approvingStudent, setApprovingStudent] = useState(null);
   const [editingTrainer, setEditingTrainer] = useState(null);
+  const [viewingTrainerReviews, setViewingTrainerReviews] = useState(null);
+  const [trainerReviews, setTrainerReviews] = useState([]);
+  const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
   const [inviteMode, setInviteMode] = useState("single");
   const [studentStatus, setStudentStatus] = useState("all");
   const [studentSearch, setStudentSearch] = useState("");
@@ -140,6 +144,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         materialRecipientsResult,
         allNotesResult,
         submissionsResult,
+        reviewsResult,
       ] = await Promise.all([
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, trainer_id, created_at").eq("role", "student").order("created_at", { ascending: false }),
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
@@ -164,6 +169,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           return r;
         }),
         supabase.from("assignment_submissions").select("id, file_path").not("file_path", "is", null).then((r) => r.error ? { data: [] } : r),
+        supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       ]);
       const failure = [studentResult, courseResult, enrollmentResult].find((result) => result.error);
       if (failure) {
@@ -180,6 +186,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       setAssessments(assessmentsResult.data ?? []);
       setAssessmentRecipients(assessmentRecipientsResult.data ?? []);
       setMaterialRecipients(materialRecipientsResult.data ?? []);
+      if (reviewsResult?.error) {
+        const msg = (reviewsResult.error.message || "").toLowerCase();
+        if (msg.includes("trainer_reviews") || reviewsResult.error.code === "42P01") {
+          setReviewsTableMissing(true);
+        }
+        setTrainerReviews([]);
+      } else {
+        setReviewsTableMissing(false);
+        setTrainerReviews(reviewsResult?.data ?? []);
+      }
       const loadedAllNotes = allNotesResult.data ?? [];
       setAllStudentNotes(loadedAllNotes);
 
@@ -3010,6 +3026,23 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     >
                       <Users size={12} /> Assigned: <strong>{assignedList.length} Students</strong>
                     </span>
+                    {(() => {
+                      const tRevs = trainerReviews.filter((r) => r.trainer_id === trainer.id);
+                      const avg = tRevs.length
+                        ? (tRevs.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tRevs.length).toFixed(1)
+                        : "0.0";
+                      return (
+                        <span
+                          className="student-timing-chip"
+                          style={{ background: "#fefce8", color: "#92400e", borderColor: "#fde68a", cursor: "pointer" }}
+                          onClick={() => setViewingTrainerReviews(trainer)}
+                          title="Click to view trainer profile and student reviews"
+                        >
+                          <Star size={12} fill={tRevs.length ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />{" "}
+                          <strong>{tRevs.length ? `${avg}★` : "No ratings"}</strong> ({tRevs.length} review{tRevs.length === 1 ? "" : "s"})
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   {/* Assigned Students Details Panel */}
@@ -3766,6 +3799,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         onClose={() => setEditingTrainer(null)}
         onSave={updateTrainerProfile}
         onDelete={deleteTrainer}
+      />
+    )}
+
+    {viewingTrainerReviews && (
+      <TrainerProfileReviewsModal
+        trainer={viewingTrainerReviews}
+        courses={courses}
+        reviews={trainerReviews}
+        isOwnProfile={true}
+        canReview={false}
+        reviewsTableMissing={reviewsTableMissing}
+        onEditProfile={() => setEditingTrainer(viewingTrainerReviews)}
+        onDeleteReview={async (reviewId) => {
+          const { error: delErr } = await supabase.from("trainer_reviews").delete().eq("id", reviewId);
+          if (delErr) throw delErr;
+          onToast("Review deleted.");
+          await loadData();
+        }}
+        onClose={() => setViewingTrainerReviews(null)}
       />
     )}
 
