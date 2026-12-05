@@ -335,48 +335,7 @@ export default function SecureDocumentViewer({
                   </button>
                 )}
               </div>
-            ) : !embedUrl && bodyText ? (
-            <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-                width: "100%",
-                overflowY: "auto",
-                padding: "28px 24px",
-                background: "#f8fafc",
-                userSelect: canDownload ? "text" : "none",
-              }}
-            >
-              <div
-                style={{
-                  maxWidth: "740px",
-                  margin: "0 auto",
-                  background: "#ffffff",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: "12px",
-                  padding: "28px 32px",
-                  boxShadow: "0 4px 16px rgba(15, 23, 42, 0.05)",
-                }}
-              >
-                <div style={{ borderBottom: "1px solid #e2e8f0", paddingBottom: "12px", marginBottom: "16px" }}>
-                  <h3 style={{ margin: 0, fontSize: "19px", color: "#0f172a" }}>{title || "Study Note"}</h3>
-                  {subtitle && (
-                    <small style={{ color: "#64748b", display: "block", marginTop: "4px" }}>{subtitle}</small>
-                  )}
-                </div>
-                <div
-                  style={{
-                    fontSize: "14.5px",
-                    lineHeight: 1.75,
-                    color: "#1e293b",
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {bodyText}
-                </div>
-              </div>
-            </div>
-          ) : (
+            ) : (
               <div className="secure-status-group">
                 <span className="secure-status-pill view-only" title="Students can only view this document">
                   <Eye size={13} />
@@ -488,48 +447,7 @@ export default function SecureDocumentViewer({
                   <button className="button primary" type="button" onClick={() => setShowRequestDialog(true)}>
                     <Lock size={14} /> Request Download Access
                   </button>
-                ) : !embedUrl && bodyText ? (
-            <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-                width: "100%",
-                overflowY: "auto",
-                padding: "28px 24px",
-                background: "#f8fafc",
-                userSelect: canDownload ? "text" : "none",
-              }}
-            >
-              <div
-                style={{
-                  maxWidth: "740px",
-                  margin: "0 auto",
-                  background: "#ffffff",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: "12px",
-                  padding: "28px 32px",
-                  boxShadow: "0 4px 16px rgba(15, 23, 42, 0.05)",
-                }}
-              >
-                <div style={{ borderBottom: "1px solid #e2e8f0", paddingBottom: "12px", marginBottom: "16px" }}>
-                  <h3 style={{ margin: 0, fontSize: "19px", color: "#0f172a" }}>{title || "Study Note"}</h3>
-                  {subtitle && (
-                    <small style={{ color: "#64748b", display: "block", marginTop: "4px" }}>{subtitle}</small>
-                  )}
-                </div>
-                <div
-                  style={{
-                    fontSize: "14.5px",
-                    lineHeight: 1.75,
-                    color: "#1e293b",
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {bodyText}
-                </div>
-              </div>
-            </div>
-          ) : (
+                ) : (
                   <button className="button primary" type="button" onClick={handleOpenInNewTab}>
                     <ExternalLink size={14} /> Open File
                   </button>

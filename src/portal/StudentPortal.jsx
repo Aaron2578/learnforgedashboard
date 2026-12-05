@@ -84,6 +84,15 @@ function pickPreferredRequest(...candidates) {
   return best;
 }
 
+function resolveEffectiveDownloadStatus(requestRecord, isUploadedFile = false, explicitOverride = null) {
+  if (explicitOverride) return explicitOverride;
+  if (isUploadedFile) {
+    // Dashboard-uploaded files (file_path present) default to approved unless explicitly revoked by admin
+    return requestRecord?.status === "revoked" ? "revoked" : "approved";
+  }
+  return requestRecord?.status || null;
+}
+
 function getInitialStudentView() {
   try {
     const hash = window.location.hash.replace("#", "").toLowerCase();
@@ -737,12 +746,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       noteId ? requestByNote.get(noteId) : null,
       testId ? requestByTest.get(testId) : null
     );
+    const isUploadedFile = Boolean(filePath);
 
     setViewingDocument({
       title,
       subtitle,
       url: finalUrl,
       filePath,
+      isUploadedFile,
       directDownloadUrl: directDownload,
       fileName: fileName || filePath || "",
       fileType: fileType || "",
@@ -750,7 +761,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       materialId,
       testId,
       noteId,
-      downloadStatus: downloadStatusOverride || existingRequest?.status || null,
+      downloadStatus: resolveEffectiveDownloadStatus(existingRequest, isUploadedFile, downloadStatusOverride),
     });
   }
 
@@ -762,7 +773,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       viewingDocument.noteId ? requestByNote.get(viewingDocument.noteId) : null,
       viewingDocument.testId ? requestByTest.get(viewingDocument.testId) : null
     );
-    const currentStatus = currentReq?.status || null;
+    const isUploadedFile = Boolean(viewingDocument.isUploadedFile || viewingDocument.filePath);
+    const currentStatus = resolveEffectiveDownloadStatus(currentReq, isUploadedFile);
     if (currentStatus !== (viewingDocument.downloadStatus || null)) {
       setViewingDocument((curr) => (curr ? { ...curr, downloadStatus: currentStatus } : null));
     }
@@ -2048,9 +2060,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               effectiveNoteId ? requestByNote.get(effectiveNoteId) : null
             );
             const submitNoteId = effectiveMaterialId ? null : effectiveNoteId;
-            const isApproved = req?.status === "approved";
-            const isPending = req?.status === "pending";
-            const isRevoked = req?.status === "revoked";
+            const isUploadedFile = Boolean(item.file_path);
+            const resolvedStatus = resolveEffectiveDownloadStatus(req, isUploadedFile);
+            const isApproved = resolvedStatus === "approved";
+            const isPending = resolvedStatus === "pending";
+            const isRevoked = resolvedStatus === "revoked";
             const isDrive = !!item.drive_url;
 
             return (
@@ -2085,9 +2099,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   >
                     <Check size={11} strokeWidth={3} /> Status: Assigned
                   </span>
-                  <span className="badge-view-only" title="Protected view">
-                    <Eye size={12} /> View-only in dashboard
-                  </span>
+                  {!isUploadedFile && (
+                    <span className="badge-view-only" title="Protected view">
+                      <Eye size={12} /> View-only in dashboard
+                    </span>
+                  )}
                   {item.file_size > 0 && <span>{(item.file_size / (1024 * 1024)).toFixed(1)} MB</span>}
                   {isApproved && (
                     <span className="badge green"><Unlock size={11} /> Download Unlocked</span>
@@ -2545,9 +2561,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                 {courseSyllabi.map((mat) => {
                   const sylReq = requestByMaterial.get(mat.id);
-                  const sylApproved = sylReq?.status === "approved";
-                  const sylPending = sylReq?.status === "pending";
-                  const sylRevoked = sylReq?.status === "revoked";
+                  const sylStatus = resolveEffectiveDownloadStatus(sylReq, Boolean(mat.file_path));
+                  const sylApproved = sylStatus === "approved";
+                  const sylPending = sylStatus === "pending";
+                  const sylRevoked = sylStatus === "revoked";
                   return (
                   <div
                     key={mat.id}
@@ -2836,9 +2853,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     effectiveMatId ? requestByMaterial.get(effectiveMatId) : null,
                     requestByNote.get(note.id)
                   );
-                  const dlApproved = dlReq?.status === "approved";
-                  const dlPending = dlReq?.status === "pending";
-                  const dlRevoked = dlReq?.status === "revoked";
+                  const dlStatus = resolveEffectiveDownloadStatus(dlReq, Boolean(linkedMat?.file_path));
+                  const dlApproved = dlStatus === "approved";
+                  const dlPending = dlStatus === "pending";
+                  const dlRevoked = dlStatus === "revoked";
 
                   return (
                     <div style={{ marginTop: "14px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
@@ -2979,9 +2997,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     <div className="note-lecture-actions" style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
                       {(() => {
                         const matReq = requestByMaterial.get(mat.id);
-                        const matApproved = matReq?.status === "approved";
-                        const matPending = matReq?.status === "pending";
-                        const matRevoked = matReq?.status === "revoked";
+                        const matStatus = resolveEffectiveDownloadStatus(matReq, Boolean(mat.file_path));
+                        const matApproved = matStatus === "approved";
+                        const matPending = matStatus === "pending";
+                        const matRevoked = matStatus === "revoked";
 
                         return (
                           <>

@@ -1146,9 +1146,15 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                               )}
 
                               <div className="material-meta" style={{ marginTop: "10px" }}>
-                                <span>
-                                  <Shield size={12} /> View-only in dashboard
-                                </span>
+                                {item.file_path ? (
+                                  <span style={{ color: "#15803d", fontWeight: 600 }}>
+                                    <Unlock size={12} /> Download Approved (Default)
+                                  </span>
+                                ) : (
+                                  <span>
+                                    <Shield size={12} /> View-only in dashboard
+                                  </span>
+                                )}
                                 {item.file_size > 0 && (
                                   <span>{(item.file_size / (1024 * 1024)).toFixed(1)} MB</span>
                                 )}
