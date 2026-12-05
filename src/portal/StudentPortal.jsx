@@ -209,6 +209,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [trainerReviews, setTrainerReviews] = useState([]);
   const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
   const [viewingTrainerProfile, setViewingTrainerProfile] = useState(null);
+  const [showAllOverviewReviews, setShowAllOverviewReviews] = useState(false);
 
   const loadPortal = useCallback(async (forceLoading = false) => {
     const studentId = effectiveUser?.id;
@@ -3426,46 +3427,59 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
 
             {tRevs.length > 0 && (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "10px", marginTop: "10px" }}>
-                {tRevs.slice(0, 3).map((rev) => {
-                  const meta = formatReviewerMeta(rev);
-                  const revDate = getReviewTimestamp(rev);
-                  return (
-                    <div
-                      key={rev.id}
-                      style={{
-                        padding: "11px 13px",
-                        borderRadius: "8px",
-                        background: "#f8fafc",
-                        border: "1px solid var(--line)",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
-                        <div>
-                          <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
-                          {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "10px", marginTop: "10px" }}>
+                  {(showAllOverviewReviews ? tRevs : tRevs.slice(0, 6)).map((rev) => {
+                    const meta = formatReviewerMeta(rev);
+                    const revDate = getReviewTimestamp(rev);
+                    return (
+                      <div
+                        key={rev.id}
+                        style={{
+                          padding: "11px 13px",
+                          borderRadius: "8px",
+                          background: "#f8fafc",
+                          border: "1px solid var(--line)",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                          <div>
+                            <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                            {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
+                          </div>
+                          <StarRow rating={rev.rating} size={12} />
                         </div>
-                        <StarRow rating={rev.rating} size={12} />
+                        {rev.course_name && (
+                          <div style={{ marginTop: "4px" }}>
+                            <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>{rev.course_name}</span>
+                          </div>
+                        )}
+                        {rev.review_text && (
+                          <p style={{ margin: "5px 0 4px", fontSize: "12px", color: "var(--ink)", lineHeight: 1.45, ...(showAllOverviewReviews ? {} : { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }) }}>
+                            {rev.review_text}
+                          </p>
+                        )}
+                        {revDate && (
+                          <small style={{ fontSize: "10.5px", color: "var(--muted)" }}>
+                            {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate))}
+                          </small>
+                        )}
                       </div>
-                      {rev.course_name && (
-                        <div style={{ marginTop: "4px" }}>
-                          <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>{rev.course_name}</span>
-                        </div>
-                      )}
-                      {rev.review_text && (
-                        <p style={{ margin: "5px 0 4px", fontSize: "12px", color: "var(--ink)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                          {rev.review_text}
-                        </p>
-                      )}
-                      {revDate && (
-                        <small style={{ fontSize: "10.5px", color: "var(--muted)" }}>
-                          {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate))}
-                        </small>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+                {tRevs.length > 6 && (
+                  <div style={{ display: "flex", justifyContent: "center", marginTop: "12px" }}>
+                    <button
+                      type="button"
+                      className="button compact"
+                      onClick={() => setShowAllOverviewReviews((prev) => !prev)}
+                    >
+                      {showAllOverviewReviews ? "Show Fewer Reviews" : `Show All ${tRevs.length} Ratings & Reviews`}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </section>
         );
@@ -3599,36 +3613,42 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               ) : null}
 
               {tReviews.length > 0 && (
-                <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "14px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
-                    <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
-                      Recent Student Reviews ({tReviews.length})
+                <div style={{ marginTop: "16px", borderTop: "1px solid var(--line)", paddingTop: "14px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+                    <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>
+                      All Student Ratings &amp; Reviews ({tReviews.length})
                     </strong>
                     <button type="button" className="text-link" onClick={() => setViewingTrainerProfile(trainer)}>
-                      See all {tReviews.length} reviews
+                      Open in Modal
                     </button>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "10px" }}>
-                    {tReviews.slice(0, 4).map((rev) => {
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+                    {tReviews.map((rev) => {
                       const meta = formatReviewerMeta(rev);
+                      const revDate = getReviewTimestamp(rev);
                       return (
-                        <div key={rev.id} style={{ padding: "10px 12px", borderRadius: "8px", background: "#f8fafc", border: "1px solid var(--line)" }}>
+                        <div key={rev.id} style={{ padding: "12px 14px", borderRadius: "10px", background: "#f8fafc", border: "1px solid var(--line)" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
                             <div>
-                              <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
-                              {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
+                              <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                              {meta && <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "1px" }}>{meta}</div>}
                             </div>
-                            <StarRow rating={rev.rating} size={12} />
+                            <StarRow rating={rev.rating} size={13} />
                           </div>
                           {rev.course_name && (
-                            <div style={{ marginTop: "4px" }}>
+                            <div style={{ marginTop: "6px" }}>
                               <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>{rev.course_name}</span>
                             </div>
                           )}
                           {rev.review_text && (
-                            <p style={{ margin: "5px 0 0", fontSize: "12px", color: "var(--ink)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                            <p style={{ margin: "6px 0 6px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
                               {rev.review_text}
                             </p>
+                          )}
+                          {revDate && (
+                            <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                              {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate))}
+                            </small>
                           )}
                         </div>
                       );

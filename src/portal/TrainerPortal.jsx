@@ -2245,7 +2245,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
           {myTrainerReviews.length > 0 ? (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
-              {myTrainerReviews.slice(0, 6).map((rev) => {
+              {myTrainerReviews.map((rev) => {
                 const reviewerMeta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
                 const revDate = getReviewTimestamp(rev);
