@@ -11,7 +11,7 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isAbapLabCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
@@ -1946,14 +1946,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           </div>
 
           <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
-            {isItCourse(course) && (
+            {isLabEligibleCourse(course) && (
               <button
                 type="button"
                 className="button primary compact"
                 onClick={() => navigate("Code Lab")}
-                title={`Open interactive IT Code Lab for ${course.name}`}
+                title={`Open interactive ${isAbapLabCourse(course) ? "SAP ABAP S/4HANA Lab" : "IT Code Lab"} for ${course.name}`}
               >
-                <Code2 size={13} /> Open Code Lab
+                <Code2 size={13} /> {isAbapLabCourse(course) ? "Open ABAP Lab" : "Open Code Lab"}
               </button>
             )}
             <button
