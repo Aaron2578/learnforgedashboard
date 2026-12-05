@@ -11,7 +11,7 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isItCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
@@ -437,7 +437,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const attemptByTest = useMemo(() => new Map(attempts.map((item) => [item.assessment_id, item])), [attempts]);
   const coursesById = useMemo(() => Object.fromEntries(courses.map((c) => [c.id, c])), [courses]);
   const enrolledItCourses = useMemo(
-    () => courses.filter((c) => enrolledCourseIds.has(c.id) && isItCourse(c)),
+    () => courses.filter((c) => enrolledCourseIds.has(c.id) && isLabEligibleCourse(c)),
     [courses, enrolledCourseIds]
   );
   const hasItLabAccess = enrolledItCourses.length > 0;
@@ -2793,7 +2793,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     Tests: ["Coursework", "Tests", "Complete your online tests and see your score immediately."],
     Courses: ["My campus", "Courses", "Courses your administrator has enrolled you in."],
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
-    "Code Lab": ["IT Practice Environment", "Code Lab & Compiler", "Run Python, Java, C/C++, SQL, Data Analytics charts, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
+    "Code Lab": ["IT & SAP ABAP Practice Environment", "Code Lab & Compiler", "Run SAP ABAP S/4HANA (MARA, ACDOCA, SFLIGHT), Python, Java, C/C++, SQL, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
     Tasks: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
     Notes: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
     Attendance: ["My campus", "Attendance", "Your recorded attendance."],

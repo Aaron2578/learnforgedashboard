@@ -1,6 +1,7 @@
-// Shared course classification utilities for IT vs SAP tracks and Code Lab access
+// Shared course classification utilities for IT vs SAP tracks and Code & ABAP Lab access
 
-const SAP_PATTERN = /\bSAP\b|FICO|\bMM\b|\bSD\b|ABAP|HANA|S\/4HANA/i;
+const SAP_PATTERN = /\bSAP\b|FICO|\bMM\b|\bSD\b|ABAP|HANA|S\/4HANA|S4HANA/i;
+const ABAP_PATTERN = /ABAP|S\/?4\s*HANA|S4HANA|\bHANA\b|FIORI|\bRAP\b|CDS/i;
 const IT_PATTERN = /JAVA|PYTHON|REACT|WEB|SQL|CLOUD|NODE|FULL\s*STACK|DATA\s*ANALYTICS|POWER\s*BI|TABLEAU|MERN|TESTING|SELENIUM|JUNIT|C\+\+|\bC\s*(?:PROGRAMMING|LANG(?:UAGE)?)?\b|HTML|CSS|JAVASCRIPT|\bJS\b|SOFTWARE/i;
 
 export function isSapCourse(course) {
@@ -13,6 +14,12 @@ export function isSapCourse(course) {
   return SAP_PATTERN.test(name);
 }
 
+export function isAbapLabCourse(course) {
+  if (!course) return false;
+  const text = `${course.code || ""} ${course.name || ""} ${course.description || ""}`;
+  return ABAP_PATTERN.test(text);
+}
+
 export function isItCourse(course) {
   if (!course) return false;
   if (isSapCourse(course)) return false;
@@ -22,13 +29,20 @@ export function isItCourse(course) {
   return dept === "IT" || code.startsWith("TMIT") || IT_PATTERN.test(name);
 }
 
+export function isLabEligibleCourse(course) {
+  return isItCourse(course) || isAbapLabCourse(course);
+}
+
 /**
- * Maps an enrolled IT course list to recommended default lab mode & highlighted tracks.
+ * Maps an enrolled IT or SAP ABAP course list to recommended default lab mode & highlighted tracks.
  */
-export function getCourseLabRecommendations(itCourses = []) {
+export function getCourseLabRecommendations(coursesList = []) {
   const recommended = new Set();
-  for (const course of itCourses) {
+  for (const course of coursesList) {
     const text = `${course.code || ""} ${course.name || ""} ${course.description || ""}`;
+    if (isAbapLabCourse(course)) {
+      recommended.add("sap-abap");
+    }
     if (/PYTHON/i.test(text)) {
       recommended.add("python");
       if (/FULL\s*STACK/i.test(text)) {

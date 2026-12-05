@@ -637,9 +637,9 @@ function App({ user, profile, supabase, onSignOut }) {
     return (
       <>
         <PageHeading
-          eyebrow="IT Practice Environment"
+          eyebrow="IT & SAP ABAP Practice Environment"
           title="Code Lab & Online Compiler"
-          description="Practice and demonstrate Python, Java, C/C++, SQL, Data Analytics, React JSX, Web Dev, Unit Testing, and BI Visuals."
+          description="Practice and demonstrate SAP ABAP S/4HANA, Python, Java, C/C++, SQL, Data Analytics, React JSX, Web Dev, Unit Testing, and BI Visuals."
         />
         <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}>
           <OnlineCompiler roleLabel="Administrator" supabase={supabase} />

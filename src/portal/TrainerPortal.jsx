@@ -55,7 +55,7 @@ import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isItCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
@@ -495,7 +495,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }, [courses, activeTrainerId, activeTrainer]);
 
   const myTrainerCourseIds = useMemo(() => new Set(myTrainerCourses.map((c) => c.id)), [myTrainerCourses]);
-  const trainerItCourses = useMemo(() => myTrainerCourses.filter(isItCourse), [myTrainerCourses]);
+  const trainerItCourses = useMemo(() => myTrainerCourses.filter(isLabEligibleCourse), [myTrainerCourses]);
   const trainerHasItLab = trainerItCourses.length > 0 || myTrainerCourses.length === 0;
   const trainerRecommendedModes = useMemo(
     () => getCourseLabRecommendations(trainerItCourses),

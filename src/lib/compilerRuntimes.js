@@ -1,5 +1,6 @@
-// Compiler runtimes, sandbox builders, and educational templates for LearnForge IT Code Lab
+// Compiler runtimes, sandbox builders, and educational templates for LearnForge Code Lab
 import { transform as sucraseTransform } from "sucrase";
+import { SAP_ABAP_TEMPLATES } from "./abapRuntime.js";
 
 export const SAMPLE_SALES_CSV = `order_id,date,region,category,product,units,unit_price,revenue,customer_tier
 1001,2026-01-05,South,Cloud,AWS Training Lab,4,149,596,Enterprise
@@ -712,6 +713,17 @@ describe("Cart Discount Calculator", () => {
 `,
       },
     ],
+  },
+  {
+    id: "sap-abap",
+    label: "SAP ABAP (S/4HANA)",
+    group: "SAP & Enterprise",
+    editorLang: "sql",
+    fileExt: "z_s4hana_lab.prog.abap",
+    supportsStdin: false,
+    runtimeBadge: "SAP ABAP S/4HANA Lab (@abaplint + OpenSQL SQLite)",
+    description: "Write and run ABAP 7.40+ reports, OO classes, and OpenSQL queries against pre-loaded S/4HANA tables (MARA, MAKT, KNA1, VBAK, VBAP, ACDOCA, SFLIGHT).",
+    templates: SAP_ABAP_TEMPLATES,
   },
 ];
 

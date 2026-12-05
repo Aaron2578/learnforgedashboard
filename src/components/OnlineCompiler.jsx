@@ -41,6 +41,12 @@ import {
   runSqlBrowser,
   tryCloudCompiler,
 } from "../lib/compilerRuntimes.js";
+import {
+  runAbapBrowser,
+  getAbapSchemaSnapshot,
+  resetAbapDatabase,
+  previewAbapTable,
+} from "../lib/abapRuntime.js";
 
 function getCodeMirrorExtension(langKey) {
   switch (langKey) {
@@ -96,10 +102,11 @@ export default function OnlineCompiler({
   const [fontSize, setFontSize] = useState(14);
   const [copied, setCopied] = useState(false);
 
-  // Analytics CSV & SQL schema state
+  // Analytics CSV & SQL / S/4HANA schema state
   const [csvText, setCsvText] = useState(SAMPLE_SALES_CSV);
   const [csvFileName, setCsvFileName] = useState("sample_sales.csv");
   const [sqlSchema, setSqlSchema] = useState([]);
+  const [abapSchema, setAbapSchema] = useState([]);
 
   // Execution & Output state
   const [running, setRunning] = useState(false);
@@ -138,15 +145,22 @@ export default function OnlineCompiler({
     }
   }, []);
 
-  // Load SQL schema cleanly when switching to SQL Studio
+  // Load SQL schema cleanly when switching to SQL Studio or SAP ABAP S/4HANA Lab
   useEffect(() => {
-    if (modeId !== "sql") return;
     let mounted = true;
-    getSqlSchemaSnapshot()
-      .then((schema) => {
-        if (mounted) setSqlSchema(schema);
-      })
-      .catch(() => {});
+    if (modeId === "sql") {
+      getSqlSchemaSnapshot()
+        .then((schema) => {
+          if (mounted) setSqlSchema(schema);
+        })
+        .catch(() => {});
+    } else if (modeId === "sap-abap") {
+      getAbapSchemaSnapshot()
+        .then((schema) => {
+          if (mounted) setAbapSchema(schema);
+        })
+        .catch(() => {});
+    }
     return () => {
       mounted = false;
     };
@@ -252,6 +266,17 @@ export default function OnlineCompiler({
         return;
       }
 
+      // 4b. SAP ABAP S/4HANA Browser Lab (@abaplint + SQLite DDIC)
+      if (modeId === "sap-abap") {
+        setStatusMessage("Compiling SAP ABAP & querying S/4HANA tables...");
+        const res = await runAbapBrowser(code, { onStatus: setStatusMessage });
+        if (res.schema) setAbapSchema(res.schema);
+        setExecResult(res);
+        setRunning(false);
+        setStatusMessage("");
+        return;
+      }
+
       // 5. Try optional Cloud Edge Function for Java / C / C++ / Python if configured by Admin
       if (["java", "c", "cpp", "python"].includes(modeId)) {
         const cloud = await tryCloudCompiler({ supabase, language: modeId, source: code, stdin });
@@ -331,6 +356,34 @@ export default function OnlineCompiler({
       engine: "SQLite 3 WASM (Browser)",
     });
     setStatusMessage("");
+  }
+
+  async function handleResetAbapDb() {
+    setStatusMessage("Resetting SAP S/4HANA DDIC tables...");
+    const schema = await resetAbapDatabase();
+    setAbapSchema(schema);
+    setExecResult({
+      ok: true,
+      sqlResults: [],
+      stdout: "SAP S/4HANA training tables (MARA, MAKT, KNA1, VBAK, VBAP, ACDOCA, SFLIGHT) reset to initial state.",
+      stderr: "",
+      engine: "SAP ABAP S/4HANA Lab",
+    });
+    setStatusMessage("");
+  }
+
+  async function handlePreviewAbapTable(tbl) {
+    setOutputTab("output");
+    const tableData = await previewAbapTable(tbl.table);
+    if (tableData) {
+      setExecResult({
+        ok: true,
+        sqlResults: [{ columns: tableData.columns, values: tableData.values }],
+        stdout: `SE16N Data Browser Preview: ${tbl.table} (${tbl.description}) — ${tbl.module}`,
+        stderr: "",
+        engine: "SAP S/4HANA DDIC (SE11 / SE16N)",
+      });
+    }
   }
 
   function handleCsvFileUpload(e) {
@@ -430,7 +483,7 @@ export default function OnlineCompiler({
           </span>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <strong style={{ fontSize: "16px", color: "var(--ink)" }}>LearnForge IT Code Lab</strong>
+              <strong style={{ fontSize: "16px", color: "var(--ink)" }}>LearnForge Code &amp; SAP ABAP Lab</strong>
               <span className="badge blue" style={{ fontSize: "11px" }}>
                 {roleLabel} Workspace
               </span>
@@ -539,6 +592,12 @@ export default function OnlineCompiler({
                   <RefreshCw size={13} /> Reset DB
                 </button>
               )}
+
+              {modeId === "sap-abap" && (
+                <button type="button" className="button compact" onClick={handleResetAbapDb} title="Restore SAP S/4HANA training tables">
+                  <RefreshCw size={13} /> Reset S/4HANA DB
+                </button>
+              )}
             </div>
 
             <div className="compiler-toolbar-right">
@@ -586,6 +645,27 @@ export default function OnlineCompiler({
                 >
                   <strong>{tbl.table}</strong>
                   <small>({tbl.columns.map((c) => c.name).slice(0, 4).join(", ")}{tbl.columns.length > 4 ? "…" : ""})</small>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* SAP S/4HANA DDIC Schema Explorer (SE11 / SE16N) */}
+          {modeId === "sap-abap" && abapSchema.length > 0 && (
+            <div className="compiler-schema-bar">
+              <span className="compiler-schema-title">
+                <Database size={13} /> S/4HANA DDIC (SE11):
+              </span>
+              {abapSchema.map((tbl) => (
+                <button
+                  key={tbl.table}
+                  type="button"
+                  className="compiler-schema-pill"
+                  title={`${tbl.description} (${tbl.module}) — Fields: ${tbl.columns.map((c) => c.name).join(", ")}. Click to inspect rows.`}
+                  onClick={() => handlePreviewAbapTable(tbl)}
+                >
+                  <strong>{tbl.table}</strong>
+                  <small>({tbl.rowCount} rows · {tbl.columns.map((c) => c.name).slice(0, 3).join(", ")}…)</small>
                 </button>
               ))}
             </div>
@@ -726,8 +806,8 @@ export default function OnlineCompiler({
                     </div>
                   )}
 
-                  {/* SQL Result Tables */}
-                  {modeId === "sql" && execResult?.sqlResults?.length > 0 && (
+                  {/* SQL / S4HANA SE16N Result Tables */}
+                  {(modeId === "sql" || modeId === "sap-abap") && execResult?.sqlResults?.length > 0 && (
                     <div className="compiler-sql-results">
                       {execResult.sqlResults.map((tbl, idx) => (
                         <div key={idx} className="compiler-sql-result-block">
