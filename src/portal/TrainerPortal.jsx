@@ -60,7 +60,7 @@ import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseU
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
-import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
+import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
@@ -350,10 +350,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         if (msg.includes("trainer_reviews") || reviewsRes.error.code === "42P01") {
           setReviewsTableMissing(true);
         }
-        setTrainerReviews([]);
+        setTrainerReviews(mergeWithBaselineReviews([]));
       } else {
         setReviewsTableMissing(false);
-        setTrainerReviews(reviewsRes?.data || []);
+        setTrainerReviews(mergeWithBaselineReviews(reviewsRes?.data || []));
       }
     } catch (err) {
       console.error("TrainerPortal load error:", err);
@@ -525,6 +525,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         : "0.0",
     [myTrainerReviews]
   );
+  const myTrainerStudentCount = useMemo(() => {
+    const trainerIdentity = activeTrainer || (isAdminPreview ? null : profile) || { id: activeTrainerId, email: user?.email };
+    return getTrainerStudentCount({
+      trainer: trainerIdentity,
+      students,
+      enrollments,
+      trainerStudents,
+      courses,
+    });
+  }, [activeTrainer, isAdminPreview, profile, activeTrainerId, user?.email, students, enrollments, trainerStudents, courses]);
   const trainerItCourses = useMemo(() => myTrainerCourses.filter(isLabEligibleCourse), [myTrainerCourses]);
   const trainerHasItLab = trainerItCourses.length > 0 || myTrainerCourses.length === 0;
   const trainerRecommendedModes = useMemo(
@@ -2208,9 +2218,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <div>
               <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span>My Profile &amp; Student Reviews</span>
+                <span className="badge blue" style={{ fontSize: "11px" }}>
+                  <Users size={12} /> {myTrainerStudentCount} Student{myTrainerStudentCount === 1 ? "" : "s"}
+                </span>
                 {myTrainerReviews.length > 0 && (
-                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a" }}>
-                    <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {myAvgRating} / 5 ({myTrainerReviews.length})
+                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <StarRow rating={Math.round(Number(myAvgRating))} size={12} />
+                    <span>{myAvgRating} / 5 ({myTrainerReviews.length})</span>
                   </span>
                 )}
               </h2>
@@ -7354,6 +7368,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           trainer={activeTrainer || profile || { id: activeTrainerId, email: user?.email }}
           courses={myTrainerCourses}
           reviews={trainerReviews}
+          studentCount={myTrainerStudentCount}
           isOwnProfile={true}
           canReview={false}
           reviewsTableMissing={reviewsTableMissing}

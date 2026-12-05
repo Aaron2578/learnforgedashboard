@@ -16,11 +16,11 @@ import StudentAccessModal from "../components/StudentAccessModal";
 import ApproveStudentModal from "../components/ApproveStudentModal";
 import CreateTrainerModal from "../components/CreateTrainerModal";
 import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal";
-import TrainerProfileReviewsModal from "../components/TrainerProfileReviewsModal";
+import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, resolveStorageSignedUrl } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
-import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
+import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 
 const headings = {
   Overview: ["Workspace", "Admin overview", "Manage students, course access, and learning records in one place."],
@@ -147,11 +147,33 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         submissionsResult,
         reviewsResult,
       ] = await Promise.all([
-        supabase.from("profiles").select("id, email, full_name, is_approved, timing, trainer_id, created_at").eq("role", "student").order("created_at", { ascending: false }),
+        supabase
+          .from("profiles")
+          .select("id, email, full_name, is_approved, timing, trainer_id, can_review_trainer, created_at")
+          .eq("role", "student")
+          .order("created_at", { ascending: false })
+          .then(async (r) => {
+            if (r.error && /can_review_trainer/i.test(r.error.message || "")) {
+              return supabase
+                .from("profiles")
+                .select("id, email, full_name, is_approved, timing, trainer_id, created_at")
+                .eq("role", "student")
+                .order("created_at", { ascending: false });
+            }
+            return r;
+          }),
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
         supabase.from("trainer_students").select("trainer_id, student_id").then((r) => r.error ? { data: [] } : r),
         supabase.from("courses").select("id, name, code, description, department, instructor, trainer_id, schedule, room, created_at").order("created_at", { ascending: false }),
-        supabase.from("course_enrollments").select("course_id, student_id"),
+        supabase
+          .from("course_enrollments")
+          .select("id, course_id, student_id, is_completed, completed_at, review_allowed")
+          .then(async (r) => {
+            if (r.error && /(is_completed|review_allowed|completed_at)/i.test(r.error.message || "")) {
+              return supabase.from("course_enrollments").select("course_id, student_id");
+            }
+            return r;
+          }),
         supabase.rpc("get_database_storage_stats"),
         supabase.from("student_notes").select("id, student_id"),
         supabase.from("course_materials").select("*").order("created_at", { ascending: false }),
@@ -192,10 +214,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         if (msg.includes("trainer_reviews") || reviewsResult.error.code === "42P01") {
           setReviewsTableMissing(true);
         }
-        setTrainerReviews([]);
+        setTrainerReviews(mergeWithBaselineReviews([]));
       } else {
         setReviewsTableMissing(false);
-        setTrainerReviews(reviewsResult?.data ?? []);
+        setTrainerReviews(mergeWithBaselineReviews(reviewsResult?.data ?? []));
       }
       const loadedAllNotes = allNotesResult.data ?? [];
       setAllStudentNotes(loadedAllNotes);
@@ -519,6 +541,65 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       await loadData();
     }
     setBusy(false);
+  }
+
+  async function toggleStudentReviewPermission(student, allowed, course = null) {
+    if (!student?.id) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { error: rpcErr } = await supabase.rpc("set_student_review_permission", {
+        p_student_id: student.id,
+        p_allowed: Boolean(allowed),
+        p_course_id: course?.id || null,
+      });
+
+      if (rpcErr) {
+        if (course?.id) {
+          const { error: ceErr } = await supabase
+            .from("course_enrollments")
+            .update({
+              is_completed: Boolean(allowed),
+              review_allowed: Boolean(allowed),
+              completed_at: allowed ? new Date().toISOString() : null,
+            })
+            .eq("student_id", student.id)
+            .eq("course_id", course.id);
+          if (ceErr) throw new Error("Run migration 20261205000005_course_completion_review_permission.sql in Supabase SQL Editor to enable course-completion review permissions.");
+        } else {
+          const { error: profErr } = await supabase
+            .from("profiles")
+            .update({ can_review_trainer: Boolean(allowed) })
+            .eq("id", student.id);
+          if (profErr) throw new Error("Run migration 20261205000005_course_completion_review_permission.sql in Supabase SQL Editor to enable review permissions.");
+        }
+      }
+
+      if (course?.id) {
+        setEnrollments((prev) =>
+          prev.map((e) =>
+            e.student_id === student.id && e.course_id === course.id
+              ? { ...e, is_completed: Boolean(allowed), review_allowed: Boolean(allowed) }
+              : e
+          )
+        );
+      } else {
+        setStudents((prev) =>
+          prev.map((s) => (s.id === student.id ? { ...s, can_review_trainer: Boolean(allowed) } : s))
+        );
+      }
+
+      onToast(
+        allowed
+          ? `Course completed & trainer review unlocked for ${student.full_name || student.email}!`
+          : `Trainer review locked for ${student.full_name || student.email}.`
+      );
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not update trainer review permission.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function copyInviteLink(student) {
@@ -2633,14 +2714,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             (t.full_name || "").toLowerCase().includes("aaron") ||
             (t.email || "").toLowerCase().includes("aaron")
           ) || { id: dashboardReviews[0]?.trainer_id || "", full_name: "Aaron", email: "" };
+        const aaronStudentCount = getTrainerStudentCount({
+          trainer: aaronTrainer,
+          students,
+          enrollments,
+          trainerStudents,
+          courses,
+        });
         return (
           <section className="card panel" style={{ marginTop: "20px" }}>
             <div className="panel-heading">
               <div>
                 <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                   <span>Student Feedback &amp; Trainer Reviews</span>
-                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a" }}>
-                    <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {avgAll} / 5 ({dashboardReviews.length} approved)
+                  <span className="badge blue" style={{ fontSize: "11px" }}>
+                    <Users size={11} /> {aaronStudentCount} Student{aaronStudentCount === 1 ? "" : "s"}
+                  </span>
+                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <StarRow rating={Math.round(Number(avgAll))} size={12} />
+                    <span>{avgAll} / 5 ({dashboardReviews.length} reviews)</span>
                   </span>
                 </h2>
                 <p>Verified student reviews approved for display across your campus dashboard.</p>
@@ -2901,6 +2993,34 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       <span>Make Trainer</span>
                     </button>
 
+                    {(() => {
+                      const hasCourseCompletion = enrollments.some(
+                        (e) => e.student_id === student.id && (e.is_completed || e.review_allowed)
+                      );
+                      const reviewUnlocked = Boolean(student.can_review_trainer || hasCourseCompletion);
+                      return (
+                        <button
+                          className="button compact"
+                          type="button"
+                          disabled={busy}
+                          style={{
+                            background: reviewUnlocked ? "#dcfce7" : "#fefce8",
+                            color: reviewUnlocked ? "#166534" : "#92400e",
+                            borderColor: reviewUnlocked ? "#86efac" : "#fde68a",
+                          }}
+                          onClick={() => toggleStudentReviewPermission(student, !reviewUnlocked)}
+                          title={
+                            reviewUnlocked
+                              ? "Student can rate trainer after course completion. Click to lock."
+                              : "Allow student to rate & review trainer after course completion"
+                          }
+                        >
+                          <Star size={13} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
+                          <span>{reviewUnlocked ? "Review Allowed ✓" : "Allow Review"}</span>
+                        </button>
+                      );
+                    })()}
+
                     <button
                       className="button compact danger-icon"
                       type="button"
@@ -3113,29 +3233,36 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         <Clock3 size={12} /> Shift: <em>Unassigned</em> <Pencil size={10} style={{ marginLeft: "3px", opacity: 0.6 }} />
                       </span>
                     )}
-                    <span
-                      className="student-timing-chip"
-                      style={{ background: "#eff6ff", color: "#2563eb", borderColor: "#bfdbfe", cursor: "pointer" }}
-                      onClick={() => setAssigningTrainer(trainer)}
-                      title="Click to manage assigned students"
-                    >
-                      <Users size={12} /> Assigned: <strong>{assignedList.length} Students</strong>
-                    </span>
                     {(() => {
+                      const totalTrainerStudents = Math.max(
+                        assignedList.length,
+                        getTrainerStudentCount({ trainer, students, enrollments, trainerStudents, courses })
+                      );
                       const tRevs = trainerReviews.filter((r) => reviewMatchesTrainer(r, trainer));
                       const avg = tRevs.length
                         ? (tRevs.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tRevs.length).toFixed(1)
                         : "0.0";
                       return (
-                        <span
-                          className="student-timing-chip"
-                          style={{ background: "#fefce8", color: "#92400e", borderColor: "#fde68a", cursor: "pointer" }}
-                          onClick={() => setViewingTrainerReviews(trainer)}
-                          title="Click to view trainer profile and student reviews"
-                        >
-                          <Star size={12} fill={tRevs.length ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />{" "}
-                          <strong>{tRevs.length ? `${avg}★` : "No ratings"}</strong> ({tRevs.length} review{tRevs.length === 1 ? "" : "s"})
-                        </span>
+                        <>
+                          <span
+                            className="student-timing-chip"
+                            style={{ background: "#eff6ff", color: "#2563eb", borderColor: "#bfdbfe", cursor: "pointer" }}
+                            onClick={() => setAssigningTrainer(trainer)}
+                            title="Total students assigned / enrolled with this trainer"
+                          >
+                            <Users size={12} /> Students: <strong>{totalTrainerStudents}</strong>
+                          </span>
+                          <span
+                            className="student-timing-chip"
+                            style={{ background: "#fefce8", color: "#92400e", borderColor: "#fde68a", cursor: "pointer", gap: "6px" }}
+                            onClick={() => setViewingTrainerReviews(trainer)}
+                            title="Click to view trainer profile, rating stars, and student reviews"
+                          >
+                            <StarRow rating={Math.round(Number(avg))} size={12} />
+                            <strong>{tRevs.length ? `${avg}★` : "0.0★"}</strong>
+                            <span>({tRevs.length} review{tRevs.length === 1 ? "" : "s"})</span>
+                          </span>
+                        </>
                       );
                     })()}
                   </div>
@@ -3994,6 +4121,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         trainer={viewingTrainerReviews}
         courses={courses}
         reviews={trainerReviews}
+        studentCount={getTrainerStudentCount({
+          trainer: viewingTrainerReviews,
+          students,
+          enrollments,
+          trainerStudents,
+          courses,
+        })}
         isOwnProfile={true}
         canReview={false}
         reviewsTableMissing={reviewsTableMissing}
@@ -4040,6 +4174,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         onDeleteManualNote={handleDeleteManualNoteForStudent}
         onEnrollStudent={enrollStudentInCourse}
         onUnenrollStudent={unenrollStudentFromCourse}
+        onToggleCourseReview={(stu, crs, allowed) => toggleStudentReviewPermission(stu, allowed, crs)}
         onCreateAndEnrollCourse={async (coursePayload, studentId) => {
           const created = await createCourseInline(coursePayload);
           if (created?.id && studentId) {

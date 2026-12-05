@@ -2,7 +2,7 @@ import { useState } from "react";
 import {
   BookOpen, Check, CheckCircle2, ClipboardList, Clock3, Copy, ExternalLink, Eye,
   FileText, GraduationCap, HardDrive, KeyRound, Link2, Lock, Pencil, Plus,
-  Send, ShieldCheck, Trash2, Unlock, Upload, Users, X
+  Send, ShieldCheck, Star, Trash2, Unlock, Upload, Users, X
 } from "lucide-react";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel } from "../lib/driveUtils.js";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
@@ -29,6 +29,7 @@ export default function StudentAccessModal({
   onEnrollStudent,
   onUnenrollStudent,
   onCreateAndEnrollCourse,
+  onToggleCourseReview,
   onPreviewDoc,
   onToast = () => {},
 }) {
@@ -580,14 +581,59 @@ export default function StudentAccessModal({
                       </small>
                     </div>
 
-                    <button
-                      type="button"
-                      className="modal-unenroll-btn"
-                      onClick={() => onUnenrollStudent(course.id, student.id)}
-                      title={`Remove student from ${course.code}`}
-                    >
-                      <X size={12} /> Unenroll
-                    </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      {(() => {
+                        const enrollmentRec = enrollments.find(
+                          (e) => e.student_id === student.id && e.course_id === course.id
+                        );
+                        const reviewAllowed = Boolean(
+                          enrollmentRec?.review_allowed || enrollmentRec?.is_completed
+                        );
+                        return onToggleCourseReview ? (
+                          <button
+                            type="button"
+                            className={`button compact ${reviewAllowed ? "" : "primary"}`}
+                            disabled={togglingId === `review-${course.id}`}
+                            style={{
+                              fontSize: "11.5px",
+                              padding: "4px 10px",
+                              background: reviewAllowed ? "#dcfce7" : undefined,
+                              color: reviewAllowed ? "#166534" : undefined,
+                              borderColor: reviewAllowed ? "#86efac" : undefined,
+                            }}
+                            onClick={async () => {
+                              setTogglingId(`review-${course.id}`);
+                              try {
+                                await onToggleCourseReview(student, course, !reviewAllowed);
+                                setNotice(
+                                  !reviewAllowed
+                                    ? `Course "${course.name}" marked completed! ${student.full_name || "Student"} can now rate their trainer.`
+                                    : `Trainer review permission locked for "${course.name}".`
+                                );
+                              } finally {
+                                setTogglingId(null);
+                              }
+                            }}
+                            title={
+                              reviewAllowed
+                                ? "Course completed & trainer review allowed. Click to lock review."
+                                : "Mark course completed so student can submit a trainer rating & review"
+                            }
+                          >
+                            <Star size={12} fill={reviewAllowed ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
+                            <span>{reviewAllowed ? "Completed · Review Allowed" : "Complete & Allow Review"}</span>
+                          </button>
+                        ) : null;
+                      })()}
+                      <button
+                        type="button"
+                        className="modal-unenroll-btn"
+                        onClick={() => onUnenrollStudent(course.id, student.id)}
+                        title={`Remove student from ${course.code}`}
+                      >
+                        <X size={12} /> Unenroll
+                      </button>
+                    </div>
                   </div>
 
                   {/* Section: Notes Available for this Course */}

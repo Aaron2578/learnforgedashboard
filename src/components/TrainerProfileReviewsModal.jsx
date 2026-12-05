@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock3,
   GraduationCap,
+  Lock,
   Mail,
   MessageSquare,
   Pencil,
@@ -11,6 +12,7 @@ import {
   Star,
   Trash2,
   UserCheck,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -62,9 +64,11 @@ export default function TrainerProfileReviewsModal({
   trainer,
   courses = [],
   reviews = [],
+  studentCount = null,
   currentStudentId = "",
   currentStudentName = "",
   canReview = false,
+  reviewLockedReason = "",
   isOwnProfile = false,
   onEditProfile,
   onSubmitReview,
@@ -205,7 +209,7 @@ export default function TrainerProfileReviewsModal({
           </div>
         </div>
 
-        {/* Courses & Rating Summary */}
+        {/* Courses, Student Count & Rating Summary */}
         <div
           style={{
             display: "grid",
@@ -215,9 +219,16 @@ export default function TrainerProfileReviewsModal({
           }}
         >
           <div style={{ padding: "14px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
-            <span style={{ fontSize: "11px", textTransform: "uppercase", fontWeight: 700, color: "var(--muted)" }}>
-              Student Rating
-            </span>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+              <span style={{ fontSize: "11px", textTransform: "uppercase", fontWeight: 700, color: "var(--muted)" }}>
+                Trainer Rating
+              </span>
+              {studentCount !== null && studentCount !== undefined && (
+                <span className="badge blue" style={{ fontSize: "11px", padding: "2px 8px" }}>
+                  <Users size={11} /> {studentCount} Student{studentCount === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
             <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "6px" }}>
               <strong style={{ fontSize: "26px", color: "var(--ink)", lineHeight: 1 }}>{avgRating}</strong>
               <div>
@@ -277,6 +288,26 @@ export default function TrainerProfileReviewsModal({
                 Copy Setup SQL
               </button>
             )}
+          </div>
+        )}
+
+        {!canReview && !isOwnProfile && reviewLockedReason && !reviewsTableMissing && (
+          <div
+            className="portal-alert"
+            style={{
+              marginBottom: "16px",
+              background: "#f8fafc",
+              borderColor: "#cbd5e1",
+              color: "#334155",
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+            }}
+          >
+            <Lock size={15} style={{ color: "#4f46e5", flexShrink: 0 }} />
+            <span>
+              <strong>Course Completion Review Lock:</strong> {reviewLockedReason}
+            </span>
           </div>
         )}
 
@@ -360,7 +391,7 @@ export default function TrainerProfileReviewsModal({
                 const reviewerMeta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
                 const revDate = getReviewTimestamp(rev);
-                const canDeleteCard = Boolean(onDeleteReview && (isMine || !canReview));
+                const canDeleteCard = Boolean(onDeleteReview && !String(rev.id || "").startsWith("seed-") && (isMine || !canReview));
                 return (
                   <div
                     key={rev.id}

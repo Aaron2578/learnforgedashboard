@@ -14,7 +14,7 @@ import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadE
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
-import { reviewMatchesTrainer } from "../lib/reviewUtils.js";
+import { formatReviewerMeta, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
@@ -171,6 +171,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [permittedMaterialIds, setPermittedMaterialIds] = useState(() => new Set());
   const [permittedAssessmentIds, setPermittedAssessmentIds] = useState(() => new Set());
   const [enrolledCourseIds, setEnrolledCourseIds] = useState(() => new Set());
+  const [enrolledCourseRows, setEnrolledCourseRows] = useState([]);
+  const [portalStudentsRoster, setPortalStudentsRoster] = useState([]);
+  const [portalEnrollmentsRoster, setPortalEnrollmentsRoster] = useState([]);
+  const [studentCanReviewGlobal, setStudentCanReviewGlobal] = useState(false);
   const [viewingDocument, setViewingDocument] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [attempts, setAttempts] = useState([]);
@@ -286,7 +290,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.from("download_requests").select("*").eq("student_id", studentId).order("requested_at", { ascending: false }),
       materialRecipientsQuery,
       assessmentRecipientsQuery,
-      supabase.from("course_enrollments").select("course_id").eq("student_id", studentId).then((r) => (r.error ? { data: [] } : r)),
+      supabase
+        .from("course_enrollments")
+        .select("course_id, is_completed, completed_at, review_allowed")
+        .eq("student_id", studentId)
+        .then(async (r) => {
+          if (r.error && /(is_completed|review_allowed|completed_at)/i.test(r.error.message || "")) {
+            return supabase
+              .from("course_enrollments")
+              .select("course_id")
+              .eq("student_id", studentId)
+              .then((fb) => (fb.error ? { data: [] } : fb));
+          }
+          return r.error ? { data: [] } : r;
+        }),
       supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => (r.error ? { data: [] } : r)),
       supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
       supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => (r.error ? { data: [] } : r)),
@@ -335,6 +352,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setPermittedMaterialIds(permittedMatIds);
     setPermittedAssessmentIds(new Set((assessmentRecipientsResult?.data ?? []).map((r) => r.assessment_id)));
     setEnrolledCourseIds(studentEnrolledCourseIds);
+    setEnrolledCourseRows(enrollmentResult?.data ?? []);
     setQuestions(questionResult.data ?? []);
     setAttempts(attemptResult.data ?? []);
     setConversations(loadedConversations);
@@ -350,20 +368,23 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     }
     setTrainersList(Array.from(trainerMap.values()));
     setTrainerStudents(Array.isArray(rpcData.assignments) ? rpcData.assignments : []);
+    setPortalStudentsRoster(Array.isArray(rpcData.students) ? rpcData.students : []);
+    setPortalEnrollmentsRoster(Array.isArray(rpcData.enrollments) ? rpcData.enrollments : []);
     const rpcStudentMatch = Array.isArray(rpcData.students)
       ? rpcData.students.find((s) => s.id === studentId)
       : null;
     setStudentDirectTrainerId(rpcStudentMatch?.trainer_id || "");
+    setStudentCanReviewGlobal(Boolean(rpcStudentMatch?.can_review_trainer));
 
     if (reviewsResult?.error) {
       const msg = (reviewsResult.error.message || "").toLowerCase();
       if (msg.includes("trainer_reviews") || reviewsResult.error.code === "42P01") {
         setReviewsTableMissing(true);
       }
-      setTrainerReviews([]);
+      setTrainerReviews(mergeWithBaselineReviews([]));
     } else {
       setReviewsTableMissing(false);
-      setTrainerReviews(reviewsResult?.data ?? []);
+      setTrainerReviews(mergeWithBaselineReviews(reviewsResult?.data ?? []));
     }
 
     setLoading(false);
@@ -470,6 +491,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_reviews" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_students" }, debouncedReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, debouncedReload)
       .subscribe();
 
     return () => {
@@ -544,8 +566,54 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       }
     }
 
-    return trainersList.filter((t) => assignedIds.has(t.id));
+    const matched = trainersList.filter((t) => assignedIds.has(t.id));
+    if (matched.length > 0) return matched;
+    const activeInstructorText = activeCourses.find((c) => (c.instructor || "").trim());
+    if (activeInstructorText?.instructor) {
+      const inst = activeInstructorText.instructor.trim().toLowerCase();
+      const byName = trainersList.find((t) => (t.full_name || "").toLowerCase().includes(inst) || inst.includes((t.full_name || "").toLowerCase()));
+      if (byName) return [byName];
+    }
+    return [];
   }, [effectiveUser?.id, studentDirectTrainerId, activeStudent?.trainer_id, trainerStudents, courses, enrolledCourseIds, trainersList]);
+
+  const visiblePortalTrainers = useMemo(() => {
+    if (myTrainers.length > 0) return myTrainers;
+    if (trainersList.length > 0) return trainersList;
+    // Ensure seeded trainer (Aaron) ratings remain visible if trainer profile row is not created yet
+    const hasAaronReviews = trainerReviews.some((r) => (r.trainer_name || "").toLowerCase().includes("aaron"));
+    return hasAaronReviews
+      ? [{ id: "trainer-aaron-directory", full_name: "Aaron", email: "", timing: "Full Time (09:30 AM - 06:30 PM)" }]
+      : [];
+  }, [myTrainers, trainersList, trainerReviews]);
+
+  function getStudentCountForTrainer(trainer) {
+    if (!trainer) return 0;
+    return getTrainerStudentCount({
+      trainer,
+      students: portalStudentsRoster,
+      enrollments: portalEnrollmentsRoster,
+      trainerStudents,
+      courses,
+    });
+  }
+
+  function canStudentReviewTrainer(trainer) {
+    if (isAdminPreview || !trainer) return false;
+    if (!trainer.id || String(trainer.id).startsWith("trainer-aaron-directory")) return false;
+    if (activeStudent?.can_review_trainer || studentCanReviewGlobal) return true;
+    return enrolledCourseRows.some((e) => {
+      if (!e.is_completed && !e.review_allowed) return false;
+      const c = coursesById[e.course_id];
+      if (!c) return false;
+      const tName = (trainer.full_name || "").trim().toLowerCase();
+      const inst = (c.instructor || "").trim().toLowerCase();
+      return (
+        c.trainer_id === trainer.id ||
+        (tName && inst && (inst.includes(tName) || tName.includes(inst)))
+      );
+    });
+  }
 
   async function handleSubmitTrainerReview({ trainerId, studentId, studentName, rating, reviewText }) {
     const matchedTrainer = trainersList.find((t) => t.id === trainerId);
@@ -2262,17 +2330,26 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   (t) =>
                     t.id === course.trainer_id ||
                     (course.instructor && t.full_name && t.full_name.toLowerCase().trim() === course.instructor.toLowerCase().trim())
-                ) || myTrainers[0];
-              return matchedTrainer ? (
+                ) || visiblePortalTrainers[0];
+              if (!matchedTrainer) return null;
+              const cRevs = trainerReviews.filter((r) => reviewMatchesTrainer(r, matchedTrainer));
+              const cAvg = cRevs.length
+                ? (cRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / cRevs.length).toFixed(1)
+                : null;
+              const cStudCount = getStudentCountForTrainer(matchedTrainer);
+              return (
                 <button
                   type="button"
                   className="button compact"
                   onClick={() => setViewingTrainerProfile(matchedTrainer)}
-                  title={`View ${matchedTrainer.full_name || "Trainer"}'s profile & share a review`}
+                  title={`View ${matchedTrainer.full_name || "Trainer"}'s profile, rating, and student reviews`}
                 >
-                  <Star size={13} style={{ color: "#f59e0b" }} /> Trainer &amp; Review
+                  <Star size={13} fill={cAvg ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />{" "}
+                  {matchedTrainer.full_name || "Trainer"}
+                  {cAvg ? ` · ${cAvg}★` : ""}
+                  {cStudCount > 0 ? ` · ${cStudCount} Students` : ""}
                 </button>
-              ) : null;
+              );
             })()}
             {isLabEligibleCourse(course) && (
               <button
@@ -3189,22 +3266,34 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
               </div>
             )}
-            {myTrainers.length > 0 && (
-              <button
-                type="button"
-                className="student-timing-chip"
-                onClick={() => setViewingTrainerProfile(myTrainers[0])}
-                style={{ cursor: "pointer", background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe" }}
-                title="View your trainer's profile and share a review"
-              >
-                <GraduationCap size={13} />
-                <span>
-                  Trainer: <strong>{myTrainers[0].full_name || myTrainers[0].email}</strong>
-                </span>
-                <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b", marginLeft: "2px" }} />
-                <span>Profile &amp; Review</span>
-              </button>
-            )}
+            {visiblePortalTrainers.length > 0 && (() => {
+              const primaryTrainer = visiblePortalTrainers[0];
+              const pRevs = trainerReviews.filter((r) => reviewMatchesTrainer(r, primaryTrainer));
+              const pAvg = pRevs.length
+                ? (pRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / pRevs.length).toFixed(1)
+                : "0.0";
+              const pStudents = getStudentCountForTrainer(primaryTrainer);
+              return (
+                <button
+                  type="button"
+                  className="student-timing-chip"
+                  onClick={() => setViewingTrainerProfile(primaryTrainer)}
+                  style={{ cursor: "pointer", background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe", gap: "6px" }}
+                  title="View your trainer's profile, student count, and ratings"
+                >
+                  <GraduationCap size={13} />
+                  <span>
+                    Trainer: <strong>{primaryTrainer.full_name || primaryTrainer.email}</strong>
+                  </span>
+                  <span>·</span>
+                  <Users size={12} /> <strong>{pStudents}</strong> Students
+                  <span>·</span>
+                  <StarRow rating={Math.round(Number(pAvg))} size={12} />
+                  <strong>{pAvg}★</strong>
+                  <span>({pRevs.length})</span>
+                </button>
+              );
+            })()}
           </div>
         </div>
         <button className="button" onClick={loadPortal}>Refresh data</button>
@@ -3272,11 +3361,120 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         </article>
       </section>
+
+      {/* Trainer Rating & Student Feedback Overview Card */}
+      {visiblePortalTrainers.length > 0 && (() => {
+        const primaryTrainer = visiblePortalTrainers[0];
+        const tRevs = sortReviewsNewestFirst(trainerReviews.filter((r) => reviewMatchesTrainer(r, primaryTrainer)));
+        const avg = tRevs.length
+          ? (tRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / tRevs.length).toFixed(1)
+          : "0.0";
+        const studentCount = getStudentCountForTrainer(primaryTrainer);
+        const reviewAllowed = canStudentReviewTrainer(primaryTrainer);
+
+        return (
+          <section className="card panel" style={{ marginTop: "18px" }}>
+            <div className="panel-heading">
+              <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    width: "42px",
+                    height: "42px",
+                    borderRadius: "10px",
+                    background: "linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)",
+                    color: "#ffffff",
+                    display: "grid",
+                    placeItems: "center",
+                    fontWeight: 800,
+                    fontSize: "15px",
+                  }}
+                >
+                  {(primaryTrainer.full_name || "TR").slice(0, 2).toUpperCase()}
+                </span>
+                <div>
+                  <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", margin: 0 }}>
+                    <span>Trainer: {primaryTrainer.full_name || primaryTrainer.email || "Instructor"}</span>
+                    <span className="badge blue" style={{ fontSize: "11px" }}>
+                      <Users size={11} /> {studentCount} Student{studentCount === 1 ? "" : "s"}
+                    </span>
+                    <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                      <StarRow rating={Math.round(Number(avg))} size={12} />
+                      <span>{avg} / 5 ({tRevs.length} reviews)</span>
+                    </span>
+                  </h2>
+                  <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
+                    {primaryTrainer.timing ? `Shift: ${primaryTrainer.timing} · ` : ""}
+                    {reviewAllowed
+                      ? "Course completed — you can rate & review this trainer"
+                      : "Admin enables rating & review after your course completion"}
+                  </p>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="button primary compact"
+                  onClick={() => setViewingTrainerProfile(primaryTrainer)}
+                >
+                  <Star size={13} /> {reviewAllowed ? "Rate & View Reviews" : `View All ${tRevs.length} Reviews`}
+                </button>
+                <button type="button" className="text-link" onClick={() => navigate("My Trainer")}>
+                  My Trainer <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+
+            {tRevs.length > 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "10px", marginTop: "10px" }}>
+                {tRevs.slice(0, 3).map((rev) => {
+                  const meta = formatReviewerMeta(rev);
+                  const revDate = getReviewTimestamp(rev);
+                  return (
+                    <div
+                      key={rev.id}
+                      style={{
+                        padding: "11px 13px",
+                        borderRadius: "8px",
+                        background: "#f8fafc",
+                        border: "1px solid var(--line)",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                        <div>
+                          <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                          {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
+                        </div>
+                        <StarRow rating={rev.rating} size={12} />
+                      </div>
+                      {rev.course_name && (
+                        <div style={{ marginTop: "4px" }}>
+                          <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>{rev.course_name}</span>
+                        </div>
+                      )}
+                      {rev.review_text && (
+                        <p style={{ margin: "5px 0 4px", fontSize: "12px", color: "var(--ink)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                          {rev.review_text}
+                        </p>
+                      )}
+                      {revDate && (
+                        <small style={{ fontSize: "10.5px", color: "var(--muted)" }}>
+                          {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate))}
+                        </small>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })()}
     </>;
   }
 
   function renderMyTrainer() {
-    if (myTrainers.length === 0) {
+    if (visiblePortalTrainers.length === 0) {
       return (
         <div className="card portal-empty" style={{ padding: "48px 24px", textAlign: "center" }}>
           <GraduationCap size={36} style={{ color: "var(--muted)", margin: "0 auto 12px" }} />
@@ -3290,12 +3488,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
     return (
       <section className="portal-list" style={{ gap: "18px" }}>
-        {myTrainers.map((trainer) => {
-          const tReviews = trainerReviews.filter((r) => reviewMatchesTrainer(r, trainer));
+        {visiblePortalTrainers.map((trainer) => {
+          const tReviews = sortReviewsNewestFirst(trainerReviews.filter((r) => reviewMatchesTrainer(r, trainer)));
           const avg = tReviews.length
             ? (tReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tReviews.length).toFixed(1)
             : "0.0";
-          const myRev = tReviews.find((r) => r.student_id === effectiveUser?.id);
+          const studentCount = getStudentCountForTrainer(trainer);
+          const reviewAllowed = canStudentReviewTrainer(trainer);
+          const myRev = tReviews.find((r) => effectiveUser?.id && r.student_id === effectiveUser.id);
           const tCourses = courses.filter(
             (c) =>
               enrolledCourseIds.has(c.id) &&
@@ -3304,7 +3504,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           );
 
           return (
-            <article className="card" key={trainer.id} style={{ padding: "22px" }}>
+            <article className="card" key={trainer.id || trainer.full_name} style={{ padding: "22px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "14px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "14px", minWidth: 0 }}>
                   <span
@@ -3329,13 +3529,25 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         {trainer.full_name || "Instructor"}
                       </strong>
                       <span className="badge blue">Trainer / Instructor</span>
+                      <span className="badge blue" style={{ background: "#eff6ff", color: "#1d4ed8", border: "1px solid #bfdbfe" }}>
+                        <Users size={11} /> {studentCount} Student{studentCount === 1 ? "" : "s"}
+                      </span>
+                      {reviewAllowed ? (
+                        <span className="badge green" style={{ fontSize: "11px" }}>
+                          <CheckCircle2 size={11} /> Review Unlocked (Course Completed)
+                        </span>
+                      ) : (
+                        <span className="badge gray" style={{ fontSize: "11px" }}>
+                          <Lock size={11} /> Review Unlocks After Course Completion
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: "13px", color: "var(--muted)", marginTop: "3px" }}>
-                      {trainer.email} {trainer.timing ? `· Shift: ${trainer.timing}` : ""}
+                      {trainer.email ? `${trainer.email} ` : ""}{trainer.timing ? `${trainer.email ? "· " : ""}Shift: ${trainer.timing}` : ""}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
-                      <StarRow rating={Math.round(Number(avg))} size={14} />
-                      <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{avg} / 5</strong>
+                      <StarRow rating={Math.round(Number(avg))} size={15} />
+                      <strong style={{ fontSize: "14px", color: "var(--ink)" }}>{avg} / 5</strong>
                       <span style={{ fontSize: "12px", color: "var(--muted)" }}>
                         ({tReviews.length} review{tReviews.length === 1 ? "" : "s"})
                       </span>
@@ -3348,7 +3560,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   className="button primary"
                   onClick={() => setViewingTrainerProfile(trainer)}
                 >
-                  <Star size={14} /> {myRev ? "View Profile & Edit Review" : "View Profile & Share Review"}
+                  <Star size={14} />{" "}
+                  {myRev
+                    ? "View Profile & Edit Review"
+                    : reviewAllowed
+                    ? "View Profile & Share Review"
+                    : `View Profile & Reviews (${tReviews.length})`}
                 </button>
               </div>
 
@@ -3380,6 +3597,45 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   <p style={{ margin: "6px 0 0", fontSize: "13px", color: "var(--ink)" }}>{myRev.review_text}</p>
                 </div>
               ) : null}
+
+              {tReviews.length > 0 && (
+                <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "14px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                    <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
+                      Recent Student Reviews ({tReviews.length})
+                    </strong>
+                    <button type="button" className="text-link" onClick={() => setViewingTrainerProfile(trainer)}>
+                      See all {tReviews.length} reviews
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "10px" }}>
+                    {tReviews.slice(0, 4).map((rev) => {
+                      const meta = formatReviewerMeta(rev);
+                      return (
+                        <div key={rev.id} style={{ padding: "10px 12px", borderRadius: "8px", background: "#f8fafc", border: "1px solid var(--line)" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                            <div>
+                              <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                              {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
+                            </div>
+                            <StarRow rating={rev.rating} size={12} />
+                          </div>
+                          {rev.course_name && (
+                            <div style={{ marginTop: "4px" }}>
+                              <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>{rev.course_name}</span>
+                            </div>
+                          )}
+                          {rev.review_text && (
+                            <p style={{ margin: "5px 0 0", fontSize: "12px", color: "var(--ink)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                              {rev.review_text}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </article>
           );
         })}
@@ -3646,9 +3902,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         trainer={viewingTrainerProfile}
         courses={courses}
         reviews={trainerReviews}
+        studentCount={getStudentCountForTrainer(viewingTrainerProfile)}
         currentStudentId={effectiveUser?.id}
         currentStudentName={activeStudent?.full_name || effectiveUser?.email}
-        canReview={!isAdminPreview}
+        canReview={canStudentReviewTrainer(viewingTrainerProfile)}
+        reviewLockedReason={
+          isAdminPreview
+            ? "Switch to a real student login to submit a review. Students unlock rating access after Admin marks their course completed."
+            : "Once you complete your course, your administrator can allow you to submit a rating and review for this trainer."
+        }
         onSubmitReview={handleSubmitTrainerReview}
         onDeleteReview={handleDeleteTrainerReview}
         reviewsTableMissing={reviewsTableMissing}

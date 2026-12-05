@@ -12,9 +12,9 @@ export function reviewMatchesTrainer(review, trainer) {
     return true;
   }
 
-  // Fallback match for seeded / imported reviews not yet linked by UUID
+  // Fallback match by trainer_name (covers both unlinked reviews and cases where a trainer has separate admin/trainer rows)
   const revTrainerName = (review.trainer_name || "").trim().toLowerCase();
-  if (!revTrainerName || review.trainer_id) return false;
+  if (!revTrainerName) return false;
 
   const tName = (trainer.full_name || "").trim().toLowerCase();
   const tEmail = (trainer.email || "").trim().toLowerCase();
@@ -42,7 +42,6 @@ export function formatReviewerMeta(review) {
 export function getExtendedConsentFeedback(review) {
   const consent = (review?.dashboard_consent || "").trim();
   if (!consent) return "";
-  // Show extra praise written in the consent column when it isn't just a short yes/ok confirmation
   const normalized = consent.toLowerCase().replace(/[.,!?\s]/g, "");
   const shortAffirmatives = new Set([
     "yes",
@@ -58,4 +57,363 @@ export function getExtendedConsentFeedback(review) {
     return "";
   }
   return consent;
+}
+
+export function getTrainerStudentCount({
+  trainer,
+  students = [],
+  enrollments = [],
+  trainerStudents = [],
+  courses = [],
+}) {
+  if (!trainer) return 0;
+  const studentIds = new Set();
+  const tId = trainer.id;
+  const tName = (trainer.full_name || "").trim().toLowerCase();
+  const tEmail = (trainer.email || "").trim().toLowerCase();
+
+  for (const s of students) {
+    if (s?.id && tId && s.trainer_id === tId) {
+      studentIds.add(s.id);
+    }
+  }
+  for (const ts of trainerStudents) {
+    if (ts?.student_id && tId && ts.trainer_id === tId) {
+      studentIds.add(ts.student_id);
+    }
+  }
+
+  const trainerCourseIds = new Set();
+  for (const c of courses) {
+    const inst = (c?.instructor || "").trim().toLowerCase();
+    const matchById = tId && c?.trainer_id === tId;
+    const matchByName = tName && inst && (inst === tName || inst.includes(tName) || tName.includes(inst));
+    const matchByEmail = tEmail && inst && (inst === tEmail || inst.includes(tEmail));
+    if (matchById || matchByName || matchByEmail) {
+      trainerCourseIds.add(c.id);
+    }
+  }
+
+  for (const e of enrollments) {
+    if (e?.student_id && trainerCourseIds.has(e.course_id)) {
+      studentIds.add(e.student_id);
+    }
+  }
+
+  return studentIds.size;
+}
+
+export const AARON_BASELINE_REVIEWS = [
+  {
+    id: "seed-aaron-17",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Sakthirajan S",
+    reviewer_email: "sakthirajan.s@gmail.com",
+    degree: "BE",
+    designation: "Lead",
+    course_name: "Advance Excel",
+    rating: 5,
+    review_text:
+      "The Advanced Excel training was very informative and useful. The trainer explained the concepts clearly with practical examples and hands-on exercises, making it easy to understand and apply in day-to-day work. The session enhanced my knowledge of advanced Excel functions, PivotTables, data analysis, and reporting techniques. Overall, it was an excellent learning experience. Thank you to the trainer for the valuable guidance and support.",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-10-02T08:08:12+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-16",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Vikash Sharan",
+    reviewer_email: "sharanvikash1412@gmail.com",
+    degree: "Mba",
+    designation: "Job search",
+    course_name: "Advance Excel, PowerBI, MySQL",
+    rating: 5,
+    review_text:
+      "I recently completed the Advanced Excel, Power BI, and SQL course at Techmax, and it was a great learning experience.  A special thanks to Aron, the trainer, for explaining the concepts clearly and patiently. The sessions were practical and easy to understand, especially the hands-on exercises in Excel, Power BI, and SQL. The way Aron explained the concepts with real-world examples made it easier to understand and apply them.  Overall, I’m happy with the training and would recommend Techmax to anyone looking to improve their skills in Advanced Excel, Power BI, and SQL.",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-09-23T17:41:40+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-15",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Jovitamary A",
+    reviewer_email: "",
+    degree: "BE.ECE",
+    designation: "Graduate",
+    course_name: "FullStack Java",
+    rating: 5,
+    review_text:
+      "The class was very informative and easy to understand. Sir explained each concept clearly with practical examples and patiently cleared all our doubts. Thank you for your guidance and support sir.",
+    dashboard_consent: "Ofcourse you can use",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-09-16T21:35:56+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-14",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "G.sangeetha",
+    reviewer_email: "",
+    degree: "BCA",
+    designation: "Student",
+    course_name: "Python",
+    rating: 5,
+    review_text:
+      "Aaron Sir is a very supportive and knowledgeable Python instructor. He explains every concept in a simple and practical way, making it easy to understand and apply. His classes are interactive, and he encourages students to ask questions and practice coding regularly. I really appreciate his patience, clear explanations, and dedication towards teaching. Learning Python with Aaron Sir has been a great experience, and I would highly recommend him as a trainer.",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-09-01T22:26:45+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-13",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "VIGNESH N",
+    reviewer_email: "",
+    degree: "B.E",
+    designation: "ELCTRONICS AND COMMUNICATION ENGINEERING",
+    course_name: "FullStack Java",
+    rating: 5,
+    review_text:
+      "⭐⭐⭐⭐⭐  Aron Sir is one of the best trainers I have learned from. He explains every concept very clearly and patiently, even when we ask the same doubts multiple times. His way of teaching is simple, practical, and easy to understand.  What I really liked about Sir is that he always motivates us to learn, practice, and improve our skills. He is very friendly with students and always ready to clear our doubts.  I learned Full Stack Java from him, and his guidance helped me improve my technical knowledge and confidence. Thank you so much, Aron Sir, for your valuable guidance, support, and motivation. ❤️🙏  Really thankful to have learned from you, Sir. Wishing you all the best always! 💯✨",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-08-10T17:11:09+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-12",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Keerthana",
+    reviewer_email: "",
+    degree: "Bcom",
+    designation: "Officer",
+    course_name: "Advance Excel",
+    rating: 5,
+    review_text: "Good",
+    dashboard_consent: "Yes can use",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-08-08T11:55:15+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-11",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "S.P.Sakthivel",
+    reviewer_email: "tamilvalga1983@gmail.com",
+    degree: "8th grade",
+    designation: "Studend",
+    course_name: "FullStack Python",
+    rating: 5,
+    review_text: "Neat and clear explanation of concepts.",
+    dashboard_consent: "ok",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-08-05T18:39:20+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-10",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Deva Prakash H",
+    reviewer_email: "devaprakash565@gmail.com",
+    degree: "MSW",
+    designation: "-",
+    course_name: "Word, Powerpoint",
+    rating: 5,
+    review_text: "AARON shares the knowledge by teaching step by step clear understanding of the course",
+    dashboard_consent:
+      "AARON was incredibly knowledgeable, approachable, and did an excellent topics into easy-to-understand concepts",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-07-11T18:27:19+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-9",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Madhankumar R",
+    reviewer_email: "rmadhankumar22@gmail.com",
+    degree: "Diploma in Mechanical Engineering",
+    designation: "GIS Team Lead",
+    course_name: "PowerBI",
+    rating: 5,
+    review_text:
+      "Great training session! The concepts were explained clearly with practical examples, making Power BI much easier to learn. Thank you for your guidance and support throughout the training. 👍😊",
+    dashboard_consent: "Yes of course",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-06-20T15:46:10+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-8",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Revathi",
+    reviewer_email: "itrevathik2012@gmail.com",
+    degree: "BCA",
+    designation: "Graphic Designer",
+    course_name: "Photoshop, illustrator, Figma",
+    rating: 5,
+    review_text:
+      "I learned so much from Aaron's training sessions. He is patient, knowledgeable, and always willing to help. His guidance has greatly improved my confidence as a designer.",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-06-15T22:02:59+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-7",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Monisha",
+    reviewer_email: "nishaofficial002729@gmail.com",
+    degree: "MBA",
+    designation: "Student",
+    course_name: "Data Analytics",
+    rating: 5,
+    review_text: "It was good session..thank you",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-06-04T01:11:03+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-6",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "A.Navya",
+    reviewer_email: "navyaarul663@gmail.com",
+    degree: "BCA",
+    designation: "Student",
+    course_name: "Java",
+    rating: 5,
+    review_text: "Very good trainer helped me to learn all topics easier with realtime examples",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-04-30T19:47:55+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-5",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Dhilsath",
+    reviewer_email: "zdhilsath94@gmail.com",
+    degree: "BCA., B.ed",
+    designation: "Yeacher",
+    course_name: "FullStack Python",
+    rating: 5,
+    review_text:
+      "I attended the Python class,My instructor was Aaron and I am extremely impressed with the instructor's teaching. They explained each concept clearly and with great patience. Even when I struggled to understand a part, they went over it multiple times until I fully grasped it. It was a fantastic session, and I feel much more confident in my Python skills now!\"",
+    dashboard_consent: "Sure",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-04-17T19:08:18+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-4",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Dhilsath begum",
+    reviewer_email: "zdhilsath94@gmail.com",
+    degree: "BCA,B.ed",
+    designation: "Teacher",
+    course_name: "FullStack Python",
+    rating: 5,
+    review_text:
+      "I attended the Python class, and I am extremely impressed with the instructor's teaching. They explained each concept clearly and with great patience. Even when I struggled to understand a part, they went over it multiple times until I fully grasped it. It was a fantastic session, and I feel much more confident in my Python skills now!",
+    dashboard_consent: "Yes., sure",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-04-17T19:01:17+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-3",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "HARISH B",
+    reviewer_email: "baskarsenthamarai2007@gmail.com",
+    degree: "BE",
+    designation: "To be an great person",
+    course_name: "Python",
+    rating: 5,
+    review_text: "Very good and excellent job i am impressed",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-04-08T09:01:46+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-2",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "A.Dixon",
+    reviewer_email: "dixonddr12345678@gmail.com",
+    degree: "Bsc computer science",
+    designation: "Student",
+    course_name: "FullStack Java",
+    rating: 5,
+    review_text: "Good",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-03-26T18:15:38+05:30",
+    source: "imported_feedback",
+  },
+  {
+    id: "seed-aaron-1",
+    trainer_id: null,
+    trainer_name: "Aaron",
+    student_id: null,
+    student_name: "Vignesh.R",
+    reviewer_email: "vigneshwiky51@gmail.com",
+    degree: "BCA",
+    designation: "Student",
+    course_name: "",
+    rating: 5,
+    review_text: "Teaching is so good and superb understandable",
+    dashboard_consent: "Yes",
+    can_use_on_dashboard: true,
+    reviewed_at: "2026-01-19T21:46:37+05:30",
+    source: "imported_feedback",
+  },
+];
+
+export function mergeWithBaselineReviews(dbReviews = []) {
+  const list = Array.isArray(dbReviews) ? dbReviews : [];
+  const hasAaronReviewsInDb = list.some(
+    (r) =>
+      r?.source === "imported_feedback" ||
+      (r?.trainer_name || "").trim().toLowerCase().includes("aaron")
+  );
+  if (hasAaronReviewsInDb) {
+    return list;
+  }
+  return [...list, ...AARON_BASELINE_REVIEWS];
 }
