@@ -1,4 +1,4 @@
--- Migration: Admin-controlled course completion & trainer review permission for students + trainer profile visibility
+-- Migration: Admin-controlled course completion & trainer review permission for students + recursion-safe trainer visibility
 
 begin;
 
@@ -14,7 +14,48 @@ alter table public.profiles
 create index if not exists course_enrollments_student_review_idx
   on public.course_enrollments (student_id, review_allowed, is_completed);
 
--- 2. Allow approved students to view trainers (including instructors linked by courses or named Aaron)
+-- 2. SECURITY DEFINER helpers so profiles & trainer_reviews policies NEVER trigger RLS recursion
+create or replace function public.is_faculty_profile(p_profile_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from public.courses c where c.trainer_id = p_profile_id
+  )
+  or exists (
+    select 1 from public.trainer_students ts where ts.trainer_id = p_profile_id
+  );
+$$;
+
+revoke all on function public.is_faculty_profile(uuid) from public;
+grant execute on function public.is_faculty_profile(uuid) to authenticated;
+
+create or replace function public.can_current_student_review_trainer()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = (select auth.uid())
+      and coalesce(p.can_review_trainer, false) = true
+  )
+  or exists (
+    select 1 from public.course_enrollments ce
+    where ce.student_id = (select auth.uid())
+      and (coalesce(ce.review_allowed, false) = true or coalesce(ce.is_completed, false) = true)
+  );
+$$;
+
+revoke all on function public.can_current_student_review_trainer() from public;
+grant execute on function public.can_current_student_review_trainer() to authenticated;
+
+-- 3. Recursion-free SELECT policy on public.profiles
 drop policy if exists "Profiles are visible to their owner, trainers and superusers" on public.profiles;
 create policy "Profiles are visible to their owner, trainers and superusers"
   on public.profiles
@@ -29,20 +70,12 @@ create policy "Profiles are visible to their owner, trainers and superusers"
       and (
         role = 'trainer'
         or lower(coalesce(full_name, '')) like '%aaron%'
-        or exists (
-          select 1 from public.courses c
-          where c.trainer_id = profiles.id
-        )
-        or exists (
-          select 1 from public.trainer_students ts
-          where ts.trainer_id = profiles.id
-            and ts.student_id = (select auth.uid())
-        )
+        or (select public.is_faculty_profile(id))
       )
     )
   );
 
--- 3. Allow students to submit trainer reviews when permitted by Admin upon course completion
+-- 4. Allow students to submit trainer reviews when permitted by Admin upon course completion
 drop policy if exists "Approved students can create trainer reviews" on public.trainer_reviews;
 create policy "Approved students can create trainer reviews"
   on public.trainer_reviews
@@ -53,22 +86,11 @@ create policy "Approved students can create trainer reviews"
     or (
       student_id = (select auth.uid())
       and (select public.is_student_approved())
-      and (
-        exists (
-          select 1 from public.profiles p
-          where p.id = (select auth.uid())
-            and coalesce(p.can_review_trainer, false) = true
-        )
-        or exists (
-          select 1 from public.course_enrollments ce
-          where ce.student_id = (select auth.uid())
-            and (coalesce(ce.review_allowed, false) = true or coalesce(ce.is_completed, false) = true)
-        )
-      )
+      and (select public.can_current_student_review_trainer())
     )
   );
 
--- 4. RPC for admins/trainers to grant or revoke trainer review permission after course completion
+-- 5. RPC for admins/trainers to grant or revoke trainer review permission after course completion
 create or replace function public.set_student_review_permission(
   p_student_id uuid,
   p_allowed boolean,
@@ -105,7 +127,6 @@ begin
      where student_id = p_student_id;
   end if;
 
-  -- Sync profile-level flag if any course is allowed or revoked across all courses
   if p_course_id is not null then
     update public.profiles
        set can_review_trainer = exists (
@@ -123,7 +144,7 @@ $$;
 revoke all on function public.set_student_review_permission(uuid, boolean, uuid) from public;
 grant execute on function public.set_student_review_permission(uuid, boolean, uuid) to authenticated;
 
--- 5. Include faculty trainers, review flags, and enrollment counts in get_trainer_student_assignments()
+-- 6. Include faculty trainers, review flags, and enrollment counts in get_trainer_student_assignments()
 create or replace function public.get_trainer_student_assignments()
 returns json
 language plpgsql

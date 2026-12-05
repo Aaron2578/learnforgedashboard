@@ -153,7 +153,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           .eq("role", "student")
           .order("created_at", { ascending: false })
           .then(async (r) => {
-            if (r.error && /can_review_trainer/i.test(r.error.message || "")) {
+            if (r.error) {
               return supabase
                 .from("profiles")
                 .select("id, email, full_name, is_approved, timing, trainer_id, created_at")
@@ -169,7 +169,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           .from("course_enrollments")
           .select("id, course_id, student_id, is_completed, completed_at, review_allowed")
           .then(async (r) => {
-            if (r.error && /(is_completed|review_allowed|completed_at)/i.test(r.error.message || "")) {
+            if (r.error) {
               return supabase.from("course_enrollments").select("course_id, student_id");
             }
             return r;
@@ -194,21 +194,39 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         supabase.from("assignment_submissions").select("id, file_path").not("file_path", "is", null).then((r) => r.error ? { data: [] } : r),
         supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       ]);
-      const failure = [studentResult, courseResult, enrollmentResult].find((result) => result.error);
+      const failure = [studentResult, trainerResult, courseResult, enrollmentResult].find((result) => result?.error);
+      let resolvedStudents = studentResult?.data ?? [];
+      let resolvedTrainers = trainerResult?.data ?? [];
+      let resolvedEnrollments = enrollmentResult?.data ?? [];
+
       if (failure) {
         setError(failure.error.message);
-        setLoading(false);
-        return;
+        // Security-definer fallback so Admin Panel still loads students/trainers/enrollments even if profiles RLS has a recursion error
+        try {
+          const { data: rpcFallback } = await supabase.rpc("get_trainer_student_assignments");
+          if (rpcFallback) {
+            if (!resolvedStudents.length && Array.isArray(rpcFallback.students)) {
+              resolvedStudents = rpcFallback.students.map((s) => ({ ...s, is_approved: s.is_approved ?? true }));
+            }
+            if (!resolvedTrainers.length && Array.isArray(rpcFallback.trainers)) {
+              resolvedTrainers = rpcFallback.trainers.map((t) => ({ ...t, is_approved: t.is_approved ?? true }));
+            }
+            if (!resolvedEnrollments.length && Array.isArray(rpcFallback.enrollments)) {
+              resolvedEnrollments = rpcFallback.enrollments;
+            }
+          }
+        } catch {}
       }
-      setStudents(studentResult.data ?? []);
-      setTrainers(trainerResult.data ?? []);
-      setTrainerStudents(trainerStudentsResult.data ?? []);
-      setCourses(courseResult.data ?? []);
-      setEnrollments(enrollmentResult.data ?? []);
-      setMaterials(materialsResult.data ?? []);
-      setAssessments(assessmentsResult.data ?? []);
-      setAssessmentRecipients(assessmentRecipientsResult.data ?? []);
-      setMaterialRecipients(materialRecipientsResult.data ?? []);
+
+      setStudents(resolvedStudents);
+      setTrainers(resolvedTrainers);
+      setTrainerStudents(trainerStudentsResult?.data ?? []);
+      setCourses(courseResult?.data ?? []);
+      setEnrollments(resolvedEnrollments);
+      setMaterials(materialsResult?.data ?? []);
+      setAssessments(assessmentsResult?.data ?? []);
+      setAssessmentRecipients(assessmentRecipientsResult?.data ?? []);
+      setMaterialRecipients(materialRecipientsResult?.data ?? []);
       if (reviewsResult?.error) {
         const msg = (reviewsResult.error.message || "").toLowerCase();
         if (msg.includes("trainer_reviews") || reviewsResult.error.code === "42P01") {
@@ -2110,6 +2128,24 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               }}
             >
               <Copy size={13} /> Copy Migration SQL
+            </button>
+          </div>
+        )}
+        {/infinite recursion/i.test(error) && (
+          <div style={{ background: "rgba(0,0,0,0.06)", padding: "10px 12px", borderRadius: "8px", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
+            <span style={{ fontSize: "12px", color: "var(--ink)" }}>
+              Run <code>20261205000005_course_completion_review_permission.sql</code> (or copy this quick fix) in your Supabase SQL Editor to clear the <code>profiles</code> RLS recursion.
+            </span>
+            <button
+              type="button"
+              className="button compact primary"
+              style={{ background: "#7c3aed" }}
+              onClick={() => {
+                navigator.clipboard.writeText(`create or replace function public.is_faculty_profile(p_profile_id uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$ select exists (select 1 from public.courses c where c.trainer_id = p_profile_id) or exists (select 1 from public.trainer_students ts where ts.trainer_id = p_profile_id); $$; drop policy if exists "Profiles are visible to their owner, trainers and superusers" on public.profiles; create policy "Profiles are visible to their owner, trainers and superusers" on public.profiles for select to authenticated using (id = (select auth.uid()) or (select public.is_superuser()) or (select public.is_trainer()) or ((select public.is_student_approved()) and (role = 'trainer' or lower(coalesce(full_name, '')) like '%aaron%' or (select public.is_faculty_profile(id)))));`);
+                onToast("Profiles RLS fix SQL copied! Paste and run it in Supabase SQL Editor, then click Refresh.");
+              }}
+            >
+              <Copy size={13} /> Copy Profiles RLS Fix SQL
             </button>
           </div>
         )}

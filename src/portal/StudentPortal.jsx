@@ -295,14 +295,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         .select("course_id, is_completed, completed_at, review_allowed")
         .eq("student_id", studentId)
         .then(async (r) => {
-          if (r.error && /(is_completed|review_allowed|completed_at)/i.test(r.error.message || "")) {
+          if (r.error) {
             return supabase
               .from("course_enrollments")
               .select("course_id")
               .eq("student_id", studentId)
               .then((fb) => (fb.error ? { data: [] } : fb));
           }
-          return r.error ? { data: [] } : r;
+          return r;
         }),
       supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => (r.error ? { data: [] } : r)),
       supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
