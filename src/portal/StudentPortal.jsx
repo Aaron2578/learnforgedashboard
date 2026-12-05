@@ -14,6 +14,7 @@ import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadE
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
+import { reviewMatchesTrainer } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
@@ -508,19 +509,36 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }, [effectiveUser?.id, studentDirectTrainerId, activeStudent?.trainer_id, trainerStudents, courses, enrolledCourseIds, trainersList]);
 
   async function handleSubmitTrainerReview({ trainerId, studentId, studentName, rating, reviewText }) {
-    const { error: upsertErr } = await supabase
+    const matchedTrainer = trainersList.find((t) => t.id === trainerId);
+    const nowIso = new Date().toISOString();
+    const basePayload = {
+      trainer_id: trainerId,
+      student_id: studentId,
+      student_name: studentName || activeStudent?.full_name || effectiveUser?.email || "Student",
+      rating,
+      review_text: reviewText,
+      updated_at: nowIso,
+    };
+    const extendedPayload = {
+      ...basePayload,
+      trainer_name: matchedTrainer?.full_name || "",
+      reviewer_email: activeStudent?.email || effectiveUser?.email || "",
+      reviewed_at: nowIso,
+      can_use_on_dashboard: true,
+      dashboard_consent: "Yes",
+      source: "portal",
+    };
+
+    let { error: upsertErr } = await supabase
       .from("trainer_reviews")
-      .upsert(
-        {
-          trainer_id: trainerId,
-          student_id: studentId,
-          student_name: studentName || activeStudent?.full_name || effectiveUser?.email || "Student",
-          rating,
-          review_text: reviewText,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "trainer_id,student_id" }
-      );
+      .upsert(extendedPayload, { onConflict: "trainer_id,student_id" });
+
+    // Graceful fallback if only the base 20261205000001 columns exist
+    if (upsertErr && /column/i.test(upsertErr.message || "")) {
+      ({ error: upsertErr } = await supabase
+        .from("trainer_reviews")
+        .upsert(basePayload, { onConflict: "trainer_id,student_id" }));
+    }
     if (upsertErr) throw upsertErr;
     setNotice("Your review has been saved and shared on your trainer's profile!");
     await loadPortal(false);
@@ -3094,7 +3112,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     return (
       <section className="portal-list" style={{ gap: "18px" }}>
         {myTrainers.map((trainer) => {
-          const tReviews = trainerReviews.filter((r) => r.trainer_id === trainer.id);
+          const tReviews = trainerReviews.filter((r) => reviewMatchesTrainer(r, trainer));
           const avg = tReviews.length
             ? (tReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tReviews.length).toFixed(1)
             : "0.0";

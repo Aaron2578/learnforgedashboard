@@ -20,6 +20,7 @@ import TrainerProfileReviewsModal from "../components/TrainerProfileReviewsModal
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, resolveStorageSignedUrl } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
+import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 
 const headings = {
   Overview: ["Workspace", "Admin overview", "Manage students, course access, and learning records in one place."],
@@ -2617,6 +2618,100 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
         </div>
       </section>
+
+      {/* Dashboard Approved Trainer Reviews Highlight */}
+      {(() => {
+        const dashboardReviews = sortReviewsNewestFirst(
+          trainerReviews.filter((r) => r.can_use_on_dashboard !== false)
+        );
+        if (dashboardReviews.length === 0) return null;
+        const avgAll = (
+          dashboardReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / dashboardReviews.length
+        ).toFixed(1);
+        const aaronTrainer =
+          trainers.find((t) =>
+            (t.full_name || "").toLowerCase().includes("aaron") ||
+            (t.email || "").toLowerCase().includes("aaron")
+          ) || { id: dashboardReviews[0]?.trainer_id || "", full_name: "Aaron", email: "" };
+        return (
+          <section className="card panel" style={{ marginTop: "20px" }}>
+            <div className="panel-heading">
+              <div>
+                <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span>Student Feedback &amp; Trainer Reviews</span>
+                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a" }}>
+                    <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {avgAll} / 5 ({dashboardReviews.length} approved)
+                  </span>
+                </h2>
+                <p>Verified student reviews approved for display across your campus dashboard.</p>
+              </div>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => setViewingTrainerReviews(aaronTrainer)}
+                >
+                  <Star size={13} style={{ color: "#f59e0b" }} /> View All ({dashboardReviews.length})
+                </button>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => onNavigate("Trainers")}
+                >
+                  Trainers tab <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+              {dashboardReviews.slice(0, 6).map((rev) => {
+                const meta = formatReviewerMeta(rev);
+                const revDate = getReviewTimestamp(rev);
+                return (
+                  <div
+                    key={rev.id}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: "10px",
+                      background: "#f8fafc",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                      <div>
+                        <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                        {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
+                      </div>
+                      <span className="badge amber" style={{ fontSize: "11px", padding: "2px 7px", background: "#fef3c7", color: "#92400e" }}>
+                        <Star size={11} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {rev.rating}/5
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "6px" }}>
+                      {rev.trainer_name && (
+                        <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                          Trainer: {rev.trainer_name}
+                        </span>
+                      )}
+                      {rev.course_name && (
+                        <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                          {rev.course_name}
+                        </span>
+                      )}
+                    </div>
+                    {rev.review_text && (
+                      <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                        {rev.review_text}
+                      </p>
+                    )}
+                    <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                      {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
     </> : view === "Students" ? <>
       <section className="student-admin-summary">
         <article className="card summary-card summary-card-total"><span>Total students</span><strong>{students.length}</strong></article>
@@ -3027,7 +3122,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       <Users size={12} /> Assigned: <strong>{assignedList.length} Students</strong>
                     </span>
                     {(() => {
-                      const tRevs = trainerReviews.filter((r) => r.trainer_id === trainer.id);
+                      const tRevs = trainerReviews.filter((r) => reviewMatchesTrainer(r, trainer));
                       const avg = tRevs.length
                         ? (tRevs.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tRevs.length).toFixed(1)
                         : "0.0";
@@ -3183,6 +3278,98 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </div>
           )}
         </section>
+
+        {/* All Trainer Reviews Directory */}
+        {trainerReviews.length > 0 && (
+          <section className="card panel" style={{ marginTop: "20px" }}>
+            <div className="panel-heading">
+              <div>
+                <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span>Student Reviews &amp; Feedback ({trainerReviews.length})</span>
+                  <span className="badge green" style={{ fontSize: "11px" }}>
+                    <CheckCircle2 size={11} /> {trainerReviews.filter((r) => r.can_use_on_dashboard !== false).length} Dashboard Approved
+                  </span>
+                </h2>
+                <p>Complete feedback records collected for trainers including degree, designation, course, and dashboard consent.</p>
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "12px" }}>
+              {sortReviewsNewestFirst(trainerReviews).map((rev) => {
+                const meta = formatReviewerMeta(rev);
+                const extraPraise = getExtendedConsentFeedback(rev);
+                const revDate = getReviewTimestamp(rev);
+                const linkedTrainer = trainers.find((t) => reviewMatchesTrainer(rev, t));
+                return (
+                  <article
+                    key={rev.id}
+                    style={{
+                      padding: "14px",
+                      borderRadius: "10px",
+                      background: "#f8fafc",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                      <div>
+                        <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                        {meta && <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "1px" }}>{meta}</div>}
+                        {rev.reviewer_email && (
+                          <div style={{ fontSize: "11px", color: "var(--muted)" }}>{rev.reviewer_email}</div>
+                        )}
+                      </div>
+                      <span className="badge amber" style={{ fontSize: "11px", padding: "2px 7px", background: "#fef3c7", color: "#92400e", flexShrink: 0 }}>
+                        <Star size={11} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {rev.rating}/5
+                      </span>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+                      <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                        Trainer: {linkedTrainer?.full_name || rev.trainer_name || "Instructor"}
+                      </span>
+                      {rev.course_name && (
+                        <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                          {rev.course_name}
+                        </span>
+                      )}
+                      {rev.can_use_on_dashboard !== false && (
+                        <span className="badge green" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                          Dashboard: {rev.dashboard_consent && rev.dashboard_consent.length <= 24 ? rev.dashboard_consent : "Yes"}
+                        </span>
+                      )}
+                    </div>
+
+                    {rev.review_text && (
+                      <p style={{ margin: "8px 0 6px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                        {rev.review_text}
+                      </p>
+                    )}
+                    {extraPraise && (
+                      <p style={{ margin: "4px 0 6px", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
+                        &ldquo;{extraPraise}&rdquo;
+                      </p>
+                    )}
+
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "6px" }}>
+                      <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                        {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(revDate)) : ""}
+                      </small>
+                      {linkedTrainer && (
+                        <button
+                          type="button"
+                          className="text-link"
+                          style={{ fontSize: "11.5px" }}
+                          onClick={() => setViewingTrainerReviews(linkedTrainer)}
+                        >
+                          Open Profile
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </section>
     </> : view === "Courses" ? <>
       <section className="student-admin-summary course-admin-summary">

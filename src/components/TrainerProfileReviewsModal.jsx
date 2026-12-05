@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   BookOpen,
+  CheckCircle2,
   Clock3,
   GraduationCap,
   Mail,
@@ -12,6 +13,13 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
+import {
+  formatReviewerMeta,
+  getExtendedConsentFeedback,
+  getReviewTimestamp,
+  reviewMatchesTrainer,
+  sortReviewsNewestFirst,
+} from "../lib/reviewUtils";
 
 function StarRow({ rating = 0, size = 15, interactive = false, hoverRating = 0, onHover, onSelect }) {
   const display = hoverRating || rating;
@@ -66,11 +74,8 @@ export default function TrainerProfileReviewsModal({
   onClose,
 }) {
   const trainerReviews = useMemo(
-    () =>
-      reviews
-        .filter((r) => r.trainer_id === trainer?.id)
-        .sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at)),
-    [reviews, trainer?.id]
+    () => sortReviewsNewestFirst(reviews.filter((r) => reviewMatchesTrainer(r, trainer))),
+    [reviews, trainer]
   );
 
   const myExistingReview = useMemo(
@@ -265,7 +270,7 @@ export default function TrainerProfileReviewsModal({
             }}
           >
             <span>
-              <strong>Database Setup Needed:</strong> The <code>trainer_reviews</code> table is not created yet in Supabase. Run migration <code>20261205000001_trainer_reviews_and_visibility.sql</code> in Supabase SQL Editor to enable saving reviews.
+              <strong>Database Setup Needed:</strong> The <code>trainer_reviews</code> table is not created yet in Supabase. Run migration <code>20261205000003_trainer_reviews_extended_and_seed_aaron.sql</code> in Supabase SQL Editor to create the table and load Aaron&apos;s reviews.
             </span>
             {onCopyReviewsSql && (
               <button type="button" className="button compact" onClick={onCopyReviewsSql}>
@@ -351,7 +356,11 @@ export default function TrainerProfileReviewsModal({
           {trainerReviews.length > 0 ? (
             <div style={{ display: "grid", gap: "10px" }}>
               {trainerReviews.map((rev) => {
-                const isMine = currentStudentId && rev.student_id === currentStudentId;
+                const isMine = Boolean(currentStudentId && rev.student_id === currentStudentId);
+                const reviewerMeta = formatReviewerMeta(rev);
+                const extraPraise = getExtendedConsentFeedback(rev);
+                const revDate = getReviewTimestamp(rev);
+                const canDeleteCard = Boolean(onDeleteReview && (isMine || !canReview));
                 return (
                   <div
                     key={rev.id}
@@ -363,37 +372,66 @@ export default function TrainerProfileReviewsModal({
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px", flexWrap: "wrap" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
                         <span
                           className="student-avatar"
-                          style={{ width: "28px", height: "28px", fontSize: "11px" }}
+                          style={{ width: "30px", height: "30px", fontSize: "11px", flexShrink: 0 }}
                         >
                           {(rev.student_name || "S").slice(0, 1).toUpperCase()}
                         </span>
-                        <div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                             <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
                               {rev.student_name || "Student"}
                             </strong>
+                            {rev.course_name && (
+                              <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                                <BookOpen size={9} /> {rev.course_name}
+                              </span>
+                            )}
+                            {rev.can_use_on_dashboard && (
+                              <span className="badge green" style={{ fontSize: "10px", padding: "1px 6px" }} title="Approved for dashboard showcase">
+                                <CheckCircle2 size={10} /> Dashboard Approved
+                              </span>
+                            )}
                             {isMine && (
                               <span className="badge blue" style={{ fontSize: "10px" }}>
                                 <UserCheck size={10} /> Your Review
                               </span>
                             )}
                           </div>
-                          <small style={{ fontSize: "11px", color: "var(--muted)" }}>
-                            {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
-                              new Date(rev.updated_at || rev.created_at)
-                            )}
+                          <small style={{ fontSize: "11px", color: "var(--muted)", display: "block", marginTop: "2px" }}>
+                            {reviewerMeta ? `${reviewerMeta} · ` : ""}
+                            {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
+                            {!canReview && rev.reviewer_email ? ` · ${rev.reviewer_email}` : ""}
                           </small>
                         </div>
                       </div>
-                      <StarRow rating={rev.rating} size={14} />
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <StarRow rating={rev.rating} size={14} />
+                        {canDeleteCard && (
+                          <button
+                            type="button"
+                            className="quiet-icon"
+                            disabled={deletingId === rev.id}
+                            onClick={() => handleDelete(rev)}
+                            title="Delete review"
+                            aria-label="Delete review"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {rev.review_text && (
                       <p style={{ margin: "8px 0 0", fontSize: "13px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
                         {rev.review_text}
+                      </p>
+                    )}
+                    {extraPraise && (
+                      <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
+                        &ldquo;{extraPraise}&rdquo;
                       </p>
                     )}
                   </div>

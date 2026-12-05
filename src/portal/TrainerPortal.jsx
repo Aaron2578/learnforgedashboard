@@ -60,6 +60,7 @@ import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseU
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
+import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
@@ -513,13 +514,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }, [courses, activeTrainerId, activeTrainer]);
 
   const myTrainerCourseIds = useMemo(() => new Set(myTrainerCourses.map((c) => c.id)), [myTrainerCourses]);
-  const myTrainerReviews = useMemo(
-    () =>
-      trainerReviews
-        .filter((r) => r.trainer_id === activeTrainerId)
-        .sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at)),
-    [trainerReviews, activeTrainerId]
-  );
+  const myTrainerReviews = useMemo(() => {
+    const trainerIdentity = activeTrainer || (isAdminPreview ? null : profile) || { id: activeTrainerId, email: user?.email };
+    return sortReviewsNewestFirst(trainerReviews.filter((r) => reviewMatchesTrainer(r, trainerIdentity)));
+  }, [trainerReviews, activeTrainer, isAdminPreview, profile, activeTrainerId, user?.email]);
   const myAvgRating = useMemo(
     () =>
       myTrainerReviews.length
@@ -2209,32 +2207,52 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
           {myTrainerReviews.length > 0 ? (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
-              {myTrainerReviews.slice(0, 6).map((rev) => (
-                <div
-                  key={rev.id}
-                  style={{
-                    padding: "12px 14px",
-                    borderRadius: "10px",
-                    background: "#f8fafc",
-                    border: "1px solid var(--line)",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                    <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
-                    <StarRow rating={rev.rating} size={13} />
-                  </div>
-                  {rev.review_text && (
-                    <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45 }}>
-                      {rev.review_text}
-                    </p>
-                  )}
-                  <small style={{ fontSize: "11px", color: "var(--muted)" }}>
-                    {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
-                      new Date(rev.updated_at || rev.created_at)
+              {myTrainerReviews.slice(0, 6).map((rev) => {
+                const reviewerMeta = formatReviewerMeta(rev);
+                const extraPraise = getExtendedConsentFeedback(rev);
+                const revDate = getReviewTimestamp(rev);
+                return (
+                  <div
+                    key={rev.id}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: "10px",
+                      background: "#f8fafc",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                      <div>
+                        <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                        {reviewerMeta && (
+                          <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "1px" }}>{reviewerMeta}</div>
+                        )}
+                      </div>
+                      <StarRow rating={rev.rating} size={13} />
+                    </div>
+                    {rev.course_name && (
+                      <div style={{ marginTop: "6px" }}>
+                        <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                          {rev.course_name}
+                        </span>
+                      </div>
                     )}
-                  </small>
-                </div>
-              ))}
+                    {rev.review_text && (
+                      <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45 }}>
+                        {rev.review_text}
+                      </p>
+                    )}
+                    {extraPraise && (
+                      <p style={{ margin: "4px 0", fontSize: "11.5px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.4 }}>
+                        &ldquo;{extraPraise}&rdquo;
+                      </p>
+                    )}
+                    <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                      {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
+                    </small>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="portal-empty compact" style={{ padding: "18px" }}>
