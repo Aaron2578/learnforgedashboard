@@ -712,7 +712,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
       // Send a notification to the student so their portal receives an alert and instant realtime wakeup
       if (targetReq?.student_id) {
         const material = materials.find((m) => m.id === targetReq.material_id);
-        const matTitle = material?.title || "Course Material";
+        const linkedNote = targetReq.note_id ? studentNotes.find((n) => n.id === targetReq.note_id) : null;
+        const matTitle = material?.title || linkedNote?.title || "Course Material";
         try {
           await supabase.from("student_notifications").insert({
             student_id: targetReq.student_id,
@@ -724,7 +725,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                 : "Download Request Declined",
             body:
               newStatus === "approved"
-                ? `Your download request for “${matTitle}” has been approved! You can now download it directly from Drive & Files.`
+                ? `Your download request for “${matTitle}” has been approved! You can now download it directly from your Notes or Drive & Files.`
                 : `Your download request for “${matTitle}” was ${newStatus}.`,
           });
         } catch (notifErr) {
@@ -804,10 +805,12 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     if (!term) return true;
     const student = students[r.student_id];
     const material = materials.find((m) => m.id === r.material_id);
+    const linkedNote = r.note_id ? studentNotes.find((n) => n.id === r.note_id) : null;
     return (
       student?.full_name?.toLowerCase().includes(term) ||
       student?.email?.toLowerCase().includes(term) ||
-      material?.title.toLowerCase().includes(term) ||
+      material?.title?.toLowerCase().includes(term) ||
+      linkedNote?.title?.toLowerCase().includes(term) ||
       r.reason?.toLowerCase().includes(term)
     );
   });
@@ -1618,6 +1621,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                   {filteredRequests.map((req) => {
                     const student = students[req.student_id];
                     const material = materials.find((m) => m.id === req.material_id);
+                    const linkedNote = req.note_id ? studentNotes.find((n) => n.id === req.note_id) : null;
                     const studentInitial = (student?.full_name || student?.email || "S").slice(0, 1).toUpperCase();
 
                     return (
@@ -1633,9 +1637,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                         </td>
 
                         <td>
-                          <strong>{material?.title || "Course Material"}</strong>
+                          <strong>{material?.title || linkedNote?.title || "Course Material"}</strong>
                           <br />
-                          <small className="muted">{material?.category || "File"}</small>
+                          <small className="muted">{material?.category || (linkedNote ? "Student Note" : "File")}</small>
                         </td>
 
                         <td>

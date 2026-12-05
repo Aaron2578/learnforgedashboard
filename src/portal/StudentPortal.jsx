@@ -602,6 +602,31 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     }
     return map;
   }, [downloadRequests]);
+
+  const requestByNote = useMemo(() => {
+    const map = new Map();
+    for (const r of (downloadRequests || [])) {
+      if (!r.note_id) continue;
+      const existing = map.get(r.note_id);
+      if (!existing) {
+        map.set(r.note_id, r);
+        continue;
+      }
+      if (existing.status === "approved") continue;
+      if (r.status === "approved") {
+        map.set(r.note_id, r);
+      } else if (existing.status !== "pending" && r.status === "pending") {
+        map.set(r.note_id, r);
+      } else {
+        const existingTime = new Date(existing.reviewed_at || existing.requested_at || 0).getTime();
+        const rTime = new Date(r.reviewed_at || r.requested_at || 0).getTime();
+        if (rTime > existingTime) {
+          map.set(r.note_id, r);
+        }
+      }
+    }
+    return map;
+  }, [downloadRequests]);
   const unreadMessages = messages.filter((message) => message.sender_id !== effectiveUser?.id && !message.read_at).length;
   const permittedAssignmentIds = useMemo(() => {
     return new Set(assignmentRecipients.filter((r) => r.student_id === effectiveUser?.id).map((r) => r.assignment_id));
@@ -645,7 +670,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const currentQuestions = questions.filter((item) => item.assessment_id === selectedTest);
   const currentAttempt = attemptByTest.get(selectedTest);
 
-  async function openSecureViewer({ title, subtitle, url, filePath, fileName, fileType, materialId, testId, downloadStatusOverride = null }) {
+  async function openSecureViewer({ title, subtitle, url, filePath, fileName, fileType, bodyText = "", materialId, testId, noteId, downloadStatusOverride = null }) {
     let finalUrl = url;
     let directDownload = null;
 
@@ -661,6 +686,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
     const existingRequest = materialId
       ? requestByMaterial.get(materialId)
+      : noteId
+      ? requestByNote.get(noteId)
       : testId
       ? requestByTest.get(testId)
       : null;
@@ -673,8 +700,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       directDownloadUrl: directDownload,
       fileName: fileName || filePath || "",
       fileType: fileType || "",
+      bodyText: bodyText || "",
       materialId,
       testId,
+      noteId,
       downloadStatus: downloadStatusOverride || existingRequest?.status || null,
     });
   }
@@ -684,6 +713,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     if (!viewingDocument) return;
     const currentReq = viewingDocument.materialId
       ? requestByMaterial.get(viewingDocument.materialId)
+      : viewingDocument.noteId
+      ? requestByNote.get(viewingDocument.noteId)
       : viewingDocument.testId
       ? requestByTest.get(viewingDocument.testId)
       : null;
@@ -691,18 +722,34 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     if (currentStatus && currentStatus !== viewingDocument.downloadStatus) {
       setViewingDocument((curr) => (curr ? { ...curr, downloadStatus: currentStatus } : null));
     }
-  }, [downloadRequests, requestByMaterial, requestByTest, viewingDocument]);
+  }, [downloadRequests, requestByMaterial, requestByNote, requestByTest, viewingDocument]);
 
-  async function submitDownloadRequest(materialId, testId, reason = "") {
+  async function submitDownloadRequest(materialId, testId, reason = "", noteId = null) {
     setBusy(true);
     setError("");
     try {
-      const { error: reqError } = await supabase.rpc("request_download", {
+      const rpcParams = {
         p_material_id: materialId || null,
         p_assessment_id: testId || null,
         p_reason: reason || "",
-      });
-      if (reqError) throw reqError;
+        ...(noteId ? { p_note_id: noteId } : {}),
+      };
+
+      const { error: reqError } = await supabase.rpc("request_download", rpcParams);
+      if (reqError) {
+        // Fallback direct insert when note_id is supported directly in table
+        if (noteId) {
+          const { error: directErr } = await supabase.from("download_requests").insert({
+            student_id: effectiveUser?.id,
+            note_id: noteId,
+            reason: reason || "",
+            status: "pending",
+          });
+          if (directErr) throw reqError;
+        } else {
+          throw reqError;
+        }
+      }
       setNotice("Download request sent to administrator. Once approved, the download button will unlock.");
       await loadPortal();
       if (viewingDocument) {
@@ -1701,8 +1748,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       .filter((n) => n.drive_url || extractDriveUrl(n.body))
       .map((n) => {
         const driveUrl = n.drive_url || extractDriveUrl(n.body);
+        const matchingMat = n.material_id
+          ? materials.find((m) => m.id === n.material_id)
+          : materials.find((m) => driveUrl && m.drive_url && m.drive_url.trim().toLowerCase() === driveUrl.trim().toLowerCase());
         return {
-          id: `note-${n.id}`,
+          id: matchingMat?.id || `note-${n.id}`,
+          realMaterialId: matchingMat?.id || n.material_id || null,
+          noteId: n.id,
           title: n.title,
           description: cleanNoteBody(n.body, driveUrl),
           category: getDriveDocTypeLabel(driveUrl),
@@ -1850,7 +1902,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         <div className="materials-grid">
           {filtered.map((item) => {
             const course = coursesById[item.course_id];
-            const req = requestByMaterial.get(item.id);
+            const effectiveMaterialId = item.isFromNotes ? item.realMaterialId : item.id;
+            const effectiveNoteId = item.isFromNotes && !effectiveMaterialId ? item.noteId : null;
+            const req = (effectiveMaterialId ? requestByMaterial.get(effectiveMaterialId) : null) ||
+              (effectiveNoteId ? requestByNote.get(effectiveNoteId) : null);
             const isApproved = req?.status === "approved";
             const isPending = req?.status === "pending";
             const isRevoked = req?.status === "revoked";
@@ -1915,7 +1970,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         filePath: item.file_path,
                         fileName: item.file_name,
                         fileType: item.file_type,
-                        materialId: item.id,
+                        materialId: effectiveMaterialId,
+                        noteId: effectiveNoteId,
                       })
                     }
                   >
@@ -1940,7 +1996,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     <button
                       className="button material-student-action-btn material-btn-request"
                       type="button"
-                      onClick={() => submitDownloadRequest(item.id, null)}
+                      onClick={() => submitDownloadRequest(effectiveMaterialId, null, "", effectiveNoteId)}
                       title="Request permission to download this material"
                     >
                       <Lock size={13} /> <span>Request Download</span>
@@ -2593,36 +2649,104 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   </p>
                 )}
 
-                <div style={{ marginTop: "14px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                    {driveUrl && (
+                {(() => {
+                  const linkedMat = note.material_id
+                    ? materials.find((m) => m.id === note.material_id)
+                    : driveUrl
+                    ? materials.find((m) => m.drive_url && m.drive_url.trim().toLowerCase() === driveUrl.trim().toLowerCase())
+                    : null;
+                  const effectiveMatId = linkedMat?.id || note.material_id || null;
+                  const effectiveNoteReqId = effectiveMatId ? null : note.id;
+                  const dlReq = (effectiveMatId ? requestByMaterial.get(effectiveMatId) : null) || requestByNote.get(note.id);
+                  const dlApproved = dlReq?.status === "approved";
+                  const dlPending = dlReq?.status === "pending";
+                  const dlRevoked = dlReq?.status === "revoked";
+
+                  return (
+                    <div style={{ marginTop: "14px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                        <button
+                          type="button"
+                          className="button primary compact"
+                          onClick={() =>
+                            openSecureViewer({
+                              title: note.title,
+                              subtitle: course ? `${course.code} · ${course.name}` : (note.category || "Study Note"),
+                              url: driveUrl || linkedMat?.drive_url || "",
+                              filePath: linkedMat?.file_path || "",
+                              fileName: linkedMat?.file_name || "",
+                              fileType: linkedMat?.file_type || "",
+                              bodyText: cleanBody || "",
+                              materialId: effectiveMatId,
+                              noteId: effectiveNoteReqId,
+                            })
+                          }
+                        >
+                          <Eye size={13} /> Preview Note
+                        </button>
+
+                        {dlApproved ? (
+                          <button
+                            type="button"
+                            className="button compact material-btn-unlocked"
+                            onClick={() => {
+                              if (linkedMat) {
+                                downloadApprovedItem(linkedMat);
+                              } else if (driveUrl) {
+                                downloadApprovedItem({ title: note.title, drive_url: driveUrl });
+                              } else {
+                                const blob = new Blob([`${note.title}\n\n${cleanBody || ""}`], { type: "text/plain;charset=utf-8" });
+                                const dlUrl = URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = dlUrl;
+                                a.download = `${(note.title || "note").replace(/[^a-zA-Z0-9._-]+/g, "_")}.txt`;
+                                document.body.appendChild(a);
+                                a.click();
+                                a.remove();
+                                setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+                                setNotice(`Downloaded "${note.title}"!`);
+                              }
+                            }}
+                            title="Approved by admin — download note"
+                          >
+                            <Download size={13} /> Download Note
+                          </button>
+                        ) : dlPending ? (
+                          <button type="button" className="button compact disabled" disabled title="Waiting for admin approval">
+                            <Clock3 size={13} /> Pending Admin Approval
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="button compact"
+                            disabled={busy}
+                            onClick={() => submitDownloadRequest(effectiveMatId, null, "", effectiveNoteReqId)}
+                            title="Ask admin permission to download this note"
+                          >
+                            <Lock size={13} /> {dlRevoked ? "Request Download Again" : "Request Download"}
+                          </button>
+                        )}
+
+                        {dlApproved && (
+                          <span className="badge green" style={{ fontSize: "11px" }}>
+                            <Unlock size={11} /> Download Approved
+                          </span>
+                        )}
+                      </div>
+
                       <button
                         type="button"
-                        className="button primary compact"
-                        onClick={() =>
-                          openSecureViewer({
-                            title: note.title,
-                            subtitle: course ? `${course.code} · ${course.name}` : "Task Attachment",
-                            url: driveUrl,
-                          })
-                        }
+                        className={`button compact ${isCompleted ? "" : "primary"}`}
+                        onClick={() => toggleTaskStatus(note.id, note.status || "assigned")}
+                        disabled={busy}
+                        style={{ minHeight: "32px", fontSize: "12px" }}
                       >
-                        <Eye size={13} /> View Attached Doc in Dashboard
+                        <CheckCircle2 size={13} />
+                        <span>{isCompleted ? "Mark as Incomplete" : "Mark as Completed"}</span>
                       </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`button compact ${isCompleted ? "" : "primary"}`}
-                    onClick={() => toggleTaskStatus(note.id, note.status || "assigned")}
-                    disabled={busy}
-                    style={{ minHeight: "32px", fontSize: "12px" }}
-                  >
-                    <CheckCircle2 size={13} />
-                    <span>{isCompleted ? "Mark as Incomplete" : "Mark as Completed"}</span>
-                  </button>
-                </div>
+                    </div>
+                  );
+                })()}
               </article>
             );
           })}
@@ -2674,24 +2798,60 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
                     {mat.description && <p className="portal-description" style={{ marginTop: "10px" }}>{mat.description}</p>}
 
-                    <div className="note-lecture-actions" style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        className="button primary compact"
-                        onClick={() =>
-                          openSecureViewer({
-                            title: mat.title,
-                            subtitle: course ? `${course.code} · ${course.name}` : "Lecture Notes",
-                            url: mat.drive_url,
-                            filePath: mat.file_path,
-                            fileName: mat.file_name,
-                            fileType: mat.file_type,
-                            materialId: mat.id,
-                          })
-                        }
-                      >
-                        <Eye size={13} /> View Note Document
-                      </button>
+                    <div className="note-lecture-actions" style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                      {(() => {
+                        const matReq = requestByMaterial.get(mat.id);
+                        const matApproved = matReq?.status === "approved";
+                        const matPending = matReq?.status === "pending";
+                        const matRevoked = matReq?.status === "revoked";
+
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              className="button primary compact"
+                              onClick={() =>
+                                openSecureViewer({
+                                  title: mat.title,
+                                  subtitle: course ? `${course.code} · ${course.name}` : "Lecture Notes",
+                                  url: mat.drive_url,
+                                  filePath: mat.file_path,
+                                  fileName: mat.file_name,
+                                  fileType: mat.file_type,
+                                  materialId: mat.id,
+                                })
+                              }
+                            >
+                              <Eye size={13} /> Preview Note
+                            </button>
+
+                            {matApproved ? (
+                              <button
+                                type="button"
+                                className="button compact material-btn-unlocked"
+                                onClick={() => downloadApprovedItem(mat)}
+                                title="Approved by admin — download note"
+                              >
+                                <Download size={13} /> Download Note
+                              </button>
+                            ) : matPending ? (
+                              <button type="button" className="button compact disabled" disabled title="Waiting for admin approval">
+                                <Clock3 size={13} /> Pending Admin Approval
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="button compact"
+                                disabled={busy}
+                                onClick={() => submitDownloadRequest(mat.id, null)}
+                                title="Ask admin permission to download this note"
+                              >
+                                <Lock size={13} /> {matRevoked ? "Request Download Again" : "Request Download"}
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </article>
                 );
@@ -3224,11 +3384,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         directDownloadUrl={viewingDocument.directDownloadUrl}
         fileName={viewingDocument.fileName}
         fileType={viewingDocument.fileType}
+        bodyText={viewingDocument.bodyText}
         userEmail={effectiveUser?.email || user?.email}
         isSuperuser={false}
         downloadStatus={viewingDocument.downloadStatus}
         onRequestDownload={(reason) =>
-          submitDownloadRequest(viewingDocument.materialId, viewingDocument.testId, reason)
+          submitDownloadRequest(viewingDocument.materialId, viewingDocument.testId, reason, viewingDocument.noteId)
         }
         onDownload={async () => {
           if (viewingDocument.materialId) {
@@ -3257,6 +3418,17 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           } else if (viewingDocument.url) {
             const dlUrl = getDriveDownloadExportUrl(viewingDocument.url);
             window.open(dlUrl || viewingDocument.url, "_blank", "noopener,noreferrer");
+          } else if (viewingDocument.bodyText) {
+            const blob = new Blob([`${viewingDocument.title || "Note"}\n\n${viewingDocument.bodyText}`], { type: "text/plain;charset=utf-8" });
+            const dlUrl = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = dlUrl;
+            a.download = `${(viewingDocument.title || "note").replace(/[^a-zA-Z0-9._-]+/g, "_")}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+            setNotice("Note downloaded!");
           }
         }}
         onMarkCompleted={viewingDocument.testId ? () => markExternalTestCompleted(viewingDocument.testId) : null}
