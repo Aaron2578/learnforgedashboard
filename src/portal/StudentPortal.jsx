@@ -60,6 +60,30 @@ function isPast(value) {
   return value ? new Date(value).getTime() <= Date.now() : false;
 }
 
+function pickPreferredRequest(...candidates) {
+  let best = null;
+  for (const r of candidates) {
+    if (!r) continue;
+    if (!best) {
+      best = r;
+      continue;
+    }
+    if (best.status === "approved") continue;
+    if (r.status === "approved") {
+      best = r;
+    } else if (best.status !== "pending" && r.status === "pending") {
+      best = r;
+    } else {
+      const bestTime = new Date(best.reviewed_at || best.requested_at || 0).getTime();
+      const rTime = new Date(r.reviewed_at || r.requested_at || 0).getTime();
+      if (rTime > bestTime) {
+        best = r;
+      }
+    }
+  }
+  return best;
+}
+
 function getInitialStudentView() {
   try {
     const hash = window.location.hash.replace("#", "").toLowerCase();
@@ -445,18 +469,24 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     };
   }, [supabase, effectiveUser?.id, debouncedReload]);
 
-  // Gentle background synchronization and focus refresh so downloads and approvals are always current
+  // Gentle background synchronization and focus/visibility refresh so downloads and approvals are always current
   useEffect(() => {
-    const handleFocus = () => {
-      loadPortal(false);
+    const handleRefresh = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadPortal(false);
+      }
     };
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleRefresh);
     const interval = setInterval(() => {
-      loadPortal(false);
-    }, 12000);
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadPortal(false);
+      }
+    }, 8000);
 
     return () => {
-      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleRefresh);
       clearInterval(interval);
     };
   }, [loadPortal]);
@@ -702,13 +732,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       }
     }
 
-    const existingRequest = materialId
-      ? requestByMaterial.get(materialId)
-      : noteId
-      ? requestByNote.get(noteId)
-      : testId
-      ? requestByTest.get(testId)
-      : null;
+    const existingRequest = pickPreferredRequest(
+      materialId ? requestByMaterial.get(materialId) : null,
+      noteId ? requestByNote.get(noteId) : null,
+      testId ? requestByTest.get(testId) : null
+    );
 
     setViewingDocument({
       title,
@@ -729,15 +757,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   // Keep viewingDocument's downloadStatus immediately in sync with latest downloadRequests
   useEffect(() => {
     if (!viewingDocument) return;
-    const currentReq = viewingDocument.materialId
-      ? requestByMaterial.get(viewingDocument.materialId)
-      : viewingDocument.noteId
-      ? requestByNote.get(viewingDocument.noteId)
-      : viewingDocument.testId
-      ? requestByTest.get(viewingDocument.testId)
-      : null;
+    const currentReq = pickPreferredRequest(
+      viewingDocument.materialId ? requestByMaterial.get(viewingDocument.materialId) : null,
+      viewingDocument.noteId ? requestByNote.get(viewingDocument.noteId) : null,
+      viewingDocument.testId ? requestByTest.get(viewingDocument.testId) : null
+    );
     const currentStatus = currentReq?.status || null;
-    if (currentStatus && currentStatus !== viewingDocument.downloadStatus) {
+    if (currentStatus !== (viewingDocument.downloadStatus || null)) {
       setViewingDocument((curr) => (curr ? { ...curr, downloadStatus: currentStatus } : null));
     }
   }, [downloadRequests, requestByMaterial, requestByNote, requestByTest, viewingDocument]);
@@ -745,33 +771,128 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   async function submitDownloadRequest(materialId, testId, reason = "", noteId = null) {
     setBusy(true);
     setError("");
+    const targetStudentId = effectiveUser?.id;
+    const singleNoteId = materialId || testId ? null : noteId;
     try {
-      const rpcParams = {
-        p_material_id: materialId || null,
-        p_assessment_id: testId || null,
-        p_reason: reason || "",
-        ...(noteId ? { p_note_id: noteId } : {}),
-      };
+      let savedReq = null;
 
-      const { error: reqError } = await supabase.rpc("request_download", rpcParams);
-      if (reqError) {
-        // Fallback direct insert when note_id is supported directly in table
-        if (noteId) {
-          const { error: directErr } = await supabase.from("download_requests").insert({
-            student_id: effectiveUser?.id,
-            note_id: noteId,
-            reason: reason || "",
-            status: "pending",
-          });
-          if (directErr) throw reqError;
+      if (isAdminPreview && targetStudentId && targetStudentId !== user?.id) {
+        // In Admin Preview Mode, insert/update for the selected student rather than auth.uid() (admin)
+        const matchCol = materialId ? "material_id" : singleNoteId ? "note_id" : "assessment_id";
+        const matchVal = materialId || singleNoteId || testId;
+        const { data: existingRow } = await supabase
+          .from("download_requests")
+          .select("*")
+          .eq("student_id", targetStudentId)
+          .eq(matchCol, matchVal)
+          .maybeSingle();
+
+        if (existingRow) {
+          const nextStatus = existingRow.status === "approved" ? "approved" : "pending";
+          const { data: updated, error: updErr } = await supabase
+            .from("download_requests")
+            .update({
+              status: nextStatus,
+              reason: reason || existingRow.reason || "",
+              requested_at: new Date().toISOString(),
+            })
+            .eq("id", existingRow.id)
+            .select()
+            .single();
+          if (updErr) throw updErr;
+          savedReq = updated;
         } else {
-          throw reqError;
+          const { data: inserted, error: insErr } = await supabase
+            .from("download_requests")
+            .insert({
+              student_id: targetStudentId,
+              material_id: materialId || null,
+              assessment_id: testId || null,
+              ...(singleNoteId ? { note_id: singleNoteId } : {}),
+              reason: reason || "",
+              status: "pending",
+              requested_at: new Date().toISOString(),
+            })
+            .select()
+            .single();
+          if (insErr) throw insErr;
+          savedReq = inserted;
+        }
+      } else {
+        const rpcParams = {
+          p_material_id: materialId || null,
+          p_assessment_id: testId || null,
+          p_reason: reason || "",
+          ...(singleNoteId ? { p_note_id: singleNoteId } : {}),
+        };
+
+        const { data: rpcData, error: reqError } = await supabase.rpc("request_download", rpcParams);
+        if (!reqError) {
+          savedReq = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        } else {
+          // Fallback direct insert/update when note_id RPC overload is not applied yet
+          const matchCol = materialId ? "material_id" : singleNoteId ? "note_id" : testId ? "assessment_id" : null;
+          const matchVal = materialId || singleNoteId || testId;
+          if (matchCol && matchVal && targetStudentId) {
+            const { data: existingRow } = await supabase
+              .from("download_requests")
+              .select("*")
+              .eq("student_id", targetStudentId)
+              .eq(matchCol, matchVal)
+              .maybeSingle();
+
+            if (existingRow) {
+              if (existingRow.status === "approved") {
+                savedReq = existingRow;
+              } else {
+                const { data: upd, error: updErr } = await supabase
+                  .from("download_requests")
+                  .update({
+                    status: "pending",
+                    reason: reason || existingRow.reason || "",
+                    requested_at: new Date().toISOString(),
+                  })
+                  .eq("id", existingRow.id)
+                  .select()
+                  .single();
+                if (updErr) throw reqError;
+                savedReq = upd;
+              }
+            } else {
+              const { data: ins, error: directErr } = await supabase
+                .from("download_requests")
+                .insert({
+                  student_id: targetStudentId,
+                  material_id: materialId || null,
+                  assessment_id: testId || null,
+                  ...(singleNoteId ? { note_id: singleNoteId } : {}),
+                  reason: reason || "",
+                  status: "pending",
+                })
+                .select()
+                .single();
+              if (directErr) throw reqError;
+              savedReq = ins;
+            }
+          } else {
+            throw reqError;
+          }
         }
       }
-      setNotice("Download request sent to administrator. Once approved, the download button will unlock.");
-      await loadPortal();
+
+      if (savedReq) {
+        setDownloadRequests((prev) => [savedReq, ...prev.filter((r) => r.id !== savedReq.id)]);
+      }
+
+      const resolvedStatus = savedReq?.status || "pending";
+      setNotice(
+        resolvedStatus === "approved"
+          ? "Download access is already approved for this document."
+          : "Download request sent to administrator. Once approved, the download button will unlock."
+      );
+      await loadPortal(false);
       if (viewingDocument) {
-        setViewingDocument((curr) => curr ? { ...curr, downloadStatus: "pending" } : null);
+        setViewingDocument((curr) => (curr ? { ...curr, downloadStatus: resolvedStatus } : null));
       }
     } catch (err) {
       setError(`Could not send request: ${err.message}`);
@@ -1921,9 +2042,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           {filtered.map((item) => {
             const course = coursesById[item.course_id];
             const effectiveMaterialId = item.isFromNotes ? item.realMaterialId : item.id;
-            const effectiveNoteId = item.isFromNotes && !effectiveMaterialId ? item.noteId : null;
-            const req = (effectiveMaterialId ? requestByMaterial.get(effectiveMaterialId) : null) ||
-              (effectiveNoteId ? requestByNote.get(effectiveNoteId) : null);
+            const effectiveNoteId = item.isFromNotes ? item.noteId : null;
+            const req = pickPreferredRequest(
+              effectiveMaterialId ? requestByMaterial.get(effectiveMaterialId) : null,
+              effectiveNoteId ? requestByNote.get(effectiveNoteId) : null
+            );
+            const submitNoteId = effectiveMaterialId ? null : effectiveNoteId;
             const isApproved = req?.status === "approved";
             const isPending = req?.status === "pending";
             const isRevoked = req?.status === "revoked";
@@ -2014,7 +2138,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     <button
                       className="button material-student-action-btn material-btn-request"
                       type="button"
-                      onClick={() => submitDownloadRequest(effectiveMaterialId, null, "", effectiveNoteId)}
+                      onClick={() => submitDownloadRequest(effectiveMaterialId, null, "", submitNoteId)}
                       title="Request permission to download this material"
                     >
                       <Lock size={13} /> <span>Request Download</span>
@@ -2419,7 +2543,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {courseSyllabi.map((mat) => (
+                {courseSyllabi.map((mat) => {
+                  const sylReq = requestByMaterial.get(mat.id);
+                  const sylApproved = sylReq?.status === "approved";
+                  const sylPending = sylReq?.status === "pending";
+                  const sylRevoked = sylReq?.status === "revoked";
+                  return (
                   <div
                     key={mat.id}
                     style={{
@@ -2469,6 +2598,33 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         <Eye size={13} /> View Syllabus
                       </button>
 
+                      {sylApproved ? (
+                        <button
+                          type="button"
+                          className="button compact material-btn-unlocked"
+                          style={{ minHeight: "32px", fontSize: "12px" }}
+                          onClick={() => downloadApprovedItem(mat)}
+                          title="Approved by admin — download syllabus"
+                        >
+                          <Download size={13} /> Download Syllabus
+                        </button>
+                      ) : sylPending ? (
+                        <button type="button" className="button compact disabled" disabled style={{ minHeight: "32px", fontSize: "12px" }}>
+                          <Clock3 size={13} /> Pending Approval
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button compact"
+                          disabled={busy}
+                          style={{ minHeight: "32px", fontSize: "12px" }}
+                          onClick={() => submitDownloadRequest(mat.id, null)}
+                          title="Ask admin permission to download syllabus"
+                        >
+                          <Lock size={13} /> {sylRevoked ? "Request Again" : "Request Download"}
+                        </button>
+                      )}
+
                       {mat.drive_url && (
                         <a
                           className="button compact"
@@ -2483,7 +2639,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -2675,7 +2832,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     : null;
                   const effectiveMatId = linkedMat?.id || note.material_id || null;
                   const effectiveNoteReqId = effectiveMatId ? null : note.id;
-                  const dlReq = (effectiveMatId ? requestByMaterial.get(effectiveMatId) : null) || requestByNote.get(note.id);
+                  const dlReq = pickPreferredRequest(
+                    effectiveMatId ? requestByMaterial.get(effectiveMatId) : null,
+                    requestByNote.get(note.id)
+                  );
                   const dlApproved = dlReq?.status === "approved";
                   const dlPending = dlReq?.status === "pending";
                   const dlRevoked = dlReq?.status === "revoked";
@@ -2696,7 +2856,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                               fileType: linkedMat?.file_type || "",
                               bodyText: cleanBody || "",
                               materialId: effectiveMatId,
-                              noteId: effectiveNoteReqId,
+                              noteId: note.id,
                             })
                           }
                         >

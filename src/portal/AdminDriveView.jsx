@@ -678,25 +678,25 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     );
 
     try {
-      let rpcSucceeded = false;
+      let persistedRow = null;
       try {
-        const { error: reviewError } = await supabase.rpc("review_download_request", {
+        const { data: rpcRow, error: reviewError } = await supabase.rpc("review_download_request", {
           p_request_id: requestId,
           p_status: newStatus,
           p_notes: `Status set to ${newStatus} by admin on ${new Date().toLocaleDateString()}`,
         });
-        if (!reviewError) {
-          rpcSucceeded = true;
-        } else {
+        if (!reviewError && rpcRow) {
+          persistedRow = Array.isArray(rpcRow) ? rpcRow[0] : rpcRow;
+        } else if (reviewError) {
           console.warn("review_download_request RPC error, attempting direct table update:", reviewError.message);
         }
       } catch (rpcErr) {
         console.warn("review_download_request RPC exception, attempting direct table update:", rpcErr.message);
       }
 
-      // If RPC failed (e.g., due to role check or RPC missing), fall back to direct table update
-      if (!rpcSucceeded) {
-        const { error: updateError } = await supabase
+      // If RPC failed or returned nothing, fall back to direct table update and verify a row actually updated
+      if (!persistedRow) {
+        const { data: updatedRow, error: updateError } = await supabase
           .from("download_requests")
           .update({
             status: newStatus,
@@ -704,9 +704,21 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
             reviewed_by: user?.id,
             admin_notes: `Status set to ${newStatus} by admin on ${new Date().toLocaleDateString()}`,
           })
-          .eq("id", requestId);
+          .eq("id", requestId)
+          .select()
+          .maybeSingle();
 
         if (updateError) throw updateError;
+        if (!updatedRow) {
+          throw new Error("Could not update download request in database (0 rows affected). Check staff permissions or run migration 20261205000004_fix_download_requests_sync_and_realtime.sql.");
+        }
+        persistedRow = updatedRow;
+      }
+
+      if (persistedRow) {
+        setDownloadRequests((prev) =>
+          prev.map((r) => (r.id === requestId ? { ...r, ...persistedRow } : r))
+        );
       }
 
       // Send a notification to the student so their portal receives an alert and instant realtime wakeup

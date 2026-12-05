@@ -1775,19 +1775,43 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   async function handleReviewDownloadRequest(requestId, status, studentName) {
     try {
       const targetReq = (downloadRequests || []).find((r) => r.id === requestId);
-      await supabase
-        .from("download_requests")
-        .update({
-          status,
-          reviewed_at: new Date().toISOString(),
-          reviewed_by: user.id,
-          admin_notes: `Status set to ${status} by trainer on ${new Date().toLocaleDateString()}`,
-        })
-        .eq("id", requestId);
+      const notes = `Status set to ${status} by trainer on ${new Date().toLocaleDateString()}`;
+      let persistedRow = null;
+
+      try {
+        const { data: rpcRow, error: rpcErr } = await supabase.rpc("review_download_request", {
+          p_request_id: requestId,
+          p_status: status,
+          p_notes: notes,
+        });
+        if (!rpcErr && rpcRow) {
+          persistedRow = Array.isArray(rpcRow) ? rpcRow[0] : rpcRow;
+        }
+      } catch {}
+
+      if (!persistedRow) {
+        const { data: updatedRow, error: updateErr } = await supabase
+          .from("download_requests")
+          .update({
+            status,
+            reviewed_at: new Date().toISOString(),
+            reviewed_by: user.id,
+            admin_notes: notes,
+          })
+          .eq("id", requestId)
+          .select()
+          .maybeSingle();
+
+        if (updateErr) throw updateErr;
+        if (!updatedRow) {
+          throw new Error("Could not update download request in database (permission denied or row not found).");
+        }
+      }
 
       if (targetReq?.student_id) {
         const mat = (materials || []).find((m) => m.id === targetReq.material_id);
-        const matTitle = mat?.title || "Course Material";
+        const linkedNote = targetReq.note_id ? (tasks || []).find((n) => n.id === targetReq.note_id) : null;
+        const matTitle = mat?.title || linkedNote?.title || "Course Material";
         try {
           await supabase.from("student_notifications").insert({
             student_id: targetReq.student_id,
@@ -1799,7 +1823,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 : "Download Request Declined",
             body:
               status === "approved"
-                ? `Your download request for “${matTitle}” has been approved by your instructor! You can now download it directly from Drive & Files.`
+                ? `Your download request for “${matTitle}” has been approved by your instructor! You can now download it directly from your Notes or Drive & Files.`
                 : `Your download request for “${matTitle}” was ${status}.`,
           });
         } catch (notifErr) {
@@ -1807,7 +1831,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         }
       }
 
-      setToast(status === "approved" ? `Download approved for ${studentName}!` : `Request declined for ${studentName}.`);
+      setToast(status === "approved" ? `Download approved for ${studentName}!` : `Request updated (${status}) for ${studentName}.`);
       await loadTrainerData(false);
     } catch (err) {
       setError("Failed to update request: " + err.message);
