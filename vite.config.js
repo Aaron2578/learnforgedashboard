@@ -8,6 +8,8 @@ export default defineConfig({
     alias: {
       stream: path.resolve(__dirname, "src/lib/nodeShims/stream.js"),
       util: path.resolve(__dirname, "src/lib/nodeShims/util.js"),
+      crypto: path.resolve(__dirname, "src/lib/nodeShims/crypto.js"),
+      url: path.resolve(__dirname, "src/lib/nodeShims/url.js"),
     },
   },
   build: {

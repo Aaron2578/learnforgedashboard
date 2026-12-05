@@ -403,7 +403,7 @@ export async function resetAbapDatabase() {
   const { Transpiler, UnknownTypesEnum } = getTranspilerApi();
   const abap = new ABAP({ console: new MemoryConsole() });
   globalThis.abap = abap;
-  const transpiler = new Transpiler({ unknownTypes: UnknownTypesEnum.runtimeError });
+  const transpiler = new Transpiler({ unknownTypes: UnknownTypesEnum.runtimeError, ignoreSourceMap: true });
   const compiled = await transpiler.runRaw([...DDIC_XML_FILES]);
   await ensureAbapDatabase(abap, compiled.databaseSetup?.schemas?.sqlite || []);
   return await getAbapSchemaSnapshot();
@@ -417,7 +417,7 @@ export async function getAbapSchemaSnapshot() {
   if (!cachedSqlite) {
     const abap = new ABAP({ console: new MemoryConsole() });
     globalThis.abap = abap;
-    const transpiler = new Transpiler({ unknownTypes: UnknownTypesEnum.runtimeError });
+    const transpiler = new Transpiler({ unknownTypes: UnknownTypesEnum.runtimeError, ignoreSourceMap: true });
     const compiled = await transpiler.runRaw([...DDIC_XML_FILES]);
     await ensureAbapDatabase(abap, compiled.databaseSetup?.schemas?.sqlite || []);
   }
@@ -479,6 +479,7 @@ export async function runAbapBrowser(source, { onStatus } = {}) {
 
     const transpiler = new Transpiler({
       unknownTypes: UnknownTypesEnum.runtimeError,
+      ignoreSourceMap: true,
     });
 
     const compiled = await transpiler.runRaw([
