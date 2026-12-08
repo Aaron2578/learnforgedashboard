@@ -193,11 +193,23 @@ export default function AuthGate() {
     setLoading(true);
     supabase
       .from("profiles")
-      .select("id, email, full_name, role, is_approved, timing")
+      .select("id, email, full_name, role, is_approved, timing, can_review_trainer")
       .eq("id", userId)
       .single()
-      .then(({ data, error }) => {
+      .then(async ({ data, error }) => {
         if (!active) return;
+        if (error && /can_review_trainer|column/i.test(error.message || "")) {
+          const fb = await supabase
+            .from("profiles")
+            .select("id, email, full_name, role, is_approved, timing")
+            .eq("id", userId)
+            .single();
+          if (!active) return;
+          if (fb.error) setProfileError(fb.error.message);
+          else setProfile(fb.data);
+          setLoading(false);
+          return;
+        }
         if (error) setProfileError(error.message);
         else setProfile(data);
         setLoading(false);

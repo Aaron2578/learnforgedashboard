@@ -138,11 +138,19 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     let active = true;
 
     async function fetchStudents() {
-      const { data, error: err } = await supabase
+      let { data, error: err } = await supabase
         .from("profiles")
-        .select("id, email, full_name, timing, is_approved")
+        .select("id, email, full_name, timing, is_approved, trainer_id, can_review_trainer")
         .eq("role", "student")
         .order("full_name", { ascending: true });
+
+      if (err && /can_review_trainer|column/i.test(err.message || "")) {
+        ({ data, error: err } = await supabase
+          .from("profiles")
+          .select("id, email, full_name, timing, is_approved, trainer_id")
+          .eq("role", "student")
+          .order("full_name", { ascending: true }));
+      }
 
       if (active && !err && data) {
         setStudentsList(data);
@@ -175,6 +183,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [portalStudentsRoster, setPortalStudentsRoster] = useState([]);
   const [portalEnrollmentsRoster, setPortalEnrollmentsRoster] = useState([]);
   const [studentCanReviewGlobal, setStudentCanReviewGlobal] = useState(false);
+  const [inlineReviewDrafts, setInlineReviewDrafts] = useState({});
+  const [inlineReviewSavingId, setInlineReviewSavingId] = useState("");
   const [viewingDocument, setViewingDocument] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [attempts, setAttempts] = useState([]);
@@ -277,6 +287,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       trainerAssignmentsRpc,
       trainerProfilesResult,
       reviewsResult,
+      selfProfileResult,
     ] = await Promise.all([
       supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
       supabase.from("assignment_submissions").select("id, assignment_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").eq("student_id", studentId),
@@ -309,6 +320,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
       supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => (r.error ? { data: [] } : r)),
       supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
+      supabase
+        .from("profiles")
+        .select("id, trainer_id, can_review_trainer")
+        .eq("id", studentId)
+        .maybeSingle()
+        .then((r) => (r.error ? { data: null } : r)),
     ]);
     const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult].find((result) => result.error);
     if (failed) {
@@ -374,8 +391,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const rpcStudentMatch = Array.isArray(rpcData.students)
       ? rpcData.students.find((s) => s.id === studentId)
       : null;
-    setStudentDirectTrainerId(rpcStudentMatch?.trainer_id || "");
-    setStudentCanReviewGlobal(Boolean(rpcStudentMatch?.can_review_trainer));
+    const selfProf = selfProfileResult?.data || null;
+    setStudentDirectTrainerId(selfProf?.trainer_id || rpcStudentMatch?.trainer_id || "");
+    setStudentCanReviewGlobal(Boolean(selfProf?.can_review_trainer || rpcStudentMatch?.can_review_trainer));
 
     if (reviewsResult?.error) {
       const msg = (reviewsResult.error.message || "").toLowerCase();
@@ -600,11 +618,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }
 
   function canStudentReviewTrainer(trainer) {
-    if (isAdminPreview || !trainer) return false;
+    if (!trainer) return false;
     if (!trainer.id || String(trainer.id).startsWith("trainer-aaron-directory")) return false;
     if (activeStudent?.can_review_trainer || studentCanReviewGlobal) return true;
     return enrolledCourseRows.some((e) => {
-      if (!e.is_completed && !e.review_allowed) return false;
+      if (!e.review_allowed) return false;
       const c = coursesById[e.course_id];
       if (!c) return false;
       const tName = (trainer.full_name || "").trim().toLowerCase();
@@ -618,6 +636,16 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   async function handleSubmitTrainerReview({ trainerId, studentId, studentName, rating, reviewText }) {
     const matchedTrainer = trainersList.find((t) => t.id === trainerId);
+    const matchedCourses = courses.filter((c) => {
+      if (!enrolledCourseIds.has(c.id)) return false;
+      const tName = (matchedTrainer?.full_name || "").trim().toLowerCase();
+      const inst = (c.instructor || "").trim().toLowerCase();
+      return (
+        c.trainer_id === trainerId ||
+        (tName && inst && (inst.includes(tName) || tName.includes(inst)))
+      );
+    });
+    const courseLabel = matchedCourses.map((c) => c.name || c.code).filter(Boolean).join(", ");
     const nowIso = new Date().toISOString();
     const basePayload = {
       trainer_id: trainerId,
@@ -631,6 +659,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       ...basePayload,
       trainer_name: matchedTrainer?.full_name || "",
       reviewer_email: activeStudent?.email || effectiveUser?.email || "",
+      course_name: courseLabel,
       reviewed_at: nowIso,
       can_use_on_dashboard: true,
       dashboard_consent: "Yes",
@@ -648,7 +677,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         .upsert(basePayload, { onConflict: "trainer_id,student_id" }));
     }
     if (upsertErr) throw upsertErr;
-    setNotice("Your review has been saved and shared on your trainer's profile!");
+    setNotice("Your rating and feedback have been saved and sent to your trainer's profile!");
     await loadPortal(false);
   }
 
@@ -3406,8 +3435,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
                     {primaryTrainer.timing ? `Shift: ${primaryTrainer.timing} · ` : ""}
                     {reviewAllowed
-                      ? "Course completed — you can rate & review this trainer"
-                      : "Admin enables rating & review after your course completion"}
+                      ? "Admin has enabled rating & feedback — share your review for this trainer!"
+                      : "Admin enables rating & feedback access when ready"}
                   </p>
                 </div>
               </div>
@@ -3548,11 +3577,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       </span>
                       {reviewAllowed ? (
                         <span className="badge green" style={{ fontSize: "11px" }}>
-                          <CheckCircle2 size={11} /> Review Unlocked (Course Completed)
+                          <CheckCircle2 size={11} /> Rating &amp; Feedback Enabled by Admin
                         </span>
                       ) : (
                         <span className="badge gray" style={{ fontSize: "11px" }}>
-                          <Lock size={11} /> Review Unlocks After Course Completion
+                          <Lock size={11} /> Waiting for Admin Permission to Rate
                         </span>
                       )}
                     </div>
@@ -3605,12 +3634,153 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                    <strong style={{ fontSize: "12.5px", color: "#1d4ed8" }}>Your Submitted Review</strong>
+                    <strong style={{ fontSize: "12.5px", color: "#1d4ed8" }}>Your Submitted Rating &amp; Feedback</strong>
                     <StarRow rating={myRev.rating} size={13} />
                   </div>
                   <p style={{ margin: "6px 0 0", fontSize: "13px", color: "var(--ink)" }}>{myRev.review_text}</p>
                 </div>
               ) : null}
+
+              {/* Inline Rating & Feedback Form when Admin Allows It */}
+              {reviewsTableMissing ? (
+                <div
+                  className="portal-alert"
+                  style={{
+                    marginTop: "14px",
+                    background: "#fffbeb",
+                    borderColor: "#fde68a",
+                    color: "#92400e",
+                  }}
+                >
+                  <span>
+                    <strong>Database Setup Needed:</strong> The <code>trainer_reviews</code> table and review permission columns are not applied to your connected Supabase project yet.
+                  </span>
+                </div>
+              ) : reviewAllowed ? (() => {
+                const draft = inlineReviewDrafts[trainer.id] ?? {
+                  rating: myRev?.rating || 5,
+                  hoverRating: 0,
+                  reviewText: myRev?.review_text || "",
+                };
+                const isSavingInline = inlineReviewSavingId === trainer.id;
+                return (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const text = String(draft.reviewText || "").trim();
+                      if (!text) return;
+                      setInlineReviewSavingId(trainer.id);
+                      setError("");
+                      try {
+                        await handleSubmitTrainerReview({
+                          trainerId: trainer.id,
+                          studentId: effectiveUser?.id,
+                          studentName: activeStudent?.full_name || effectiveUser?.email,
+                          rating: Number(draft.rating) || 5,
+                          reviewText: text,
+                        });
+                      } catch (err) {
+                        setError(err.message || "Could not send your rating and feedback.");
+                      } finally {
+                        setInlineReviewSavingId("");
+                      }
+                    }}
+                    style={{
+                      marginTop: "16px",
+                      padding: "16px",
+                      borderRadius: "10px",
+                      background: "#eef2ff",
+                      border: "1px solid #c7d2fe",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "10px" }}>
+                      <div>
+                        <strong style={{ fontSize: "14px", color: "#312e81", display: "flex", alignItems: "center", gap: "6px" }}>
+                          <Star size={15} fill="#f59e0b" style={{ color: "#f59e0b" }} />
+                          {myRev ? "Update Your Rating & Feedback" : "Send Rating & Feedback to Your Trainer"}
+                        </strong>
+                        <small style={{ fontSize: "12px", color: "#4338ca" }}>
+                          Your administrator enabled rating access. Share how {trainer.full_name || "your trainer"} helped you learn.
+                        </small>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <StarRow
+                          rating={draft.rating}
+                          hoverRating={draft.hoverRating || 0}
+                          onHover={(val) =>
+                            setInlineReviewDrafts((prev) => ({
+                              ...prev,
+                              [trainer.id]: { ...draft, hoverRating: val },
+                            }))
+                          }
+                          onSelect={(val) =>
+                            setInlineReviewDrafts((prev) => ({
+                              ...prev,
+                              [trainer.id]: { ...draft, rating: val },
+                            }))
+                          }
+                          size={20}
+                          interactive={true}
+                        />
+                        <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#4338ca" }}>{draft.rating}/5</span>
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows={3}
+                      maxLength={600}
+                      required
+                      placeholder={`Write your feedback for ${trainer.full_name || "your trainer"}...`}
+                      value={draft.reviewText}
+                      onChange={(e) =>
+                        setInlineReviewDrafts((prev) => ({
+                          ...prev,
+                          [trainer.id]: { ...draft, reviewText: e.target.value },
+                        }))
+                      }
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #c7d2fe",
+                        background: "#ffffff",
+                        fontSize: "13px",
+                        resize: "vertical",
+                      }}
+                    />
+
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "10px" }}>
+                      <button
+                        type="submit"
+                        className="button primary compact"
+                        disabled={isSavingInline || !String(draft.reviewText || "").trim()}
+                      >
+                        <Send size={13} /> {isSavingInline ? "Sending…" : myRev ? "Update Rating & Feedback" : "Send Rating & Feedback"}
+                      </button>
+                    </div>
+                  </form>
+                );
+              })() : (
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "12px 14px",
+                    borderRadius: "8px",
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    fontSize: "12.5px",
+                    color: "#475569",
+                  }}
+                >
+                  <Lock size={15} style={{ color: "#4f46e5", flexShrink: 0 }} />
+                  <span>
+                    Rating &amp; feedback submission is currently locked for {isAdminPreview ? (activeStudent?.full_name || "this student") : "your account"}. Once an administrator clicks <strong>Allow Rating</strong>, you can send your star rating and feedback here.
+                  </span>
+                </div>
+              )}
 
               {tReviews.length > 0 && (
                 <div style={{ marginTop: "16px", borderTop: "1px solid var(--line)", paddingTop: "14px" }}>
@@ -3927,9 +4097,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         currentStudentName={activeStudent?.full_name || effectiveUser?.email}
         canReview={canStudentReviewTrainer(viewingTrainerProfile)}
         reviewLockedReason={
-          isAdminPreview
-            ? "Switch to a real student login to submit a review. Students unlock rating access after Admin marks their course completed."
-            : "Once you complete your course, your administrator can allow you to submit a rating and review for this trainer."
+          "Your administrator must allow trainer rating & feedback for this student (or course) before submitting."
         }
         onSubmitReview={handleSubmitTrainerReview}
         onDeleteReview={handleDeleteTrainerReview}

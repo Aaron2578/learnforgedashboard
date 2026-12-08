@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -70,6 +70,11 @@ export default function TrainerProfileReviewsModal({
   canReview = false,
   reviewLockedReason = "",
   isOwnProfile = false,
+  isAdmin = false,
+  assignedStudents = [],
+  onToggleStudentReview,
+  onAllowAllStudentsReview,
+  togglingPermissionId = "",
   onEditProfile,
   onSubmitReview,
   onDeleteReview,
@@ -93,6 +98,11 @@ export default function TrainerProfileReviewsModal({
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setRating(myExistingReview?.rating || 5);
+    setReviewText(myExistingReview?.review_text || "");
+  }, [trainer?.id, myExistingReview?.id, myExistingReview?.rating, myExistingReview?.review_text]);
 
   if (!trainer) return null;
 
@@ -291,7 +301,7 @@ export default function TrainerProfileReviewsModal({
           </div>
         )}
 
-        {!canReview && !isOwnProfile && reviewLockedReason && !reviewsTableMissing && (
+        {!canReview && !isOwnProfile && !isAdmin && reviewLockedReason && !reviewsTableMissing && (
           <div
             className="portal-alert"
             style={{
@@ -306,8 +316,91 @@ export default function TrainerProfileReviewsModal({
           >
             <Lock size={15} style={{ color: "#4f46e5", flexShrink: 0 }} />
             <span>
-              <strong>Course Completion Review Lock:</strong> {reviewLockedReason}
+              <strong>Rating &amp; Feedback Locked:</strong> {reviewLockedReason}
             </span>
+          </div>
+        )}
+
+        {/* Admin Control: Allow / Lock Student Rating & Feedback */}
+        {isAdmin && onToggleStudentReview && assignedStudents.length > 0 && (
+          <div
+            style={{
+              padding: "14px 16px",
+              background: "#f8fafc",
+              border: "1px solid #cbd5e1",
+              borderRadius: "10px",
+              marginBottom: "18px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+              <div>
+                <strong style={{ fontSize: "13px", color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <Star size={14} style={{ color: "#f59e0b" }} />
+                  Student Rating &amp; Feedback Permissions ({assignedStudents.filter((s) => s._reviewUnlocked).length}/{assignedStudents.length} allowed)
+                </strong>
+                <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>
+                  Allow students to send their star rating and feedback for {trainer.full_name || "this trainer"}.
+                </small>
+              </div>
+              {onAllowAllStudentsReview && assignedStudents.some((s) => !s._reviewUnlocked) && (
+                <button
+                  type="button"
+                  className="button primary compact"
+                  disabled={Boolean(togglingPermissionId)}
+                  onClick={() => onAllowAllStudentsReview(assignedStudents)}
+                >
+                  <CheckCircle2 size={12} /> Allow All Assigned Students
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "8px", maxHeight: "170px", overflowY: "auto" }}>
+              {assignedStudents.map((s) => {
+                const allowed = Boolean(s._reviewUnlocked);
+                const isBusy = togglingPermissionId === s.id || togglingPermissionId === "all";
+                return (
+                  <div
+                    key={s.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                      padding: "6px 10px",
+                      background: "#ffffff",
+                      border: `1px solid ${allowed ? "#86efac" : "#e2e8f0"}`,
+                      borderRadius: "8px",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: "12px", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {s.full_name || "Student"}
+                      </strong>
+                      <small style={{ fontSize: "10.5px", color: "var(--muted)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {s.email}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="button compact"
+                      disabled={isBusy}
+                      onClick={() => onToggleStudentReview(s, !allowed)}
+                      style={{
+                        fontSize: "11px",
+                        padding: "3px 8px",
+                        minHeight: "26px",
+                        flexShrink: 0,
+                        background: allowed ? "#dcfce7" : "#fefce8",
+                        color: allowed ? "#166534" : "#92400e",
+                        borderColor: allowed ? "#86efac" : "#fde68a",
+                      }}
+                    >
+                      {allowed ? "Allowed ✓" : "Allow"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -391,7 +484,7 @@ export default function TrainerProfileReviewsModal({
                 const reviewerMeta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
                 const revDate = getReviewTimestamp(rev);
-                const canDeleteCard = Boolean(onDeleteReview && !String(rev.id || "").startsWith("seed-") && (isMine || !canReview));
+                const canDeleteCard = Boolean(onDeleteReview && !String(rev.id || "").startsWith("seed-") && (isMine || isAdmin));
                 return (
                   <div
                     key={rev.id}

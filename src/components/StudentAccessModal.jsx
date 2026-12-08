@@ -586,9 +586,7 @@ export default function StudentAccessModal({
                         const enrollmentRec = enrollments.find(
                           (e) => e.student_id === student.id && e.course_id === course.id
                         );
-                        const reviewAllowed = Boolean(
-                          enrollmentRec?.review_allowed || enrollmentRec?.is_completed
-                        );
+                        const reviewAllowed = Boolean(enrollmentRec?.review_allowed);
                         return onToggleCourseReview ? (
                           <button
                             type="button"
