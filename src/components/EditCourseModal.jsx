@@ -124,15 +124,36 @@ export default function EditCourseModal({
 
           <div className="form-grid-2" style={{ marginTop: "12px" }}>
             <label className="form-field">
-              <span>Department (e.g. IT or SAP)</span>
+              <span>Department / Program Session (e.g. IT, SAP, Internship)</span>
               <input
                 type="text"
                 name="department"
                 maxLength={100}
                 value={formData.department}
                 onChange={handleChange}
-                placeholder="e.g. IT or SAP"
+                placeholder="e.g. IT, SAP, or Internship"
               />
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+                {["IT", "SAP", "Internship", "Internship · IT", "Internship · SAP"].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="button compact"
+                    onClick={() => setFormData((prev) => ({ ...prev, department: preset }))}
+                    style={{
+                      fontSize: "11px",
+                      padding: "2px 8px",
+                      minHeight: "24px",
+                      background: formData.department === preset ? "#eff6ff" : "#f8fafc",
+                      borderColor: formData.department === preset ? "#93c5fd" : "#e2e8f0",
+                      color: formData.department === preset ? "#1d4ed8" : "#475569",
+                      fontWeight: formData.department === preset ? 700 : 500,
+                    }}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </label>
 
             <div className="form-field">
@@ -245,17 +266,31 @@ export default function EditCourseModal({
             </div>
           )}
 
-          <label className="form-field" style={{ marginTop: "12px" }}>
-            <span>Room / Lab Venue</span>
-            <input
-              type="text"
-              name="room"
-              maxLength={80}
-              value={formData.room}
-              onChange={handleChange}
-              placeholder="e.g. Lab 4 / Virtual Classroom"
-            />
-          </label>
+          <div className="form-grid-2" style={{ marginTop: "12px" }}>
+            <label className="form-field">
+              <span>Room / Lab Venue / Mode</span>
+              <input
+                type="text"
+                name="room"
+                maxLength={80}
+                value={formData.room}
+                onChange={handleChange}
+                placeholder="e.g. Lab 4 / Hybrid / Remote"
+              />
+            </label>
+
+            <label className="form-field">
+              <span>Schedule / Duration</span>
+              <input
+                type="text"
+                name="schedule"
+                maxLength={120}
+                value={formData.schedule}
+                onChange={handleChange}
+                placeholder="e.g. 3 Months · Full Time (09:30 AM - 06:30 PM)"
+              />
+            </label>
+          </div>
 
           <label className="form-field" style={{ marginTop: "12px" }}>
             <span>Description / Syllabus Summary</span>

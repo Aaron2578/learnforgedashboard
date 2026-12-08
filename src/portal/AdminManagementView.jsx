@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, BookOpen, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
+  ArrowRight, BookOpen, Briefcase, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
   FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, Mail, MapPin,
   Pencil, Plus, RefreshCw, Search, ShieldCheck, Star, Trash2, Upload, Users, X
 } from "lucide-react";
@@ -20,6 +20,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, resolveStorageSignedUrl } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
+import { isInternshipCourse, isItCourse, isSapCourse } from "../lib/courseUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 
 const headings = {
@@ -27,6 +28,7 @@ const headings = {
   Students: ["People", "Students", "Approve access, invite students, and manage student accounts."],
   Trainers: ["Faculty & Staff", "Trainers & Instructors", "Create trainer accounts, manage credentials, and assign timing."],
   Courses: ["Academic programs", "Courses", "Create courses, manage schedules and instructors, and enroll students."],
+  Internships: ["Internship Programs", "Internship Session", "Create internship tracks, enroll interns, assign mentors, and manage tasks, attendance, syllabus, and feedback."],
   Syllabus: ["Academic curriculum", "Course Syllabus", "Upload, review, and distribute course syllabi, curriculum roadmaps, and learning goals across all courses."],
   Attendance: ["Academic operations", "Attendance", "Record and review daily student attendance."],
   Tasks: ["Academic & Student support", "Tasks", "Assign tasks, homework, and practice milestones to students separately or in batches."],
@@ -56,6 +58,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [newCourseInstructor, setNewCourseInstructor] = useState("");
   const [enrollments, setEnrollments] = useState([]);
   const [records, setRecords] = useState([]);
+  const [internAttendance, setInternAttendance] = useState([]);
+  const [internSubmissions, setInternSubmissions] = useState([]);
+  const [internAssignments, setInternAssignments] = useState([]);
+  const [newCourseDepartment, setNewCourseDepartment] = useState("");
   const [storageStats, setStorageStats] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -273,6 +279,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         else setRecords(data ?? []);
       } else if (view === "Notes" || view === "Tasks") {
         setRecords(loadedAllNotes);
+      } else if (view === "Internships") {
+        const [attRes, assignRes, subRes] = await Promise.all([
+          supabase.from("attendance_records").select("id, student_id, course_id, attendance_date, status, note").order("attendance_date", { ascending: false }).then((r) => (r.error ? { data: [] } : r)),
+          supabase.from("assignments").select("id, title, course_id, due_at").then((r) => (r.error ? { data: [] } : r)),
+          supabase.from("assignment_submissions").select("id, assignment_id, student_id, grade, submitted_at, file_path").then((r) => (r.error ? { data: [] } : r)),
+        ]);
+        setInternAttendance(attRes.data ?? []);
+        setInternAssignments(assignRes.data ?? []);
+        setInternSubmissions(subRes.data ?? []);
       }
     } catch (err) {
       setError(err.message || "Failed to load management records.");
@@ -797,13 +812,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     const studentIds = values.getAll("student_ids");
     setBusy(true);
     setError("");
+    const deptVal = String(values.get("department") || newCourseDepartment || (view === "Internships" ? "Internship" : "")).trim();
     const { data: course, error: createError } = await supabase.from("courses").insert({
       name: String(values.get("name")).trim(),
       code: String(values.get("code")).trim().toUpperCase(),
-      department: String(values.get("department") || "").trim(),
+      department: deptVal,
       instructor: String(values.get("instructor") || newCourseInstructor || "").trim(),
       trainer_id: newCourseTrainerId || String(values.get("trainer_id") || "").trim() || null,
-      schedule: null,
+      schedule: String(values.get("schedule") || "").trim() || null,
       room: String(values.get("room") || "").trim(),
       description: String(values.get("description") || "").trim(),
       created_by: user.id,
@@ -822,7 +838,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     setShowForm(false);
     setNewCourseTrainerId("");
     setNewCourseInstructor("");
-    onToast(studentIds.length > 0 ? "Course created and students enrolled." : "Course created successfully.");
+    setNewCourseDepartment("");
+    onToast(
+      view === "Internships"
+        ? (studentIds.length > 0 ? "Internship created and interns enrolled." : "Internship program created successfully.")
+        : (studentIds.length > 0 ? "Course created and students enrolled." : "Course created successfully.")
+    );
     await loadData();
     setBusy(false);
   }
@@ -1618,27 +1639,24 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     return hay.includes(query.trim().toLowerCase());
   });
 
+  const internCourses = useMemo(() => {
+    return filteredCourses.filter((c) => isInternshipCourse(c));
+  }, [filteredCourses]);
+
   const itCourses = useMemo(() => {
-    return filteredCourses.filter(
-      (c) => (c.department || "").toUpperCase() === "IT" ||
-             (c.code || "").toUpperCase().startsWith("TMIT") ||
-             /JAVA|PYTHON|REACT|WEB|SQL|CLOUD|NODE|FULL STACK/i.test(c.name || "")
-    );
+    return filteredCourses.filter((c) => !isInternshipCourse(c) && isItCourse(c));
   }, [filteredCourses]);
 
   const sapCourses = useMemo(() => {
-    return filteredCourses.filter(
-      (c) => (c.department || "").toUpperCase() === "SAP" ||
-             (c.code || "").toUpperCase().startsWith("TMSAP") ||
-             /SAP|FICO|MM|SD|ABAP|HANA/i.test(c.name || "")
-    );
+    return filteredCourses.filter((c) => !isInternshipCourse(c) && isSapCourse(c));
   }, [filteredCourses]);
 
   const otherCourses = useMemo(() => {
+    const internIds = new Set(internCourses.map((c) => c.id));
     const itIds = new Set(itCourses.map((c) => c.id));
     const sapIds = new Set(sapCourses.map((c) => c.id));
-    return filteredCourses.filter((c) => !itIds.has(c.id) && !sapIds.has(c.id));
-  }, [filteredCourses, itCourses, sapCourses]);
+    return filteredCourses.filter((c) => !internIds.has(c.id) && !itIds.has(c.id) && !sapIds.has(c.id));
+  }, [filteredCourses, internCourses, itCourses, sapCourses]);
 
   const studentsById = Object.fromEntries(students.map((student) => [student.id, student]));
   const coursesById = Object.fromEntries(courses.map((course) => [course.id, course]));
@@ -2171,7 +2189,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   return <div className="admin-workspace">
     <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="heading-actions">
-      {["Students", "Trainers", "Courses", "Syllabus", "Attendance", "Notes", "Tasks"].includes(view) && (
+      {["Students", "Trainers", "Courses", "Internships", "Syllabus", "Attendance", "Notes", "Tasks"].includes(view) && (
         <button
           className="button primary"
           onClick={() => {
@@ -2185,6 +2203,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               setSyllabusFile(null);
               setShowUploadSyllabusModal(true);
             } else {
+              if (view === "Internships") {
+                setNewCourseDepartment("Internship");
+              } else if (view === "Courses") {
+                setNewCourseDepartment("");
+              }
               setShowForm((current) => !current);
             }
             setError("");
@@ -2197,6 +2220,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             ? "Create trainer account"
             : view === "Courses"
             ? "Add course"
+            : view === "Internships"
+            ? "Add internship"
             : view === "Syllabus"
             ? "Upload syllabus"
             : view === "Attendance"
@@ -2278,14 +2303,44 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       </> : <label className="form-field"><span>Student list</span><textarea name="invite_list" required rows="7" placeholder={"One student per line:\nstudent@example.com\nFull Name, another@example.com"} /><small>Enter up to 25 students, one per line. Use “Full Name, email” or just an email address.</small></label>}
       <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}><Mail size={14} />{busy ? "Adding students…" : inviteMode === "single" ? "Add student & generate invite" : "Add students & generate invites"}</button></div>
     </form>}
-    {showForm && view === "Courses" && <form className="card admin-create-form" onSubmit={createCourse}>
-      <div className="panel-heading"><div><h2>Create a course</h2><p>Configure course curriculum, faculty schedule, classroom, and enroll approved students.</p></div></div>
+    {showForm && (view === "Courses" || view === "Internships") && <form className="card admin-create-form" onSubmit={createCourse}>
+      <div className="panel-heading"><div><h2>{view === "Internships" ? "Create an internship program" : "Create a course"}</h2><p>{view === "Internships" ? "Configure internship track, mentor, duration/schedule, and enroll approved interns." : "Configure course curriculum, faculty schedule, classroom, and enroll approved students."}</p></div></div>
       <div className="form-grid-2">
-        <label className="form-field"><span>Course name *</span><input name="name" required maxLength="150" placeholder="e.g. Data Structures & Algorithms" /></label>
-        <label className="form-field"><span>Course code *</span><input name="code" required maxLength="40" placeholder="e.g. CS-201" /></label>
+        <label className="form-field"><span>{view === "Internships" ? "Internship title *" : "Course name *"}</span><input name="name" required maxLength="150" placeholder={view === "Internships" ? "e.g. Full Stack Python Internship" : "e.g. Data Structures & Algorithms"} /></label>
+        <label className="form-field"><span>{view === "Internships" ? "Internship code *" : "Course code *"}</span><input name="code" required maxLength="40" placeholder={view === "Internships" ? "e.g. TMINT-101" : "e.g. CS-201"} /></label>
       </div>
       <div className="form-grid-2" style={{ marginTop: "10px" }}>
-        <label className="form-field"><span>Department (e.g. IT or SAP)</span><input name="department" maxLength="100" placeholder="e.g. IT or SAP" /></label>
+        <label className="form-field">
+          <span>{view === "Internships" ? "Internship Track / Session *" : "Department / Session (e.g. IT, SAP, Internship)"}</span>
+          <input
+            name="department"
+            maxLength="100"
+            value={newCourseDepartment}
+            onChange={(e) => setNewCourseDepartment(e.target.value)}
+            placeholder={view === "Internships" ? "Internship" : "e.g. IT, SAP, or Internship"}
+          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+            {(view === "Internships" ? ["Internship", "Internship · IT", "Internship · SAP", "Internship · Data & AI"] : ["IT", "SAP", "Internship"]).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="button compact"
+                onClick={() => setNewCourseDepartment(preset)}
+                style={{
+                  fontSize: "11px",
+                  padding: "2px 8px",
+                  minHeight: "24px",
+                  background: newCourseDepartment === preset ? "#eff6ff" : "#f8fafc",
+                  borderColor: newCourseDepartment === preset ? "#93c5fd" : "#e2e8f0",
+                  color: newCourseDepartment === preset ? "#1d4ed8" : "#475569",
+                  fontWeight: newCourseDepartment === preset ? 700 : 500,
+                }}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </label>
         <div className="form-field">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
             <span>Instructor / Assigned Trainer</span>
@@ -2390,10 +2445,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
         </div>
       )}
-      <label className="form-field" style={{ marginTop: "10px" }}><span>Classroom / Lab Venue</span><input name="room" maxLength="80" placeholder="e.g. Lab 4 / Virtual Hall" /></label>
-      <label className="form-field" style={{ marginTop: "10px" }}><span>Description &amp; Syllabus</span><textarea name="description" rows="3" maxLength="3000" placeholder="Outline course syllabus, prerequisites, and learning objectives..." /></label>
-      <fieldset className="admin-options" style={{ marginTop: "12px" }}><legend>Enroll approved students</legend>{students.filter((student) => student.is_approved).map((student) => <label className="admin-option" key={student.id}><input type="checkbox" name="student_ids" value={student.id} /><span>{student.full_name || student.email}</span><small>{student.email}</small></label>)}{!students.some((student) => student.is_approved) && <p>Approve a student before creating an enrollment.</p>}</fieldset>
-      <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Creating…" : "Create course"}</button></div>
+      <div className="form-grid-2" style={{ marginTop: "10px" }}>
+        <label className="form-field"><span>{view === "Internships" ? "Venue / Mode (Remote / Office)" : "Classroom / Lab Venue"}</span><input name="room" maxLength="80" placeholder={view === "Internships" ? "e.g. Hybrid / Lab 2 / Remote" : "e.g. Lab 4 / Virtual Hall"} /></label>
+        <label className="form-field"><span>{view === "Internships" ? "Duration & Schedule" : "Schedule / Timing"}</span><input name="schedule" maxLength="120" placeholder={view === "Internships" ? "e.g. 3 Months · Full Time (09:30 AM - 06:30 PM)" : "e.g. Mon-Fri · 09:30 AM - 06:30 PM"} /></label>
+      </div>
+      <label className="form-field" style={{ marginTop: "10px" }}><span>{view === "Internships" ? "Internship Scope & Objectives" : "Description & Syllabus"}</span><textarea name="description" rows="3" maxLength="3000" placeholder={view === "Internships" ? "Outline project deliverables, tools, milestones, and evaluation criteria..." : "Outline course syllabus, prerequisites, and learning objectives..."} /></label>
+      <fieldset className="admin-options" style={{ marginTop: "12px" }}><legend>{view === "Internships" ? "Enroll approved interns" : "Enroll approved students"}</legend>{students.filter((student) => student.is_approved).map((student) => <label className="admin-option" key={student.id}><input type="checkbox" name="student_ids" value={student.id} /><span>{student.full_name || student.email}</span><small>{student.email}</small></label>)}{!students.some((student) => student.is_approved) && <p>Approve a student before creating an enrollment.</p>}</fieldset>
+      <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Creating…" : view === "Internships" ? "Create internship" : "Create course"}</button></div>
     </form>}
     {showForm && view === "Attendance" && (
       <form className="card admin-create-form" onSubmit={createRecord}>
@@ -3712,6 +3770,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         >
           💼 SAP Courses Session ({sapCourses.length})
         </button>
+        <button
+          type="button"
+          className={`course-session-tab ${courseSessionFilter === "intern" ? "active" : ""}`}
+          onClick={() => setCourseSessionFilter("intern")}
+        >
+          🎓 Internship Session ({internCourses.length})
+        </button>
       </div>
 
       <div className="course-sessions-container">
@@ -3757,6 +3822,37 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
         )}
 
+        {/* Internship Session */}
+        {(courseSessionFilter === "all" || courseSessionFilter === "intern") && (
+          <div className="course-session-block">
+            <div className="course-session-heading">
+              <div className="course-session-title">
+                <span>🎓 Internship &amp; Industrial Training Programs</span>
+                <span className="course-session-pill intern">{internCourses.length} Internships</span>
+              </div>
+              {onNavigate && (
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => onNavigate("Internships")}
+                  style={{ fontSize: "12.5px" }}
+                >
+                  Open Full Internship Hub <ArrowRight size={13} />
+                </button>
+              )}
+            </div>
+            {internCourses.length > 0 ? (
+              <section className="courses-grid">
+                {internCourses.map(renderCourseCard)}
+              </section>
+            ) : (
+              <p style={{ color: "var(--muted)", fontStyle: "italic", padding: "8px 0" }}>
+                No internship programs yet. Use the Internships tab or set Department to "Internship" to add one.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Other Courses if any */}
         {otherCourses.length > 0 && courseSessionFilter === "all" && (
           <div className="course-session-block">
@@ -3780,7 +3876,267 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
         )}
       </div>
-    </> : view === "Syllabus" ? (
+    </> : view === "Internships" ? (() => {
+      const internCourseIdSet = new Set(internCourses.map((c) => c.id));
+      const allInternCourseIdSet = new Set(courses.filter((c) => isInternshipCourse(c)).map((c) => c.id));
+      const internEnrollments = enrollments.filter((e) => allInternCourseIdSet.has(e.course_id));
+      const enrolledInternIds = new Set(internEnrollments.map((e) => e.student_id));
+      const enrolledInterns = students.filter((s) => {
+        if (!enrolledInternIds.has(s.id)) return false;
+        const q = query.trim().toLowerCase();
+        if (!q) return true;
+        return `${s.full_name || ""} ${s.email || ""} ${s.timing || ""}`.toLowerCase().includes(q);
+      });
+      const mentorNames = new Set(
+        courses
+          .filter((c) => allInternCourseIdSet.has(c.id) && (c.instructor || c.trainer_id))
+          .map((c) => c.trainer_id || c.instructor)
+      );
+      const internTasks = allStudentNotes.filter((n) => allInternCourseIdSet.has(n.course_id) || enrolledInternIds.has(n.student_id));
+      const internAssignIds = new Set(internAssignments.filter((a) => allInternCourseIdSet.has(a.course_id)).map((a) => a.id));
+      const internSubsCount = internSubmissions.filter((s) => internAssignIds.has(s.assignment_id) || enrolledInternIds.has(s.student_id)).length;
+
+      return (
+        <div className="admin-internships-view">
+          <section className="student-admin-summary course-admin-summary" style={{ marginBottom: "20px" }}>
+            <article className="card summary-card summary-card-courses">
+              <span>Internship Programs</span>
+              <strong>{courses.filter((c) => isInternshipCourse(c)).length}</strong>
+            </article>
+            <article className="card summary-card summary-card-enrollments">
+              <span>Active Interns</span>
+              <strong>{enrolledInternIds.size}</strong>
+            </article>
+            <article className="card summary-card summary-card-size">
+              <span>Assigned Mentors</span>
+              <strong>{mentorNames.size}</strong>
+            </article>
+            <article className="card summary-card summary-card-depts">
+              <span>Tasks &amp; Submissions</span>
+              <strong>{internTasks.length + internSubsCount}</strong>
+            </article>
+          </section>
+
+          {/* Quick Operations Bar */}
+          <div className="card" style={{ padding: "14px 16px", marginBottom: "20px", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ fontSize: "13px", color: "var(--muted)" }}>
+              <strong style={{ color: "var(--ink)" }}>All Internship Features Enabled:</strong> Create tracks, enroll interns, upload syllabi, assign daily tasks, track attendance, review submissions, and manage trainer ratings.
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {onNavigate && (
+                <>
+                  <button type="button" className="button compact" onClick={() => onNavigate("Tasks")}>
+                    <CheckCircle2 size={13} /> Tasks ({internTasks.length})
+                  </button>
+                  <button type="button" className="button compact" onClick={() => onNavigate("Assignments")}>
+                    <FileSpreadsheet size={13} /> Assignments &amp; Submissions
+                  </button>
+                  <button type="button" className="button compact" onClick={() => onNavigate("Attendance")}>
+                    <Clock3 size={13} /> Attendance Calendar
+                  </button>
+                  <button type="button" className="button compact" onClick={() => onNavigate("Syllabus")}>
+                    <FileText size={13} /> Syllabus
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Internship Programs Grid */}
+          <div className="course-session-block" style={{ marginBottom: "26px" }}>
+            <div className="course-session-heading">
+              <div className="course-session-title">
+                <span>🎓 Internship Programs &amp; Tracks</span>
+                <span className="course-session-pill intern">{internCourses.length} Programs</span>
+              </div>
+              <button
+                type="button"
+                className="button primary compact"
+                onClick={() => {
+                  setNewCourseDepartment("Internship");
+                  setShowForm(true);
+                }}
+              >
+                <Plus size={13} /> Add Internship
+              </button>
+            </div>
+
+            {internCourses.length > 0 ? (
+              <section className="courses-grid">
+                {internCourses.map((course) => (
+                  <div key={course.id} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    {renderCourseCard(course)}
+                    <div className="card" style={{ padding: "8px 12px", display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", justifyContent: "space-between", background: "#f8fafc" }}>
+                      <button
+                        type="button"
+                        className="button compact"
+                        style={{ fontSize: "11.5px" }}
+                        onClick={() => setEditingCourse(course)}
+                      >
+                        <Users size={12} /> Manage Interns ({enrollments.filter((e) => e.course_id === course.id).length})
+                      </button>
+                      <button
+                        type="button"
+                        className="button compact"
+                        style={{ fontSize: "11.5px" }}
+                        onClick={() => {
+                          setSyllabusCourseId(course.id);
+                          setSyllabusTitle(`${course.name} - Internship Roadmap & Syllabus`);
+                          setSyllabusDescription("");
+                          setSyllabusDriveUrl("");
+                          setSyllabusFile(null);
+                          setShowUploadSyllabusModal(true);
+                        }}
+                      >
+                        <Upload size={12} /> Upload Syllabus
+                      </button>
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          className="button compact"
+                          style={{ fontSize: "11.5px" }}
+                          onClick={() => onNavigate("Tasks")}
+                        >
+                          <Plus size={12} /> Assign Task
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            ) : (
+              <div className="card portal-empty">
+                <Briefcase size={24} />
+                <strong>No internship programs yet</strong>
+                <span>Click &ldquo;Add Internship&rdquo; above to create an internship batch, assign a mentor, and enroll interns.</span>
+              </div>
+            )}
+          </div>
+
+          {/* Enrolled Interns Directory & Actions */}
+          <div className="course-session-block">
+            <div className="course-session-heading">
+              <div className="course-session-title">
+                <span>👥 Enrolled Interns &amp; Progress ({enrolledInterns.length})</span>
+                <span className="course-session-pill">{enrolledInterns.length} Interns</span>
+              </div>
+            </div>
+
+            {enrolledInterns.length > 0 ? (
+              <section className="admin-work-list student-cards-grid">
+                {enrolledInterns.map((intern) => {
+                  const myInternCourses = internEnrollments
+                    .filter((e) => e.student_id === intern.id)
+                    .map((e) => coursesById[e.course_id])
+                    .filter(Boolean);
+                  const myAtt = internAttendance.filter(
+                    (a) => a.student_id === intern.id && (!a.course_id || internCourseIdSet.has(a.course_id))
+                  );
+                  const pres = myAtt.filter((a) => normalizeAttendanceStatus(a) === "present").length;
+                  const late = myAtt.filter((a) => normalizeAttendanceStatus(a) === "late").length;
+                  const abs = myAtt.filter((a) => normalizeAttendanceStatus(a) === "absent").length;
+                  const working = pres + late + abs;
+                  const attRate = working > 0 ? Math.round(((pres + late * 0.5) / working) * 100) : 100;
+                  const myTasks = allStudentNotes.filter((n) => n.student_id === intern.id);
+                  const myDoneTasks = myTasks.filter((n) => n.status === "completed").length;
+                  const mySubs = internSubmissions.filter((s) => s.student_id === intern.id);
+                  const reviewUnlocked = isStudentReviewUnlocked(intern);
+                  const assignedMentor =
+                    trainers.find((t) => t.id === intern.trainer_id) ||
+                    trainers.find((t) => myInternCourses.some((c) => c.trainer_id === t.id));
+
+                  return (
+                    <article className="card student-card-item" key={intern.id}>
+                      <div className="student-item-top">
+                        <div className="student-item-profile">
+                          <span className="student-avatar" style={{ width: "42px", height: "42px", fontSize: "15px", flexShrink: 0 }}>
+                            {(intern.full_name || intern.email || "IN").slice(0, 1).toUpperCase()}
+                          </span>
+                          <div className="student-item-details">
+                            <div className="student-item-name-row">
+                              <strong className="student-item-name">{intern.full_name || "Intern"}</strong>
+                              <span className="badge green" style={{ fontSize: "10.5px" }}>Intern</span>
+                            </div>
+                            <span className="student-item-email">{intern.email}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="student-item-meta">
+                        <span className="student-timing-chip">
+                          <Clock3 size={12} /> {intern.timing || "Standard"}
+                        </span>
+                        {assignedMentor && (
+                          <span className="student-timing-chip" style={{ background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe" }}>
+                            <GraduationCap size={12} /> Mentor: <strong>{assignedMentor.full_name || assignedMentor.email}</strong>
+                          </span>
+                        )}
+                        <span className="student-timing-chip">
+                          Attendance: <strong>{attRate}%</strong> ({myAtt.length})
+                        </span>
+                        <span className="student-timing-chip">
+                          Tasks: <strong>{myDoneTasks}/{myTasks.length}</strong>
+                        </span>
+                        <span className="student-timing-chip">
+                          Submissions: <strong>{mySubs.length}</strong>
+                        </span>
+                      </div>
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" }}>
+                        {myInternCourses.map((c) => (
+                          <span key={c.id} className="course-code-badge" style={{ fontSize: "11px" }}>
+                            <Briefcase size={10} /> {c.code} · {c.name}
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="student-item-actions">
+                        <div className="student-actions-row-primary">
+                          <button
+                            type="button"
+                            className="button primary compact"
+                            onClick={() => setManagingStudentAccess(intern)}
+                          >
+                            <ShieldCheck size={13} /> Manage Access &amp; Completion
+                          </button>
+                          <button
+                            type="button"
+                            className="button compact"
+                            style={{
+                              background: reviewUnlocked ? "#dcfce7" : "#fefce8",
+                              color: reviewUnlocked ? "#166534" : "#92400e",
+                              borderColor: reviewUnlocked ? "#86efac" : "#fde68a",
+                            }}
+                            disabled={busy}
+                            onClick={() => toggleStudentReviewPermission(intern, !reviewUnlocked)}
+                          >
+                            <Star size={13} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
+                            <span>{reviewUnlocked ? "Rating Allowed ✓" : "Allow Rating"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="button compact"
+                            onClick={() => setEditingStudent(intern)}
+                          >
+                            <Pencil size={13} /> Edit
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </section>
+            ) : (
+              <div className="card portal-empty">
+                <Users size={22} />
+                <strong>No interns enrolled yet</strong>
+                <span>Click &ldquo;Manage Interns&rdquo; on an internship card above to enroll approved students.</span>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    })() : view === "Syllabus" ? (
       renderSyllabusView()
     ) : view === "Attendance" ? (
       <AttendanceCalendar

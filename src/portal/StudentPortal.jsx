@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Award, BookOpen, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
+  ArrowLeft, ArrowRight, Award, BookOpen, Briefcase, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
   Copy, Download, ExternalLink, Eye, FileSpreadsheet, FileText, GraduationCap, HardDrive, LayoutDashboard, Link2,
   Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Paperclip, Plus, Send,
   Shield, ShieldCheck, Sparkles, Star, Trash2, Unlock, Upload, Users, X,
@@ -12,7 +12,7 @@ import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isAbapLabCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { formatReviewerMeta, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
@@ -30,6 +30,7 @@ const STUDENT_NAV = [
   { label: "Code Lab", icon: Code2 },
   { label: "Drive & Files", icon: HardDrive },
   { label: "Courses", icon: GraduationCap },
+  { label: "Internships", icon: Briefcase },
   { label: "My Trainer", icon: Users },
   { label: "Updates", icon: Mail },
   { label: "Messages", icon: MessageSquare },
@@ -687,6 +688,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setNotice("Your review has been deleted.");
     await loadPortal(false);
   }
+  const enrolledInternCourses = useMemo(
+    () => courses.filter((c) => enrolledCourseIds.has(c.id) && isInternshipCourse(c)),
+    [courses, enrolledCourseIds]
+  );
+  const hasInternshipAccess = enrolledInternCourses.length > 0;
   const enrolledItCourses = useMemo(
     () => courses.filter((c) => enrolledCourseIds.has(c.id) && isLabEligibleCourse(c)),
     [courses, enrolledCourseIds]
@@ -697,8 +703,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     [enrolledItCourses]
   );
   const visibleStudentNav = useMemo(
-    () => (hasItLabAccess ? STUDENT_NAV : STUDENT_NAV.filter((item) => item.label !== "Code Lab")),
-    [hasItLabAccess]
+    () =>
+      STUDENT_NAV.filter((item) => {
+        if (item.label === "Code Lab" && !hasItLabAccess) return false;
+        if (item.label === "Internships" && !hasInternshipAccess && activeView !== "Internships") return false;
+        return true;
+      }),
+    [hasItLabAccess, hasInternshipAccess, activeView]
   );
 
   useEffect(() => {
@@ -2297,20 +2308,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       return search.includes(query.trim().toLowerCase());
     });
 
-    const itCourses = filtered.filter(
-      (c) => (c.department || "").toUpperCase() === "IT" ||
-             (c.code || "").toUpperCase().startsWith("TMIT") ||
-             /JAVA|PYTHON|REACT|WEB|SQL|CLOUD|NODE|FULL STACK/i.test(c.name || "")
-    );
+    const internCourses = filtered.filter((c) => isInternshipCourse(c));
 
-    const sapCourses = filtered.filter(
-      (c) => (c.department || "").toUpperCase() === "SAP" ||
-             (c.code || "").toUpperCase().startsWith("TMSAP") ||
-             /SAP|FICO|MM|SD|ABAP|HANA/i.test(c.name || "")
-    );
+    const itCourses = filtered.filter((c) => !isInternshipCourse(c) && isItCourse(c));
+
+    const sapCourses = filtered.filter((c) => !isInternshipCourse(c) && isSapCourse(c));
 
     const otherCourses = filtered.filter(
-      (c) => !itCourses.some((it) => it.id === c.id) && !sapCourses.some((sap) => sap.id === c.id)
+      (c) => !internCourses.some((i) => i.id === c.id) && !itCourses.some((it) => it.id === c.id) && !sapCourses.some((sap) => sap.id === c.id)
     );
 
     function renderSingleCourseCard(course) {
@@ -2432,6 +2437,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           >
             💼 SAP Modules ({sapCourses.length})
           </button>
+          <button
+            type="button"
+            className={`course-session-tab ${courseSessionFilter === "intern" ? "active" : ""}`}
+            onClick={() => setCourseSessionFilter("intern")}
+          >
+            🎓 Internship Session ({internCourses.length})
+          </button>
         </div>
 
         {/* IT Courses Session */}
@@ -2471,6 +2483,32 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             ) : (
               <p style={{ color: "var(--muted)", fontStyle: "italic", padding: "8px 0" }}>
                 No SAP courses enrolled in this track.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Internship Session */}
+        {(courseSessionFilter === "all" || courseSessionFilter === "intern") && (
+          <div className="course-session-block">
+            <div className="course-session-heading">
+              <div className="course-session-title">
+                <span>🎓 Internship &amp; Industrial Training Session</span>
+                <span className="course-session-pill intern">{internCourses.length} Internships</span>
+              </div>
+              {internCourses.length > 0 && (
+                <button type="button" className="text-link" onClick={() => navigate("Internships")}>
+                  Open Internship Workspace <ArrowRight size={13} />
+                </button>
+              )}
+            </div>
+            {internCourses.length > 0 ? (
+              <section className="courses-grid student-courses">
+                {internCourses.map(renderSingleCourseCard)}
+              </section>
+            ) : (
+              <p style={{ color: "var(--muted)", fontStyle: "italic", padding: "8px 0" }}>
+                No internship programs enrolled yet.
               </p>
             )}
           </div>
@@ -3833,12 +3871,203 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     );
   }
 
+  function renderInternships() {
+    const internIds = new Set(enrolledInternCourses.map((c) => c.id));
+    const internTasks = notes.filter((n) => internIds.has(n.course_id));
+    const internAssignments = allowedAssignments.filter((a) => internIds.has(a.course_id));
+    const internMaterials = materials.filter((m) => internIds.has(m.course_id) || permittedMaterialIds.has(m.id));
+    const internAtt = attendance.filter((r) => !r.course_id || internIds.has(r.course_id));
+    const pres = internAtt.filter((r) => normalizeAttendanceStatus(r) === "present").length;
+    const late = internAtt.filter((r) => normalizeAttendanceStatus(r) === "late").length;
+    const abs = internAtt.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
+    const working = pres + late + abs;
+    const attRate = working > 0 ? Math.round(((pres + late * 0.5) / working) * 100) : 100;
+
+    if (!enrolledInternCourses.length) {
+      return (
+        <div className="card portal-empty" style={{ padding: "48px 24px", textAlign: "center" }}>
+          <Briefcase size={36} style={{ color: "var(--muted)", margin: "0 auto 12px" }} />
+          <strong style={{ fontSize: "16px", color: "var(--ink)", display: "block" }}>No Internship Enrollments Yet</strong>
+          <p style={{ maxWidth: "460px", margin: "8px auto 0", color: "var(--muted)", fontSize: "13.5px", lineHeight: 1.5 }}>
+            Once your administrator enrolls you in an Internship track, your projects, daily tasks, mentor profile, syllabus, and attendance will appear here.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="student-internships-view">
+        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Enrolled Internships</span><span className="metric-icon blue"><Briefcase size={17} /></span></div>
+            <div className="metric-value">{enrolledInternCourses.length}</div>
+            <div className="metric-foot">Active internship tracks</div>
+          </article>
+          <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Tasks")}>
+            <div className="metric-top"><span>Internship Tasks</span><span className="metric-icon purple"><FileText size={17} /></span></div>
+            <div className="metric-value">{internTasks.length}</div>
+            <div className="metric-foot">{internTasks.filter((t) => t.status === "completed").length} completed</div>
+          </article>
+          <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Assignments")}>
+            <div className="metric-top"><span>Projects &amp; Assignments</span><span className="metric-icon amber"><BookOpen size={17} /></span></div>
+            <div className="metric-value">{internAssignments.length}</div>
+            <div className="metric-foot">{internAssignments.filter((a) => submissionByAssignment.has(a.id)).length} submitted</div>
+          </article>
+          <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Attendance")}>
+            <div className="metric-top"><span>Attendance Rate</span><span className="metric-icon green"><Clock3 size={17} /></span></div>
+            <div className="metric-value">{attRate}%</div>
+            <div className="metric-foot">{pres} present · {internAtt.length} sessions</div>
+          </article>
+        </section>
+
+        {/* Internship Cards */}
+        <section className="courses-grid student-courses" style={{ marginBottom: "22px" }}>
+          {enrolledInternCourses.map((course) => {
+            const matchedTrainer =
+              trainersList.find(
+                (t) =>
+                  t.id === course.trainer_id ||
+                  (course.instructor && t.full_name && t.full_name.toLowerCase().trim() === course.instructor.toLowerCase().trim())
+              ) || visiblePortalTrainers[0];
+            const canRate = matchedTrainer ? canStudentReviewTrainer(matchedTrainer) : false;
+
+            return (
+              <article className="card interactive-course-card student-course-card" key={course.id}>
+                <div className="course-card-top">
+                  <div className="course-badges-group">
+                    <span className="course-code-badge">{course.code}</span>
+                    {course.department && <span className="course-dept-badge">{course.department}</span>}
+                  </div>
+                  <span className="portal-status submitted" style={{ fontSize: "11px", padding: "3px 8px" }}>
+                    Active Intern
+                  </span>
+                </div>
+                <div className="course-card-body">
+                  <h3 className="course-card-title">{course.name}</h3>
+                  <p className={`course-card-description ${course.description ? "" : "placeholder"}`}>
+                    {course.description || "Internship roadmap and deliverables."}
+                  </p>
+                </div>
+                <div className="course-meta-chips">
+                  {course.instructor && (
+                    <span className="course-meta-chip"><GraduationCap size={13} /> Mentor: {course.instructor}</span>
+                  )}
+                  {course.schedule && (
+                    <span className="course-meta-chip"><Clock3 size={13} /> {course.schedule}</span>
+                  )}
+                  {course.room && (
+                    <span className="course-meta-chip"><MapPin size={13} /> {course.room}</span>
+                  )}
+                </div>
+                <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                  {matchedTrainer && (
+                    <button type="button" className="button compact" onClick={() => setViewingTrainerProfile(matchedTrainer)}>
+                      <Star size={13} style={{ color: "#f59e0b" }} /> {canRate ? "Rate Mentor" : `Mentor: ${matchedTrainer.full_name || "Trainer"}`}
+                    </button>
+                  )}
+                  {isLabEligibleCourse(course) && (
+                    <button type="button" className="button primary compact" onClick={() => navigate("Code Lab")}>
+                      <Code2 size={13} /> {isAbapLabCourse(course) ? "Open ABAP Lab" : "Open Code Lab"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button compact"
+                    onClick={() => {
+                      setSyllabusCourseFilter(course.id);
+                      navigate("Syllabus");
+                    }}
+                  >
+                    <FileSpreadsheet size={13} /> Syllabus
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+
+        {/* Internship Projects / Assignments & Tasks */}
+        <section className="student-overview-grid">
+          <article className="card panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Internship Projects &amp; Assignments ({internAssignments.length})</h2>
+                <p>Submit files or repository links for your internship deliverables.</p>
+              </div>
+              <button type="button" className="text-link" onClick={() => navigate("Assignments")}>
+                Open Assignments <ArrowRight size={13} />
+              </button>
+            </div>
+            {internAssignments.length > 0 ? (
+              internAssignments.map((a) => {
+                const sub = submissionByAssignment.get(a.id);
+                return (
+                  <div className="overview-work-item" key={a.id} style={{ cursor: "pointer" }} onClick={() => { setSubmissionDraft(a.id); navigate("Assignments"); }}>
+                    <span className="portal-item-icon assignment"><BookOpen size={15} /></span>
+                    <span>
+                      <strong>{a.title}</strong>
+                      <small>Due {dateLabel(a.due_at)} {sub?.grade !== null && sub?.grade !== undefined ? `· Grade: ${sub.grade}/${a.total_marks || 100}` : ""}</small>
+                    </span>
+                    <span className={`portal-status ${sub ? "submitted" : isPast(a.due_at) ? "overdue" : "pending"}`}>
+                      {sub ? "Submitted" : "Submit"}
+                    </span>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="portal-empty compact"><BookOpen size={18} /><span>No internship assignments posted yet.</span></div>
+            )}
+          </article>
+
+          <article className="card panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Internship Tasks &amp; Resources ({internTasks.length})</h2>
+                <p>Assigned internship tasks, logs, and study materials.</p>
+              </div>
+              <button type="button" className="text-link" onClick={() => navigate("Tasks")}>
+                All Tasks <ArrowRight size={13} />
+              </button>
+            </div>
+            {internTasks.length > 0 ? (
+              internTasks.slice(0, 5).map((t) => (
+                <div className="overview-work-item" key={t.id} style={{ cursor: "pointer" }} onClick={() => navigate("Tasks")}>
+                  <span className="portal-item-icon" style={{ background: "#eef2ff", color: "#4f46e5" }}><FileText size={15} /></span>
+                  <span>
+                    <strong>{t.title}</strong>
+                    <small>{t.category || "Internship Task"} {t.due_at ? `· Due ${dateLabel(t.due_at)}` : ""}</small>
+                  </span>
+                  <span className={`portal-status ${t.status === "completed" ? "submitted" : "pending"}`}>
+                    {t.status === "completed" ? "Done" : "Pending"}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="portal-empty compact"><FileText size={18} /><span>No internship tasks assigned yet.</span></div>
+            )}
+            {internMaterials.filter((m) => internIds.has(m.course_id)).length > 0 && (
+              <div style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: "12.5px", color: "var(--muted)" }}>
+                  {internMaterials.filter((m) => internIds.has(m.course_id)).length} internship document(s) in Drive
+                </span>
+                <button type="button" className="text-link" onClick={() => navigate("Drive & Files")}>
+                  Open Drive &amp; Files <ArrowRight size={13} />
+                </button>
+              </div>
+            )}
+          </article>
+        </section>
+      </div>
+    );
+  }
+
   const pageTitles = {
     "My learning": ["Student portal", "My learning", "Your coursework and campus conversations."],
     "Drive & Files": ["My campus", "Drive & Files", "Protected study materials, lecture PDFs, and Drive documents."],
     Assignments: ["Coursework", "Assignments", "Read the instructions, then submit written work or an attachment."],
     Tests: ["Coursework", "Tests", "Complete your online tests and see your score immediately."],
     Courses: ["My campus", "Courses", "Courses your administrator has enrolled you in."],
+    Internships: ["Internship Track", "My Internship Session", "Access your internship projects, mentor, tasks, attendance, syllabus, and trainer feedback."],
     "My Trainer": ["Faculty & Mentorship", "My Trainer & Reviews", "View your assigned trainer profile and share your review."],
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
     "Code Lab": ["IT & SAP ABAP Practice Environment", "Code Lab & Compiler", "Run SAP ABAP S/4HANA (MARA, ACDOCA, SFLIGHT), Python, Java, C/C++, SQL, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
@@ -4015,7 +4244,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <div className="portal-alert success" role="status"><CheckCircle2 size={15} />{notice}<button type="button" onClick={() => setNotice("")}>Dismiss</button></div>}
-        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" || activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" || activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 

@@ -3,6 +3,21 @@
 const SAP_PATTERN = /\bSAP\b|FICO|\bMM\b|\bSD\b|ABAP|HANA|S\/4HANA|S4HANA/i;
 const ABAP_PATTERN = /ABAP|S\/?4\s*HANA|S4HANA|\bHANA\b|FIORI|\bRAP\b|CDS/i;
 const IT_PATTERN = /JAVA|PYTHON|REACT|WEB|SQL|CLOUD|NODE|FULL\s*STACK|DATA\s*ANALYTICS|POWER\s*BI|TABLEAU|MERN|TESTING|SELENIUM|JUNIT|C\+\+|\bC\s*(?:PROGRAMMING|LANG(?:UAGE)?)?\b|HTML|CSS|JAVASCRIPT|\bJS\b|SOFTWARE/i;
+const INTERN_PATTERN = /\bINTERN(?:SHIP|S)?\b|INDUSTRIAL\s+TRAINING|APPRENTICE/i;
+
+export function isInternshipCourse(course) {
+  if (!course) return false;
+  const dept = (course.department || "").trim().toUpperCase();
+  const code = (course.code || "").trim().toUpperCase();
+  const name = course.name || "";
+  return (
+    dept.includes("INTERN") ||
+    code.startsWith("TMINT") ||
+    code.startsWith("INT-") ||
+    code.startsWith("INTERN") ||
+    INTERN_PATTERN.test(name)
+  );
+}
 
 export function isSapCourse(course) {
   if (!course) return false;

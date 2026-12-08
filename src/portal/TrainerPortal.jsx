@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Briefcase,
   CalendarCheck,
   CalendarClock,
   Camera,
@@ -56,7 +57,7 @@ import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isLabEligibleCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
@@ -69,6 +70,7 @@ const TRAINER_NAV = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Notes", icon: FileText },
   { label: "Assignments", icon: BookOpen },
+  { label: "Internships", icon: Briefcase },
   { label: "Attendance", icon: CalendarCheck },
   { label: "Tests", icon: ClipboardList },
   { label: "Gradebook", icon: BarChart3 },
@@ -536,6 +538,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     });
   }, [activeTrainer, isAdminPreview, profile, activeTrainerId, user?.email, students, enrollments, trainerStudents, courses]);
   const trainerItCourses = useMemo(() => myTrainerCourses.filter(isLabEligibleCourse), [myTrainerCourses]);
+  const myTrainerInternships = useMemo(() => myTrainerCourses.filter(isInternshipCourse), [myTrainerCourses]);
+  const myTrainerInternshipIds = useMemo(() => new Set(myTrainerInternships.map((c) => c.id)), [myTrainerInternships]);
+  const myInternStudents = useMemo(() => {
+    const internIds = new Set(
+      enrollments.filter((e) => myTrainerInternshipIds.has(e.course_id)).map((e) => e.student_id)
+    );
+    return students.filter((s) => internIds.has(s.id));
+  }, [enrollments, myTrainerInternshipIds, students]);
   const trainerHasItLab = trainerItCourses.length > 0 || myTrainerCourses.length === 0;
   const trainerRecommendedModes = useMemo(
     () => getCourseLabRecommendations(trainerItCourses),
@@ -5710,6 +5720,240 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }
 
   // ----------------------------------------------------
+  // Tab: Internships Session Workspace
+  // ----------------------------------------------------
+  function renderInternships() {
+    const internAssigns = myTrainerAssignments.filter((a) => myTrainerInternshipIds.has(a.course_id));
+    const internAssignIds = new Set(internAssigns.map((a) => a.id));
+    const internSubs = assignmentSubmissions.filter((s) => internAssignIds.has(s.assignment_id));
+    const internTasks = tasks.filter((t) => myTrainerInternshipIds.has(t.course_id) || myInternStudents.some((s) => s.id === t.student_id));
+    const internMaterials = materials.filter((m) => myTrainerInternshipIds.has(m.course_id));
+
+    return (
+      <div className="trainer-internships-view">
+        <div className="page-heading">
+          <div>
+            <div className="eyebrow">Internship Mentoring</div>
+            <h1>Internship Session</h1>
+            <p>Manage your internship tracks, assign tasks and projects, track intern attendance, evaluate submissions, and share resources.</p>
+          </div>
+          <div className="heading-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              className="button primary"
+              type="button"
+              onClick={() => {
+                openCreateAssignmentModal(false);
+                if (myTrainerInternships[0]?.id) setAssignmentCourseId(myTrainerInternships[0].id);
+                setAssignmentTargetStudentIds(myInternStudents.map((s) => s.id));
+              }}
+            >
+              <Plus size={14} /> New Internship Assignment
+            </button>
+            <button
+              className="button"
+              type="button"
+              onClick={() => {
+                if (myTrainerInternships[0]?.id) setTaskCourseId(myTrainerInternships[0].id);
+                setActiveTab("Notes");
+              }}
+            >
+              <FileText size={14} /> Assign Internship Task
+            </button>
+          </div>
+        </div>
+
+        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+          <article className="card metric-card">
+            <div className="metric-top"><span>My Internships</span><span className="metric-icon blue"><Briefcase size={17} /></span></div>
+            <strong>{myTrainerInternships.length}</strong>
+            <small>Active internship tracks</small>
+          </article>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Enrolled Interns</span><span className="metric-icon green"><Users size={17} /></span></div>
+            <strong>{myInternStudents.length}</strong>
+            <small>Under your mentorship</small>
+          </article>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Internship Tasks</span><span className="metric-icon purple"><CheckCircle2 size={17} /></span></div>
+            <strong>{internTasks.length}</strong>
+            <small>{internTasks.filter((t) => t.status === "completed").length} completed</small>
+          </article>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Project Submissions</span><span className="metric-icon amber"><BookOpen size={17} /></span></div>
+            <strong>{internSubs.length}</strong>
+            <small>{internSubs.filter((s) => s.grade === null || s.grade === undefined).length} awaiting evaluation</small>
+          </article>
+        </section>
+
+        {/* Internship Tracks */}
+        <section className="card panel" style={{ marginBottom: "22px" }}>
+          <div className="panel-heading">
+            <div>
+              <h2>Internship Programs ({myTrainerInternships.length})</h2>
+              <p>Tracks assigned to you with quick access to assignments, syllabus, attendance, and lab tools.</p>
+            </div>
+          </div>
+
+          {myTrainerInternships.length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "14px" }}>
+              {myTrainerInternships.map((course) => {
+                const enrolledCount = enrollments.filter((e) => e.course_id === course.id).length;
+                const cAssigns = internAssigns.filter((a) => a.course_id === course.id);
+                const cMats = internMaterials.filter((m) => m.course_id === course.id);
+                return (
+                  <article key={course.id} className="card" style={{ padding: "16px", background: "#f8fafc", border: "1px solid var(--line)" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", gap: "8px" }}>
+                      <span className="course-code-badge">{course.code}</span>
+                      <span className="badge green" style={{ fontSize: "11px" }}>
+                        <Users size={11} /> {enrolledCount} Intern{enrolledCount === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <h3 style={{ margin: "0 0 6px", fontSize: "15.5px", color: "var(--ink)" }}>{course.name}</h3>
+                    {course.description && (
+                      <p style={{ margin: "0 0 10px", fontSize: "12.5px", color: "var(--muted)", lineHeight: 1.45 }}>
+                        {course.description}
+                      </p>
+                    )}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", fontSize: "11.5px", color: "var(--muted)", marginBottom: "12px" }}>
+                      {course.schedule && <span><Clock3 size={11} /> {course.schedule}</span>}
+                      {course.room && <span><MapPin size={11} /> {course.room}</span>}
+                      <span>Assignments: <strong>{cAssigns.length}</strong></span>
+                      <span>Materials: <strong>{cMats.length}</strong></span>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                      <button
+                        type="button"
+                        className="button primary compact"
+                        onClick={() => {
+                          openCreateAssignmentModal(false);
+                          setAssignmentCourseId(course.id);
+                          const cStudIds = enrollments.filter((e) => e.course_id === course.id).map((e) => e.student_id);
+                          setAssignmentTargetStudentIds(cStudIds);
+                        }}
+                      >
+                        <Plus size={12} /> Add Project/Assignment
+                      </button>
+                      <button
+                        type="button"
+                        className="button compact"
+                        onClick={() => {
+                          setSyllabusCourseId(course.id);
+                          setActiveTab("Syllabus");
+                        }}
+                      >
+                        <GraduationCap size={12} /> Syllabus
+                      </button>
+                      <button
+                        type="button"
+                        className="button compact"
+                        onClick={() => {
+                          setAttendanceCourseId(course.id);
+                          setActiveTab("Attendance");
+                        }}
+                      >
+                        <CalendarCheck size={12} /> Attendance
+                      </button>
+                      {isLabEligibleCourse(course) && (
+                        <button
+                          type="button"
+                          className="button compact"
+                          onClick={() => setActiveTab("Code Lab")}
+                        >
+                          <Code2 size={12} /> Code Lab
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-empty compact" style={{ padding: "24px" }}>
+              <Briefcase size={24} />
+              <strong>No internship programs assigned yet</strong>
+              <span>Once an administrator creates an Internship track and assigns you as mentor, it will appear here.</span>
+            </div>
+          )}
+        </section>
+
+        {/* Interns Roster */}
+        <section className="card panel">
+          <div className="panel-heading">
+            <div>
+              <h2>My Interns ({myInternStudents.length})</h2>
+              <p>Track attendance, tasks, project submissions, and communicate directly with interns.</p>
+            </div>
+          </div>
+
+          {myInternStudents.length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "12px" }}>
+              {myInternStudents.map((intern) => {
+                const coursesEnrolled = enrollments
+                  .filter((e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id))
+                  .map((e) => coursesById[e.course_id])
+                  .filter(Boolean);
+                const att = attendanceRecords.filter((r) => r.student_id === intern.id);
+                const pres = att.filter((r) => normalizeAttendanceStatus(r) === "present").length;
+                const late = att.filter((r) => normalizeAttendanceStatus(r) === "late").length;
+                const abs = att.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
+                const working = pres + late + abs;
+                const attPct = working > 0 ? Math.round(((pres + late * 0.5) / working) * 100) : 100;
+                const iTasks = tasks.filter((t) => t.student_id === intern.id);
+                const iSubs = internSubs.filter((s) => s.student_id === intern.id);
+
+                return (
+                  <article key={intern.id} className="card" style={{ padding: "14px", border: "1px solid var(--line)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
+                      <span className="student-avatar" style={{ width: "36px", height: "36px", fontSize: "13px" }}>
+                        {(intern.full_name || intern.email || "IN").slice(0, 1).toUpperCase()}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ display: "block", fontSize: "14px", color: "var(--ink)" }}>{intern.full_name || "Intern"}</strong>
+                        <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>{intern.email}</small>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" }}>
+                      {coursesEnrolled.map((c) => (
+                        <span key={c.id} className="course-code-badge" style={{ fontSize: "10.5px" }}>{c.code}</span>
+                      ))}
+                      <span className="badge green" style={{ fontSize: "10.5px" }}>Attendance {attPct}%</span>
+                      <span className="badge blue" style={{ fontSize: "10.5px" }}>{iTasks.length} Tasks</span>
+                      <span className="badge amber" style={{ fontSize: "10.5px" }}>{iSubs.length} Submissions</span>
+                    </div>
+
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button type="button" className="button compact" onClick={() => setSelectedStudentDetail(intern)}>
+                        <Eye size={12} /> View Profile
+                      </button>
+                      <button
+                        type="button"
+                        className="button compact"
+                        onClick={() => {
+                          setNewMsgStudentId(intern.id);
+                          setShowNewMsgModal(true);
+                          setActiveTab("Messages");
+                        }}
+                      >
+                        <MessageSquare size={12} /> Message
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-empty compact" style={{ padding: "24px" }}>
+              <Users size={22} />
+              <span>No interns enrolled in your internship programs yet.</span>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // ----------------------------------------------------
   // Main Layout
   // ----------------------------------------------------
   return (
@@ -5761,6 +6005,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             >
               <item.icon className="nav-icon" size={18} />
               <span>{item.label}</span>
+              {item.label === "Internships" && myTrainerInternships.length > 0 && (
+                <span className="nav-count">{myTrainerInternships.length}</span>
+              )}
               {item.label === "Materials & Drive" && downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length > 0 && (
                 <span className="nav-count">{downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length}</span>
               )}
@@ -5971,6 +6218,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             renderNotes()
           ) : activeTab === "Assignments" ? (
             renderAssignments()
+          ) : activeTab === "Internships" ? (
+            renderInternships()
           ) : activeTab === "Gradebook" ? (
             renderGradebook()
           ) : activeTab === "Syllabus" ? (

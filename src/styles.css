@@ -5304,6 +5304,11 @@ td {
   color: #92400e;
 }
 
+.course-session-pill.intern {
+  background: #dcfce7;
+  color: #166534;
+}
+
 .course-session-tabs {
   display: flex;
   gap: 6px;
