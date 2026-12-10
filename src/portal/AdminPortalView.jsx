@@ -1430,7 +1430,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+            <div className="form-grid-2">
               <label className="form-field">
                 <span>Score Points</span>
                 <input

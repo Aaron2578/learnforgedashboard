@@ -936,6 +936,11 @@ h1 {
   color: var(--rose);
 }
 
+.metric-icon.purple, .report-icon.purple {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+
 .metric-value {
   margin-top: 12px;
   font-size: 28px;
@@ -7297,15 +7302,17 @@ img, video, iframe {
    COMPREHENSIVE MOBILE RESPONSIVE OPTIMIZATIONS (ADMIN & STUDENT PORTALS)
    ========================================================================= */
 
-/* Prevent horizontal viewport shifting and overflow */
+/* Prevent horizontal viewport shifting and overflow without breaking position:sticky */
 html,
 body,
 #root,
 .app-shell,
+.admin-app,
 .student-app,
+.trainer-app,
 .main-content {
   max-width: 100vw !important;
-  overflow-x: hidden !important;
+  overflow-x: clip !important;
   box-sizing: border-box !important;
 }
 
@@ -10170,7 +10177,7 @@ body,
 
 .trainer-students-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
   gap: 16px;
 }
 
@@ -11248,5 +11255,2278 @@ body,
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* ==========================================================================
+   STUDENT PORTAL ENHANCED RESPONSIVE SYSTEM (.student-app only)
+   ========================================================================== */
+
+.student-mobile-quicknav {
+  display: none;
+}
+
+.student-reviews-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+.student-app .student-attendance-view .student-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+
+.student-app .portal-item-title strong,
+.student-app .course-card-title,
+.student-app .material-title {
+  overflow-wrap: anywhere;
+}
+
+.student-app .student-submission-url-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.student-app .student-trainer-pill {
+  max-width: 100%;
+  flex-wrap: wrap;
+  text-align: left;
+  line-height: 1.4;
+}
+
+@media (max-width: 1100px) {
+  .student-app .student-metrics,
+  .student-app .student-attendance-view .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .student-app .student-overview-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .student-app .courses-grid.student-courses,
+  .student-app .portal-materials-section .materials-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+    gap: 14px;
+  }
+
+  .student-app .topbar .search-box {
+    width: clamp(140px, 26vw, 240px);
+  }
+}
+
+@media (max-width: 860px) {
+  .student-app .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+  }
+
+  .student-app .student-mobile-quicknav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    background: #ffffff;
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 60px;
+    z-index: 35;
+  }
+
+  .student-app .student-mobile-quicknav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .student-quicknav-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #f8fafc;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .student-quicknav-pill:hover {
+    background: #eef2ff;
+    color: var(--blue);
+    border-color: #c7d2fe;
+  }
+
+  .student-quicknav-pill.active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.22);
+  }
+
+  .student-quicknav-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(239, 68, 68, 0.14);
+    color: #dc2626;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .student-quicknav-pill.active .student-quicknav-badge {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+  }
+
+  .student-app .student-inbox {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+
+  .student-app .student-inbox .thread-list {
+    max-height: 220px;
+    overflow-y: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .student-app .student-inbox .thread-body {
+    min-height: 340px;
+  }
+}
+
+@media (max-width: 768px) {
+  .student-app .topbar {
+    height: 56px !important;
+  }
+
+  .student-app .student-mobile-quicknav {
+    top: 56px;
+    padding: 8px 14px;
+  }
+
+  .student-app .student-metrics,
+  .student-app .student-attendance-view .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  .student-app .student-attendance-view .student-metrics > article:last-child:nth-child(odd) {
+    grid-column: 1 / -1 !important;
+  }
+
+  .student-app .courses-grid.student-courses,
+  .student-app .portal-materials-section .materials-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  .student-app .material-actions.student-material-actions.two-buttons {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 8px !important;
+  }
+
+  .student-app .material-actions.student-material-actions.two-buttons .button {
+    width: 100% !important;
+    justify-content: center !important;
+    min-height: 38px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .student-app .topbar {
+    padding: 0 12px !important;
+    gap: 8px !important;
+  }
+
+  .student-app .topbar-left {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .student-app .topbar .breadcrumb {
+    max-width: 42vw !important;
+    font-size: 12.5px !important;
+  }
+
+  .student-app .top-actions {
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .student-app .topbar .search-box {
+    width: clamp(110px, 34vw, 175px) !important;
+    height: 34px !important;
+  }
+
+  .student-app .student-mobile-quicknav {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .student-app .content {
+    padding: 14px 12px 28px !important;
+  }
+
+  .student-app .page-heading {
+    gap: 10px !important;
+  }
+
+  .student-app .student-refresh-btn,
+  .student-app .page-heading > .button {
+    width: 100%;
+    justify-content: center;
+    min-height: 40px;
+  }
+
+  .student-app .student-trainer-pill {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 6px 10px !important;
+    gap: 4px 6px !important;
+  }
+
+  .student-app .courses-grid.student-courses,
+  .student-app .portal-materials-section .materials-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .student-app .material-actions.student-material-actions.two-buttons {
+    grid-template-columns: 1fr !important;
+  }
+
+  .student-app .panel,
+  .student-app .portal-item,
+  .student-app .student-trainer-card,
+  .student-app .student-syllabus-card {
+    padding: 16px 14px !important;
+    border-radius: 14px !important;
+  }
+
+  .student-app .panel-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .student-app .overview-work-item strong {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .student-app .portal-item-heading {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .student-app .portal-status {
+    margin-left: auto;
+  }
+
+  .student-app .student-question-box,
+  .student-app .student-syllabus-doc-row {
+    flex-direction: column;
+    align-items: stretch !important;
+    padding: 12px !important;
+  }
+
+  .student-app .student-question-meta,
+  .student-app .student-syllabus-doc-info {
+    flex: none !important;
+    width: 100%;
+  }
+
+  .student-app .student-question-actions,
+  .student-app .student-syllabus-doc-actions {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px !important;
+  }
+
+  .student-app .student-question-actions .button,
+  .student-app .student-syllabus-doc-actions .button {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+  }
+
+  .student-app .student-submission-methods {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 8px !important;
+    width: 100%;
+  }
+
+  .student-app .student-submission-methods .button {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .student-app .student-submission-form {
+    padding: 12px !important;
+  }
+
+  .student-app .student-submission-cta .button,
+  .student-app .student-submission-file-actions,
+  .student-app .student-submission-file-actions .button,
+  .student-app .student-submission-url-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 38px;
+  }
+
+  .student-app .student-card-footer-actions,
+  .student-app .student-trainer-overview-actions,
+  .student-app .student-note-actions-bar {
+    justify-content: stretch !important;
+    align-items: center !important;
+    width: 100%;
+  }
+
+  .student-app .student-card-footer-actions .button,
+  .student-app .student-trainer-overview-actions .button,
+  .student-app .student-note-actions-bar .button {
+    flex: 1 1 140px;
+    min-height: 38px;
+    justify-content: center;
+  }
+
+  .student-app .student-trainer-cta {
+    flex: none !important;
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
+
+  .student-app .student-note-actions-left {
+    width: 100%;
+  }
+
+  .student-app .student-syllabus-toolbar,
+  .student-app .student-syllabus-filter {
+    width: 100%;
+  }
+
+  .student-app .student-syllabus-filter select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .student-app .student-trainer-card-head {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .student-app .proctor-attempt-card-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .student-app .proctor-attempt-card-footer > div:last-child {
+    width: 100%;
+  }
+
+  .student-app .proctor-attempt-card-footer .button {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .student-app .student-metrics,
+  .student-app .student-attendance-view .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .student-app .student-metrics .metric-card {
+    min-height: 82px !important;
+    padding: 12px 10px !important;
+  }
+
+  .student-app .student-metrics .metric-value {
+    font-size: 19px !important;
+  }
+
+  .student-app .student-card-footer-actions .button,
+  .student-app .student-question-actions,
+  .student-app .student-syllabus-doc-actions,
+  .student-app .student-note-actions-left .button {
+    grid-template-columns: 1fr;
+    flex: 1 1 100%;
+  }
+
+  .student-app .test-score {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .student-app .topbar .breadcrumb {
+    max-width: 34vw !important;
+    font-size: 11.5px !important;
+  }
+
+  .student-app .topbar .search-box {
+    width: clamp(92px, 30vw, 140px) !important;
+  }
+}
+
+@media (max-width: 360px) {
+  .student-app .topbar .breadcrumb {
+    display: none !important;
+  }
+
+  .student-app .topbar .search-box {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+}
+
+/* ==========================================================================
+   TRAINER PORTAL ENHANCED RESPONSIVE SYSTEM (.trainer-app only)
+   ========================================================================== */
+
+.trainer-mobile-quicknav,
+.trainer-mobile-admin-bar,
+.trainer-mobile-list {
+  display: none;
+}
+
+.trainer-desktop-table {
+  display: block;
+}
+
+.trainer-action-label-sm {
+  display: none;
+}
+
+.trainer-toolbar-search {
+  width: 240px;
+}
+
+.trainer-filter-control select {
+  max-width: 260px;
+}
+
+.trainer-responsive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+}
+
+.trainer-responsive-grid-wide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 18px;
+}
+
+.trainer-overview-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.trainer-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trainer-course-row {
+  padding: 13px 14px;
+  background: #ffffff;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.trainer-course-row:hover {
+  background: #ffffff;
+  border-color: rgba(79, 70, 229, 0.4);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.08);
+}
+
+.trainer-course-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trainer-course-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.trainer-course-status-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.trainer-syllabus-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.trainer-syllabus-status-pill.ready {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.trainer-syllabus-status-pill.missing {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.trainer-course-count-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.trainer-course-row-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.trainer-course-row-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.trainer-course-open-hint {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--blue);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.trainer-course-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Course Syllabi Cards & Filter Pills */
+.trainer-syllabus-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.trainer-syllabus-filter-pill:hover {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: var(--blue);
+}
+
+.trainer-syllabus-filter-pill.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
+}
+
+.trainer-syllabus-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  border-top: 3px solid var(--blue);
+}
+
+.trainer-syllabus-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.trainer-syllabus-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.trainer-syllabus-course-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+
+.trainer-syllabus-format-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.trainer-syllabus-format-pill.file {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.trainer-syllabus-format-pill.drive {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
+}
+
+.trainer-syllabus-format-pill.outline {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.trainer-syllabus-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 750;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.trainer-syllabus-card-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.trainer-syllabus-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.trainer-syllabus-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-soft);
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  max-width: 100%;
+}
+
+.trainer-syllabus-meta-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trainer-syllabus-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.trainer-syllabus-actions .button:first-child {
+  flex: 1 1 135px;
+  justify-content: center;
+}
+
+.trainer-reviews-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+.trainer-quick-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.trainer-inbox {
+  min-height: 520px;
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+}
+
+.trainer-form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Balanced KPI grids on large & mid desktops */
+.trainer-app .trainer-overview-view .student-metrics {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.trainer-app .trainer-internships-view .student-metrics,
+.trainer-app .trainer-assignments-view .student-metrics,
+.trainer-app .trainer-gradebook-view .student-metrics,
+.trainer-app .trainer-tests-view .student-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.trainer-app .trainer-overview-student-actions .button:nth-child(1),
+.trainer-app .trainer-overview-student-actions .button:nth-child(2) {
+  flex: 1 1 auto;
+}
+
+/* Trainer Overview Student Cards (Simple, Color-Coded Present/Absent & Responsive) */
+.trainer-overview-students-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 305px), 1fr));
+  gap: 14px;
+}
+
+.trainer-ov-student-card {
+  padding: 15px 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-left: 4px solid #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.trainer-ov-student-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px -6px rgba(15, 23, 42, 0.1);
+}
+
+.trainer-ov-student-card.is-present {
+  border-left-color: #16a34a;
+  background: linear-gradient(180deg, rgba(240, 253, 244, 0.55) 0%, #ffffff 60%);
+}
+
+.trainer-ov-student-card.is-absent {
+  border-left-color: #dc2626;
+  background: linear-gradient(180deg, rgba(254, 242, 242, 0.6) 0%, #ffffff 60%);
+}
+
+.trainer-ov-student-card.is-late {
+  border-left-color: #d97706;
+  background: linear-gradient(180deg, rgba(255, 251, 235, 0.6) 0%, #ffffff 60%);
+}
+
+.trainer-ov-student-card.is-holiday {
+  border-left-color: #7c3aed;
+  background: linear-gradient(180deg, rgba(245, 243, 255, 0.55) 0%, #ffffff 60%);
+}
+
+.trainer-ov-student-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.trainer-ov-student-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.trainer-ov-avatar {
+  width: 38px !important;
+  height: 38px !important;
+  font-size: 14px !important;
+  font-weight: 800 !important;
+  flex-shrink: 0;
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+.trainer-ov-avatar.is-present {
+  background: #16a34a;
+}
+
+.trainer-ov-avatar.is-absent {
+  background: #dc2626;
+}
+
+.trainer-ov-avatar.is-late {
+  background: #d97706;
+}
+
+.trainer-ov-avatar.is-holiday {
+  background: #7c3aed;
+}
+
+.trainer-ov-avatar.is-unmarked {
+  background: #475569;
+}
+
+.trainer-ov-student-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.trainer-ov-student-name {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trainer-ov-student-email {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trainer-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.trainer-status-pill.present {
+  background: #16a34a;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25);
+}
+
+.trainer-status-pill.absent {
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+
+.trainer-status-pill.late {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+}
+
+.trainer-status-pill.holiday {
+  background: #ede9fe;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+.trainer-status-pill.unmarked {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.trainer-ov-student-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+}
+
+.trainer-ov-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+}
+
+.trainer-att-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.trainer-att-pill.present {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.trainer-att-pill.absent {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.trainer-ov-student-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.trainer-ov-student-actions .button {
+  width: 100%;
+  min-height: 34px;
+  justify-content: center;
+  font-size: 12px;
+  padding: 0 8px;
+}
+
+.trainer-app .trainer-test-card-actions .button:first-child {
+  flex: 1 1 160px;
+}
+
+.trainer-app .panel h3,
+.trainer-app .card h3,
+.trainer-app .portal-item-title strong {
+  overflow-wrap: anywhere;
+}
+
+/* Mobile Reusable Card System */
+.trainer-mobile-card {
+  padding: 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trainer-mobile-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.trainer-att-status-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.trainer-att-status-grid .button {
+  width: 100%;
+  min-height: 36px;
+  justify-content: center;
+  padding: 0 6px;
+  font-size: 12px;
+  border-color: var(--line);
+  background: #f8fafc;
+}
+
+.trainer-mobile-stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.trainer-mobile-stat-box {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.trainer-mobile-stat-box span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.trainer-mobile-stat-box strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.trainer-mobile-stat-box small {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trainer-mobile-card-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.trainer-mobile-card-actions .button {
+  width: 100%;
+  min-height: 36px;
+  justify-content: center;
+}
+
+@media (max-width: 1280px) {
+  .trainer-app .trainer-overview-view .student-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .trainer-app .admin-trainer-preview-badge select {
+    max-width: 170px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .trainer-app .topbar {
+    padding: 0 18px;
+    gap: 10px;
+  }
+
+  .trainer-app .student-metrics,
+  .trainer-app .trainer-overview-view .student-metrics,
+  .trainer-app .trainer-internships-view .student-metrics,
+  .trainer-app .trainer-assignments-view .student-metrics,
+  .trainer-app .trainer-gradebook-view .student-metrics,
+  .trainer-app .trainer-tests-view .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trainer-app .student-metrics > article:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .trainer-app .trainer-overview-split {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .trainer-app .topbar .search-box {
+    width: clamp(135px, 22vw, 210px);
+  }
+
+  .trainer-app .admin-trainer-preview-badge {
+    margin-left: 6px !important;
+    gap: 6px !important;
+  }
+
+  .trainer-app .admin-trainer-preview-badge select {
+    max-width: 145px;
+  }
+}
+
+@media (max-width: 860px) {
+  .trainer-app .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+  }
+
+  /* Keep Admin trainer switcher accessible on tablet/mobile instead of hiding it */
+  .trainer-app .admin-trainer-preview-badge {
+    display: none !important;
+  }
+
+  .trainer-app .trainer-mobile-admin-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    background: #eff6ff;
+    border-bottom: 1px solid #bfdbfe;
+  }
+
+  .trainer-app .trainer-mobile-admin-bar select {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid #93c5fd;
+    background: #ffffff;
+    color: #1e3a8a;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+
+  .trainer-app .trainer-mobile-quicknav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    background: #ffffff;
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 60px;
+    z-index: 35;
+  }
+
+  .trainer-app .trainer-mobile-quicknav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .trainer-quicknav-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #f8fafc;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .trainer-quicknav-pill:hover {
+    background: #eef2ff;
+    color: var(--blue);
+    border-color: #c7d2fe;
+  }
+
+  .trainer-quicknav-pill.active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.22);
+  }
+
+  .trainer-quicknav-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(239, 68, 68, 0.14);
+    color: #dc2626;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .trainer-quicknav-pill.active .trainer-quicknav-badge {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+  }
+
+  /* Gradebook 7-col table switches cleanly to cards below 860px */
+  .trainer-app .trainer-gradebook-view .trainer-desktop-table {
+    display: none !important;
+  }
+
+  .trainer-app .trainer-gradebook-view .trainer-mobile-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 8px;
+  }
+
+  .trainer-app .trainer-inbox {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+
+  .trainer-app .trainer-inbox .thread-list {
+    max-height: 220px;
+    overflow-y: auto;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .trainer-app .trainer-inbox .trainer-thread-scroll {
+    max-height: none !important;
+  }
+
+  .trainer-app .trainer-inbox .thread-chat-pane {
+    min-height: 360px;
+  }
+}
+
+@media (max-width: 768px) {
+  .trainer-app .topbar {
+    height: 56px !important;
+  }
+
+  .trainer-app .trainer-mobile-quicknav {
+    top: 56px;
+    padding: 8px 14px;
+  }
+
+  /* Switch wide trainer data tables to touch cards on tablet/mobile */
+  .trainer-app .trainer-desktop-table {
+    display: none !important;
+  }
+
+  .trainer-app .trainer-mobile-list,
+  .trainer-app .trainer-gradebook-view .trainer-mobile-list {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 10px;
+    padding: 6px;
+  }
+
+  /* Fix search-box flex-basis vertical inflation inside column toolbar */
+  .trainer-app .trainer-students-toolbar .search-box,
+  .trainer-app .trainer-toolbar-search {
+    flex: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .trainer-app .trainer-students-filter-row {
+    width: 100%;
+  }
+
+  .trainer-app .trainer-students-filter-row select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .trainer-app .trainer-filter-bar {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .trainer-app .trainer-filter-control-group,
+  .trainer-app .trainer-filter-control {
+    width: 100%;
+    display: flex !important;
+  }
+
+  .trainer-app .trainer-filter-control select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100% !important;
+  }
+
+  .trainer-app .student-metrics,
+  .trainer-app .trainer-overview-view .student-metrics,
+  .trainer-app .trainer-internships-view .student-metrics,
+  .trainer-app .trainer-assignments-view .student-metrics,
+  .trainer-app .trainer-gradebook-view .student-metrics,
+  .trainer-app .trainer-tests-view .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  .trainer-app .student-metrics > article:last-child:nth-child(odd) {
+    grid-column: 1 / -1 !important;
+  }
+
+  .trainer-app .trainer-responsive-grid,
+  .trainer-app .trainer-responsive-grid-wide,
+  .trainer-app .trainer-overview-students-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .trainer-app .trainer-overview-split {
+    grid-template-columns: 1fr !important;
+    gap: 14px !important;
+  }
+
+  .trainer-app .trainer-form-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .trainer-app .trainer-chat-bubble-wrap {
+    max-width: 88% !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .trainer-app .topbar {
+    padding: 0 10px !important;
+    gap: 6px !important;
+  }
+
+  .trainer-app .topbar-left {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+  }
+
+  .trainer-app .topbar .breadcrumb {
+    max-width: 34vw !important;
+    font-size: 12px !important;
+  }
+
+  .trainer-app .top-actions {
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+  }
+
+  .trainer-app .trainer-overview-split {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .trainer-app .topbar .search-box {
+    width: clamp(92px, 26vw, 150px) !important;
+    height: 34px !important;
+  }
+
+  .trainer-app .trainer-topbar-exit-btn,
+  .trainer-app .trainer-topbar-signout-btn {
+    padding: 0 9px !important;
+    min-height: 32px !important;
+  }
+
+  .trainer-app .trainer-topbar-exit-btn span,
+  .trainer-app .trainer-topbar-signout-btn span {
+    display: none;
+  }
+
+  .trainer-app .trainer-mobile-quicknav {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .trainer-app .content {
+    padding: 14px 12px 28px !important;
+  }
+
+  .trainer-app .trainer-hero-banner {
+    padding: 18px 14px !important;
+    border-radius: 12px !important;
+    margin-bottom: 16px !important;
+  }
+
+  .trainer-app .trainer-hero-banner h1 {
+    font-size: 20px !important;
+    line-height: 1.25 !important;
+  }
+
+  .trainer-app .trainer-hero-banner p {
+    font-size: 13px !important;
+  }
+
+  .trainer-app .trainer-hero-actions {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px !important;
+  }
+
+  .trainer-app .trainer-hero-actions .button {
+    width: 100%;
+    min-height: 38px;
+    font-size: 12.5px;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .trainer-app .trainer-hero-actions .button:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .trainer-app .trainer-responsive-grid,
+  .trainer-app .trainer-responsive-grid-wide,
+  .trainer-app .trainer-overview-students-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .trainer-app .trainer-ov-student-card {
+    padding: 14px 12px;
+    gap: 10px;
+  }
+
+  .trainer-app .trainer-ov-student-actions .button {
+    min-height: 38px;
+  }
+
+  .trainer-app .panel,
+  .trainer-app .portal-item {
+    padding: 16px 14px !important;
+    border-radius: 14px !important;
+  }
+
+  .trainer-app .panel-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .trainer-app .panel-heading > .button {
+    align-self: flex-start;
+    width: auto;
+    max-width: 100%;
+    min-height: 36px;
+  }
+
+  .trainer-app .panel-heading > div:last-child .button,
+  .trainer-app .trainer-profile-actions .button {
+    flex: 1 1 130px;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .card-actions .button,
+  .trainer-app .trainer-note-actions .button,
+  .trainer-app .trainer-intern-card-actions .button,
+  .trainer-app .trainer-intern-actions .button,
+  .trainer-app .trainer-submission-actions .button {
+    flex: 1 1 120px;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-test-card-actions .button:first-child {
+    flex: 1 1 100%;
+  }
+
+  .trainer-app .trainer-course-row-body {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .trainer-app .trainer-syllabus-course-name {
+    max-width: 100%;
+  }
+
+  .trainer-app .trainer-syllabus-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trainer-app .trainer-syllabus-actions .button {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-syllabus-actions .button:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .trainer-app .trainer-overview-student-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px !important;
+  }
+
+  .trainer-app .trainer-action-label-sm {
+    display: inline;
+  }
+
+  .trainer-app .trainer-overview-student-actions .button {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-att-filters {
+    flex-direction: column;
+    align-items: stretch !important;
+    width: 100%;
+  }
+
+  .trainer-app .trainer-att-filters .form-field {
+    flex: none !important;
+    width: 100%;
+  }
+
+  .trainer-app .trainer-att-bulk-actions {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px !important;
+  }
+
+  .trainer-app .trainer-att-bulk-actions .button {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-att-bulk-actions .button:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .trainer-app .trainer-drive-bar {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .trainer-app .trainer-drive-actions {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trainer-app .trainer-drive-actions .button {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-chip-strip {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    max-width: 100%;
+  }
+
+  .trainer-app .trainer-chip-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .trainer-app .trainer-chip-strip button,
+  .trainer-app .trainer-chip-strip span {
+    flex-shrink: 0;
+  }
+
+  .trainer-app .trainer-chat-messages {
+    padding: 12px !important;
+    max-height: 320px !important;
+  }
+
+  .trainer-app .trainer-source-toggle .button {
+    flex: 1 1 140px;
+    min-height: 38px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-course-enroll-row .button {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-inline-grade-row {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .trainer-app .trainer-inline-grade-row .trainer-grade-feedback {
+    width: 100%;
+    flex: none !important;
+  }
+
+  .trainer-app .trainer-inline-grade-row .button {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .trainer-app .trainer-modal-quick-actions {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 8px !important;
+  }
+
+  .trainer-app .trainer-modal-quick-actions .button {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+    font-size: 12px;
+  }
+
+  .trainer-app .trainer-modal-quick-actions .button:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 480px) {
+  .trainer-app .student-metrics,
+  .trainer-app .trainer-overview-view .student-metrics,
+  .trainer-app .trainer-internships-view .student-metrics,
+  .trainer-app .trainer-assignments-view .student-metrics,
+  .trainer-app .trainer-gradebook-view .student-metrics,
+  .trainer-app .trainer-tests-view .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .trainer-app .student-metrics .metric-card {
+    min-height: 82px !important;
+    padding: 12px 10px !important;
+  }
+
+  .trainer-app .student-admin-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .trainer-app .student-admin-summary > article:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .trainer-app .trainer-att-status-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trainer-app .trainer-mobile-stat-row {
+    grid-template-columns: 1fr;
+  }
+
+  .trainer-app .trainer-quick-actions-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .trainer-app .trainer-hero-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .trainer-app .trainer-att-bulk-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .trainer-app .trainer-modal-quick-actions {
+    grid-template-columns: 1fr !important;
+  }
+
+  .trainer-app .topbar .breadcrumb {
+    max-width: 28vw !important;
+    font-size: 11.5px !important;
+  }
+
+  .trainer-app .topbar .search-box {
+    width: clamp(82px, 27vw, 125px) !important;
+  }
+}
+
+@media (max-width: 360px) {
+  .trainer-app .topbar .breadcrumb {
+    display: none !important;
+  }
+
+  .trainer-app .topbar .search-box {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+
+  .trainer-app .trainer-ov-student-head {
+    flex-wrap: wrap;
+  }
+
+  .trainer-app .trainer-ov-student-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   GLOBAL MULTI-VIEWPORT POLISH (ADMIN, TRAINER & STUDENT PORTALS)
+   ========================================================================== */
+
+.app-shell .card,
+.app-shell .panel,
+.app-shell .portal-item,
+.app-shell .metric-card,
+.app-shell .summary-card {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 860px) {
+  .app-shell .portal-tabs,
+  .app-shell .course-session-tabs {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    gap: 8px !important;
+    padding-bottom: 6px !important;
+    max-width: 100%;
+  }
+
+  .app-shell .portal-tabs::-webkit-scrollbar,
+  .app-shell .course-session-tabs::-webkit-scrollbar {
+    display: none !important;
+  }
+
+  .app-shell .portal-tab,
+  .app-shell .course-session-tab {
+    flex-shrink: 0 !important;
+    white-space: nowrap !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-shell .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+  }
+
+  .app-shell .portal-item-heading {
+    flex-wrap: wrap !important;
+    align-items: flex-start !important;
+    gap: 10px !important;
+  }
+
+  .app-shell .table-scroll {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #ffffff;
+  }
+}
+
+/* ==========================================================================
+   ADMIN PORTAL ENHANCED RESPONSIVE SYSTEM (.admin-app only)
+   ========================================================================== */
+
+.admin-mobile-quicknav,
+.admin-mobile-list {
+  display: none;
+}
+
+.admin-desktop-table {
+  display: block;
+}
+
+.admin-mobile-card {
+  padding: 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-mobile-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-mobile-card-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-mobile-card-actions .button {
+  width: 100%;
+  min-height: 36px;
+  justify-content: center;
+}
+
+.admin-app .panel h2,
+.admin-app .panel h3,
+.admin-app .card h3 {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .admin-app .topbar {
+    padding: 0 20px;
+    gap: 12px;
+  }
+
+  .admin-app .topbar .search-box {
+    width: clamp(140px, 24vw, 220px);
+  }
+
+  .admin-app .overview-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .admin-app .storage-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-app .student-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .admin-app .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+  }
+
+  .admin-app .admin-mobile-quicknav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    background: #ffffff;
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 60px;
+    z-index: 35;
+  }
+
+  .admin-app .admin-mobile-quicknav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .admin-quicknav-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #f8fafc;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .admin-quicknav-pill:hover {
+    background: #eef2ff;
+    color: var(--blue);
+    border-color: #c7d2fe;
+  }
+
+  .admin-quicknav-pill.active {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.22);
+  }
+
+  .admin-quicknav-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(239, 68, 68, 0.14);
+    color: #dc2626;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .admin-quicknav-pill.active .admin-quicknav-badge {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+  }
+
+  .admin-app .admin-inbox {
+    grid-template-columns: 1fr !important;
+    min-height: auto !important;
+  }
+
+  .admin-app .admin-inbox .thread-list {
+    max-height: 220px;
+    overflow-y: auto;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 768px) {
+  .admin-app .topbar {
+    height: 56px !important;
+  }
+
+  .admin-app .admin-mobile-quicknav {
+    top: 56px;
+    padding: 8px 14px;
+  }
+
+  /* Switch Drive uploads & download request tables to mobile cards */
+  .admin-app .admin-desktop-table {
+    display: none !important;
+  }
+
+  .admin-app .admin-mobile-list {
+    display: grid !important;
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  /* Fix search-box flex-basis vertical inflation inside column toolbars */
+  .admin-app .student-admin-toolbar .admin-toolbar-search,
+  .admin-app .student-admin-toolbar .search-box {
+    flex: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .admin-app .admin-syllabus-filter-group {
+    flex: none !important;
+    width: 100% !important;
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .admin-app .admin-syllabus-filter-group select {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Keep 4-card summaries (Courses, Internships, Reviews) symmetric 2x2 */
+  .admin-app .course-admin-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .admin-app .trainer-cards-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .admin-app .admin-trainer-edit-btn {
+    margin-left: 0 !important;
+    width: 100%;
+    justify-content: center;
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 640px) {
+  .admin-app .topbar {
+    padding: 0 12px !important;
+    gap: 8px !important;
+  }
+
+  .admin-app .topbar-left {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .admin-app .topbar .breadcrumb {
+    max-width: 36vw !important;
+    font-size: 12.5px !important;
+  }
+
+  .admin-app .top-actions {
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+  }
+
+  .admin-app .topbar .search-box {
+    width: clamp(100px, 30vw, 155px) !important;
+    height: 34px !important;
+  }
+
+  .admin-app .admin-mobile-quicknav {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .admin-app .content {
+    padding: 14px 12px 28px !important;
+  }
+
+  .admin-app .panel,
+  .admin-app .storage-overview-card {
+    padding: 16px 14px !important;
+    border-radius: 14px !important;
+  }
+
+  .admin-app .panel-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .admin-app .admin-storage-actions {
+    width: 100%;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    flex-direction: row !important;
+    gap: 8px !important;
+  }
+
+  .admin-app .admin-storage-actions .badge {
+    width: auto !important;
+  }
+
+  .admin-app .admin-storage-actions .button {
+    flex: 1 1 130px;
+    width: auto !important;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .admin-app .attempt-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .admin-app .admin-attempt-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .admin-app .admin-reviews-filters {
+    width: 100%;
+  }
+
+  .admin-app .admin-reviews-filters .input-select {
+    width: 100%;
+    min-height: 36px;
+  }
+
+  .admin-app .admin-reviews-filters .button {
+    flex: 1 1 105px;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .admin-app .admin-review-card-actions {
+    width: 100%;
+  }
+
+  .admin-app .admin-review-card-actions .button {
+    flex: 1 1 90px;
+    min-height: 34px;
+    justify-content: center;
+  }
+
+  .admin-app .admin-intern-ops-actions {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px !important;
+  }
+
+  .admin-app .admin-intern-ops-actions .button {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .admin-app .admin-notes-student-filter {
+    width: 100%;
+  }
+
+  .admin-app .admin-notes-student-filter .status-select {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .admin-app .admin-selected-student-banner > div:last-child {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .admin-app .admin-selected-student-banner .button {
+    flex: 1 1 140px;
+    justify-content: center;
+    min-height: 36px;
+  }
+
+  .admin-app .admin-requests-filter {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px !important;
+    width: 100%;
+  }
+
+  .admin-app .admin-requests-filter .button {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 480px) {
+  /* Restore compact topbar search box width so notifications, avatar & breadcrumb don't clip */
+  .admin-app .topbar .breadcrumb {
+    max-width: 28vw !important;
+    font-size: 11.5px !important;
+  }
+
+  .admin-app .topbar .search-box {
+    width: clamp(84px, 26vw, 125px) !important;
+  }
+
+  /* Prevent tall 1-col stacks on KPI and Summary strips */
+  .admin-app .student-metrics,
+  .admin-app .student-admin-summary,
+  .admin-app .course-admin-summary,
+  .admin-app .drive-admin-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .admin-app .student-metrics > article:last-child:nth-child(odd),
+  .admin-app .student-admin-summary > article:last-child:nth-child(odd),
+  .admin-app .course-admin-summary > article:last-child:nth-child(odd),
+  .admin-app .drive-admin-summary > article:last-child:nth-child(odd) {
+    grid-column: 1 / -1 !important;
+  }
+
+  .admin-app .student-metrics .metric-card {
+    min-height: 82px !important;
+    padding: 12px 10px !important;
+  }
+
+  .admin-app .storage-stats-grid {
+    grid-template-columns: 1fr !important;
+    gap: 8px !important;
+  }
+
+  .admin-app .admin-intern-ops-actions,
+  .admin-app .admin-requests-filter {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+@media (max-width: 360px) {
+  .admin-app .topbar .breadcrumb {
+    display: none !important;
+  }
+
+  .admin-app .topbar .search-box {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+}
+
 
 

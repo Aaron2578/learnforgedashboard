@@ -8,7 +8,7 @@ const TIMING_PRESETS = [
   "Evening (05:00 PM - 09:00 PM)",
 ];
 
-export default function EditTrainerModal({ trainer, onClose, onSave, onDelete }) {
+export default function EditTrainerModal({ trainer, isOwnProfile = false, onClose, onSave, onDelete }) {
   const [fullName, setFullName] = useState(trainer.full_name || "");
   const [timing, setTiming] = useState(trainer.timing || "");
   const [isApproved, setIsApproved] = useState(trainer.is_approved !== false);
@@ -25,11 +25,14 @@ export default function EditTrainerModal({ trainer, onClose, onSave, onDelete })
     setError("");
 
     try {
-      await onSave(trainer.id, {
+      const payload = {
         full_name: fullName.trim(),
         timing: timing.trim(),
-        is_approved: isApproved,
-      });
+      };
+      if (!isOwnProfile) {
+        payload.is_approved = isApproved;
+      }
+      await onSave(trainer.id, payload);
     } catch (err) {
       setError(err.message || "Failed to update trainer profile.");
       setSaving(false);
@@ -132,54 +135,56 @@ export default function EditTrainerModal({ trainer, onClose, onSave, onDelete })
             </div>
           </label>
 
-          <div
-            style={{
-              marginTop: "18px",
-              padding: "12px 14px",
-              background: isApproved ? "#f0fdf4" : "#fef2f2",
-              borderRadius: "8px",
-              border: `1px solid ${isApproved ? "#bbf7d0" : "#fecaca"}`,
-            }}
-          >
-            <label
+          {!isOwnProfile && (
+            <div
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: "13px",
-                color: isApproved ? "#166534" : "#991b1b",
+                marginTop: "18px",
+                padding: "12px 14px",
+                background: isApproved ? "#f0fdf4" : "#fef2f2",
+                borderRadius: "8px",
+                border: `1px solid ${isApproved ? "#bbf7d0" : "#fecaca"}`,
               }}
             >
-              <input
-                type="checkbox"
-                checked={isApproved}
-                onChange={(e) => setIsApproved(e.target.checked)}
-                style={{ width: "16px", height: "16px", cursor: "pointer", accentColor: "#16a34a" }}
-              />
-              <span>Account Active (Allowed to sign in &amp; instruct students)</span>
-            </label>
-            <small
-              style={{
-                display: "block",
-                marginTop: "4px",
-                color: isApproved ? "#15803d" : "#b91c1c",
-                fontSize: "12px",
-                marginLeft: "26px",
-              }}
-            >
-              {isApproved
-                ? "Active: Instructor can access their trainer portal, courses, and assigned students."
-                : "Suspended: Instructor account is paused and cannot sign in."}
-            </small>
-          </div>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "13px",
+                  color: isApproved ? "#166534" : "#991b1b",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={isApproved}
+                  onChange={(e) => setIsApproved(e.target.checked)}
+                  style={{ width: "16px", height: "16px", cursor: "pointer", accentColor: "#16a34a" }}
+                />
+                <span>Account Active (Allowed to sign in &amp; instruct students)</span>
+              </label>
+              <small
+                style={{
+                  display: "block",
+                  marginTop: "4px",
+                  color: isApproved ? "#15803d" : "#b91c1c",
+                  fontSize: "12px",
+                  marginLeft: "26px",
+                }}
+              >
+                {isApproved
+                  ? "Active: Instructor can access their trainer portal, courses, and assigned students."
+                  : "Suspended: Instructor account is paused and cannot sign in."}
+              </small>
+            </div>
+          )}
 
           <div
             className="modal-actions"
             style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "24px" }}
           >
-            {onDelete ? (
+            {onDelete && !isOwnProfile ? (
               <button
                 type="button"
                 className="button danger-icon"

@@ -1474,7 +1474,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           </div>
 
           {filteredStudentUploads.length ? (
-            <div className="requests-table-container">
+            <>
+              <div className="requests-table-container admin-desktop-table">
               <table className="requests-table">
                 <thead>
                   <tr>
@@ -1585,7 +1586,93 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+
+              {/* Mobile Card View for Student Uploaded Files (<= 768px) */}
+              <div className="admin-mobile-list">
+                {filteredStudentUploads.map((sub) => {
+                  const student = students[sub.student_id];
+                  const assignment = assignmentsList.find((a) => a.id === sub.assignment_id);
+                  const course = courses.find((c) => c.id === assignment?.course_id);
+                  const cleanFileName = getSubmissionFileName(sub.file_path, "Submitted File");
+                  const studentInitial = (student?.full_name || student?.email || "S").slice(0, 1).toUpperCase();
+                  const maxMarks = Number(assignment?.total_marks) > 0 ? Number(assignment.total_marks) : 100;
+
+                  return (
+                    <article key={`mob-up-${sub.id}`} className="card admin-mobile-card">
+                      <div className="admin-mobile-card-head">
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
+                          <span className="student-avatar" style={{ width: "36px", height: "36px", fontSize: "13px", flexShrink: 0 }}>{studentInitial}</span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <strong style={{ fontSize: "14px", display: "block", color: "var(--ink)" }}>{student?.full_name || "Student"}</strong>
+                            <small style={{ color: "var(--muted)", fontSize: "11.5px", wordBreak: "break-all" }}>{student?.email || "No email"}</small>
+                          </div>
+                        </div>
+                        {sub.grade !== null && sub.grade !== undefined ? (
+                          <span className="badge green" style={{ fontSize: "11px", fontWeight: 700 }}>
+                            {sub.grade} / {maxMarks} pts
+                          </span>
+                        ) : (
+                          <span className="badge amber" style={{ fontSize: "11px" }}>Pending Evaluation</span>
+                        )}
+                      </div>
+
+                      <div style={{ fontSize: "12.5px" }}>
+                        <strong style={{ color: "var(--ink)" }}>{assignment?.title || "Coursework Assignment"}</strong>
+                        {course && <span style={{ color: "var(--muted)", marginLeft: "6px" }}>({course.code})</span>}
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12.5px", background: "#f8fafc", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                        <FileText size={14} style={{ color: "var(--blue)", flexShrink: 0 }} />
+                        <span style={{ fontWeight: 600, overflowWrap: "anywhere", flex: 1 }}>{cleanFileName}</span>
+                        <small style={{ color: "var(--muted)", flexShrink: 0 }}>
+                          {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(sub.submitted_at))}
+                        </small>
+                      </div>
+
+                      <div className="admin-mobile-card-actions">
+                        <button
+                          className="button primary compact"
+                          type="button"
+                          onClick={() => setEvaluatingSubmission({
+                            assignment: assignment || { id: sub.assignment_id, title: "Coursework Assignment", total_marks: 100 },
+                            student: student || { id: sub.student_id, full_name: "Student", email: "" },
+                            submission: sub,
+                            course,
+                          })}
+                        >
+                          <Eye size={12} /> View &amp; Evaluate
+                        </button>
+                        <button
+                          className="button compact"
+                          type="button"
+                          onClick={() =>
+                            triggerDocumentDownload(
+                              supabase,
+                              sub.file_path,
+                              cleanFileName,
+                              sub.submission_link || "",
+                              "assignment-files"
+                            ).catch((err) => setError(err?.message || "Could not download file."))
+                          }
+                        >
+                          <Download size={12} /> Download
+                        </button>
+                        <button
+                          className="button compact"
+                          type="button"
+                          style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
+                          onClick={() => handleDeleteStudentUpload(sub)}
+                          disabled={busy}
+                        >
+                          <Trash2 size={12} /> Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
           ) : (
             <div className="card portal-empty">
               <Upload size={24} />
@@ -1602,7 +1689,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
         /* Requests Management Tab */
         <section className="admin-requests-section">
           <div className="student-admin-toolbar">
-            <div className="form-actions" role="group" aria-label="Filter download requests">
+            <div className="form-actions admin-requests-filter" role="group" aria-label="Filter download requests">
               {[
                 ["all", "All Requests"],
                 ["pending", "Pending Approval"],
@@ -1623,7 +1710,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           </div>
 
           {filteredRequests.length ? (
-            <div className="requests-table-container">
+            <>
+              <div className="requests-table-container admin-desktop-table">
               <table className="requests-table">
                 <thead>
                   <tr>
@@ -1743,7 +1831,92 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+
+              {/* Mobile Card View for Download Requests (<= 768px) */}
+              <div className="admin-mobile-list">
+                {filteredRequests.map((req) => {
+                  const student = students[req.student_id];
+                  const material = materials.find((m) => m.id === req.material_id);
+                  const linkedNote = req.note_id ? studentNotes.find((n) => n.id === req.note_id) : null;
+                  const studentInitial = (student?.full_name || student?.email || "S").slice(0, 1).toUpperCase();
+
+                  return (
+                    <article key={`mob-req-${req.id}`} className="card admin-mobile-card">
+                      <div className="admin-mobile-card-head">
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
+                          <span className="student-avatar" style={{ width: "36px", height: "36px", fontSize: "13px", flexShrink: 0 }}>{studentInitial}</span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <strong style={{ fontSize: "14px", display: "block", color: "var(--ink)" }}>{student?.full_name || "Student"}</strong>
+                            <small style={{ color: "var(--muted)", fontSize: "11.5px", wordBreak: "break-all" }}>{student?.email}</small>
+                          </div>
+                        </div>
+                        <span className={`portal-status ${req.status}`}>
+                          {req.status === "approved"
+                            ? "Approved"
+                            : req.status === "revoked"
+                            ? "Revoked"
+                            : req.status === "rejected"
+                            ? "Declined"
+                            : "Pending Approval"}
+                        </span>
+                      </div>
+
+                      <div style={{ background: "#f8fafc", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                        <strong style={{ fontSize: "13px", display: "block", color: "var(--ink)" }}>{material?.title || linkedNote?.title || "Course Material"}</strong>
+                        <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>
+                          {material?.category || (linkedNote ? "Student Note" : "File")} · {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(req.requested_at))}
+                        </small>
+                        {req.reason && (
+                          <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--ink-soft)" }}>{req.reason}</p>
+                        )}
+                      </div>
+
+                      <div className="admin-mobile-card-actions">
+                        {req.status === "pending" ? (
+                          <>
+                            <button
+                              className="button primary compact"
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleReviewRequest(req.id, "approved", student?.full_name || student?.email)}
+                            >
+                              <Check size={13} /> Approve
+                            </button>
+                            <button
+                              className="button compact"
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleReviewRequest(req.id, "rejected", student?.full_name || student?.email)}
+                            >
+                              Decline
+                            </button>
+                          </>
+                        ) : req.status === "approved" ? (
+                          <button
+                            className="button danger-outline compact"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleReviewRequest(req.id, "revoked", student?.full_name || student?.email)}
+                          >
+                            <Lock size={13} /> Revoke Access
+                          </button>
+                        ) : (
+                          <button
+                            className="button compact"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleReviewRequest(req.id, "approved", student?.full_name || student?.email)}
+                          >
+                            <Unlock size={13} /> Grant Access
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
           ) : (
             <div className="card portal-empty">
               <Lock size={22} />

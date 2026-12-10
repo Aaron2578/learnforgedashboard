@@ -27,6 +27,7 @@ const headings = {
   Overview: ["Workspace", "Admin overview", "Manage students, course access, and learning records in one place."],
   Students: ["People", "Students", "Approve access, invite students, and manage student accounts."],
   Trainers: ["Faculty & Staff", "Trainers & Instructors", "Create trainer accounts, manage credentials, and assign timing."],
+  Reviews: ["Feedback & Ratings", "Student Reviews & Ratings", "View, edit, approve for dashboard showcase, or delete student reviews."],
   Courses: ["Academic programs", "Courses", "Create courses, manage schedules and instructors, and enroll students."],
   Internships: ["Internship Programs", "Internship Session", "Create internship tracks, enroll interns, assign mentors, and manage tasks, attendance, syllabus, and feedback."],
   Syllabus: ["Academic curriculum", "Course Syllabus", "Upload, review, and distribute course syllabi, curriculum roadmaps, and learning goals across all courses."],
@@ -76,6 +77,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [trainerReviews, setTrainerReviews] = useState([]);
   const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
   const [togglingReviewId, setTogglingReviewId] = useState("");
+  const [editingReview, setEditingReview] = useState(null);
+  const [reviewEditDraft, setReviewEditDraft] = useState(null);
+  const [savingReviewEdit, setSavingReviewEdit] = useState(false);
+  const [deletingReviewId, setDeletingReviewId] = useState("");
+  const [reviewTrainerFilter, setReviewTrainerFilter] = useState("all");
+  const [reviewStatusFilter, setReviewStatusFilter] = useState("all");
   const [inviteMode, setInviteMode] = useState("single");
   const [studentStatus, setStudentStatus] = useState("all");
   const [studentSearch, setStudentSearch] = useState("");
@@ -583,6 +590,139 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       student.can_review_trainer ||
       enrollments.some((e) => e.student_id === student.id && e.review_allowed)
     );
+  }
+
+  function openAddReviewModal() {
+    const defaultTrainer = trainers[0] || null;
+    setEditingReview({ isNew: true });
+    setReviewEditDraft({
+      studentName: "",
+      designation: "",
+      degree: "",
+      courseName: "",
+      trainerId: defaultTrainer?.id || "",
+      trainerName: defaultTrainer?.full_name || "",
+      rating: 5,
+      hoverRating: 0,
+      reviewText: "",
+      canUseOnDashboard: true,
+    });
+    setError("");
+  }
+
+  function openEditReviewModal(rev) {
+    if (!rev) return;
+    const matchedTrainer = trainers.find((t) => reviewMatchesTrainer(rev, t));
+    setEditingReview(rev);
+    setReviewEditDraft({
+      studentName: rev.student_name || "",
+      designation: rev.designation || "",
+      degree: rev.degree || "",
+      courseName: rev.course_name || "",
+      trainerId: rev.trainer_id || matchedTrainer?.id || "",
+      trainerName: rev.trainer_name || matchedTrainer?.full_name || "",
+      rating: Number(rev.rating) || 5,
+      hoverRating: 0,
+      reviewText: rev.review_text || "",
+      canUseOnDashboard: rev.can_use_on_dashboard !== false,
+    });
+    setError("");
+  }
+
+  async function handleUpdateTrainerReview(originalReview, draft, options = {}) {
+    if (!originalReview || !draft) return;
+    const { skipRequiredMeta = false } = options;
+    const cleanName = String(draft.studentName || "").trim();
+    const cleanDesig = String(draft.designation || "").trim();
+    const cleanDegree = String(draft.degree || "").trim();
+    const cleanCourse = String(draft.courseName || "").trim();
+    const cleanText = String(draft.reviewText || "").trim();
+    if (!cleanName) throw new Error("Student / reviewer name is required.");
+    if (!cleanText) throw new Error("Review feedback cannot be empty.");
+    if (!skipRequiredMeta) {
+      if (!cleanDesig) throw new Error("Designation is required.");
+      if (!cleanDegree) throw new Error("Degree / Qualification is required.");
+      if (!cleanCourse) throw new Error("Course is required.");
+      if (trainers.length > 0 && !draft.trainerId && !String(draft.trainerName || "").trim()) {
+        throw new Error("Please select a trainer.");
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const selectedTrainer = draft.trainerId
+      ? trainers.find((t) => t.id === draft.trainerId)
+      : trainers.find((t) => reviewMatchesTrainer(originalReview, t));
+
+    const payload = {
+      student_name: cleanName,
+      designation: cleanDesig,
+      degree: cleanDegree,
+      course_name: cleanCourse,
+      rating: Number(draft.rating) || 5,
+      review_text: cleanText,
+      can_use_on_dashboard: Boolean(draft.canUseOnDashboard),
+      dashboard_consent: draft.canUseOnDashboard ? "Yes" : "No",
+      trainer_id: selectedTrainer?.id || originalReview.trainer_id || null,
+      trainer_name: selectedTrainer?.full_name || String(draft.trainerName || originalReview.trainer_name || "").trim(),
+      updated_at: nowIso,
+    };
+
+    const isCreatingNew = Boolean(originalReview.isNew);
+    const isSeeded = !isCreatingNew && String(originalReview.id || "").startsWith("seed-");
+    if (isCreatingNew || isSeeded) {
+      const insertPayload = {
+        ...payload,
+        reviewer_email: originalReview.reviewer_email || "",
+        reviewed_at: originalReview.reviewed_at || nowIso,
+        source: originalReview.source || (isCreatingNew ? "admin_manual" : "imported_feedback"),
+      };
+      const { error: insErr } = await supabase.from("trainer_reviews").insert(insertPayload);
+      if (insErr) throw insErr;
+    } else {
+      const { error: updErr } = await supabase
+        .from("trainer_reviews")
+        .update(payload)
+        .eq("id", originalReview.id);
+      if (updErr) throw updErr;
+    }
+
+    onToast(isCreatingNew ? "Review added." : "Review updated.");
+    await loadData();
+  }
+
+  async function handleDeleteTrainerReview(reviewOrId, skipConfirm = false) {
+    const revObj =
+      typeof reviewOrId === "string"
+        ? trainerReviews.find((r) => r.id === reviewOrId) || { id: reviewOrId }
+        : reviewOrId;
+    if (!revObj?.id) return;
+
+    if (
+      !skipConfirm &&
+      !window.confirm(`Delete review by "${revObj.student_name || "Student"}"? This cannot be undone.`)
+    ) {
+      return;
+    }
+
+    setDeletingReviewId(revObj.id);
+    setError("");
+    try {
+      if (String(revObj.id).startsWith("seed-")) {
+        setTrainerReviews((prev) => prev.filter((r) => r.id !== revObj.id));
+        onToast("Review removed.");
+        return;
+      }
+      const { error: delErr } = await supabase.from("trainer_reviews").delete().eq("id", revObj.id);
+      if (delErr) throw delErr;
+      setTrainerReviews((prev) => prev.filter((r) => r.id !== revObj.id));
+      onToast("Review deleted.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not delete review.");
+      throw err;
+    } finally {
+      setDeletingReviewId("");
+    }
   }
 
   function getTrainerAssignedAndEnrolledStudents(trainer) {
@@ -1921,9 +2061,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         </section>
 
         {/* Toolbar */}
-        <div className="student-admin-toolbar" style={{ marginBottom: "18px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", flex: 1 }}>
-            <label className="search-box" style={{ maxWidth: "340px", flex: 1 }}>
+        <div className="student-admin-toolbar admin-syllabus-toolbar" style={{ marginBottom: "18px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+          <div className="admin-syllabus-filter-group" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", flex: "1 1 280px", minWidth: 0 }}>
+            <label className="search-box admin-toolbar-search" style={{ maxWidth: "340px", flex: "1 1 200px", minWidth: 0 }}>
               <Search size={15} />
               <input
                 type="search"
@@ -1937,7 +2077,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             <select
               value={syllabusCourseFilter}
               onChange={(e) => setSyllabusCourseFilter(e.target.value)}
-              style={{ height: "38px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "#fff", fontSize: "13px" }}
+              style={{ height: "38px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "#fff", fontSize: "13px", maxWidth: "100%", minWidth: 0 }}
             >
               <option value="all">All Courses ({courses.length})</option>
               {courses.map((c) => (
@@ -1963,7 +2103,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         </div>
 
         {/* Course Syllabi Grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))", gap: "18px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 340px), 1fr))", gap: "18px" }}>
           {filteredCoursesForSyllabus.map((course) => {
             const courseSyllabi = allSyllabi.filter((s) => s.course_id === course.id);
             const courseStudents = enrollments.filter((e) => e.course_id === course.id);
@@ -2154,7 +2294,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                   <p style={{ margin: "2px 0 0", fontSize: "12.5px" }}>General academic curriculum outlines and learning guidelines.</p>
                 </div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "12px", marginTop: "12px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))", gap: "12px", marginTop: "12px" }}>
                 {generalSyllabi.map((syl) => (
                   <div key={syl.id} style={{ padding: "12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -2791,7 +2931,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               <span className="student-avatar">{(student.full_name || student.email).slice(0, 1).toUpperCase()}</span>
               <span><strong>{student.full_name || "Student"}</strong><small>{student.email}</small></span>
             </span>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div className="admin-attempt-actions" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               {!student.is_approved && (
                 <button
                   type="button"
@@ -2839,7 +2979,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             <h2>Database &amp; Storage Space</h2>
             <p>Real-time capacity, current usage, and remaining available quota.</p>
           </div>
-          <div className="heading-actions">
+          <div className="heading-actions admin-storage-actions">
             <span className="badge green"><i />{storageStats ? `${(100 - (storageStats.db_used_percent || 0)).toFixed(1)}% Available` : "Healthy"}</span>
             <button className="button" type="button" onClick={loadData} title="Refresh live storage metrics">
               <RefreshCw size={13} /> Refresh
@@ -2947,7 +3087,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 </button>
               </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: "12px" }}>
               {dashboardReviews.slice(0, 6).map((rev) => {
                 const meta = formatReviewerMeta(rev);
                 const revDate = getReviewTimestamp(rev);
@@ -2987,9 +3127,32 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         {rev.review_text}
                       </p>
                     )}
-                    <small style={{ fontSize: "11px", color: "var(--muted)" }}>
-                      {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
-                    </small>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginTop: "6px" }}>
+                      <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                        {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
+                      </small>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                        <button
+                          type="button"
+                          className="quiet-icon"
+                          onClick={() => openEditReviewModal(rev)}
+                          title="Edit review"
+                          aria-label="Edit review"
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="quiet-icon danger-icon"
+                          disabled={deletingReviewId === rev.id}
+                          onClick={() => handleDeleteTrainerReview(rev)}
+                          title="Delete review"
+                          aria-label="Delete review"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 );
               })}
@@ -3279,7 +3442,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             <GraduationCap size={22} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <div className="admin-reviews-filters" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <strong style={{ fontSize: "15px", color: "#1e3a8a" }}>Lead Trainer Account Ready</strong>
               <span className="badge green"><i />Pre-configured</span>
             </div>
@@ -3310,8 +3473,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       </div>
 
       <section className="card student-admin-directory">
-        <div className="student-admin-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-          <div className="search-box" style={{ maxWidth: "340px", flex: 1, minWidth: "220px" }}>
+        <div className="student-admin-toolbar admin-trainers-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+          <div className="search-box admin-toolbar-search" style={{ maxWidth: "340px", flex: "1 1 220px", minWidth: 0 }}>
             <Search size={15} />
             <input
               type="search"
@@ -3389,7 +3552,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     </div>
                     <button
                       type="button"
-                      className="button compact"
+                      className="button compact admin-trainer-edit-btn"
                       onClick={() => setEditingTrainer(trainer)}
                       title="Edit trainer profile and shift timing"
                       style={{ gap: "5px", padding: "4px 10px", fontSize: "12px", marginLeft: "auto" }}
@@ -3474,7 +3637,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     </div>
 
                     {assignedList.length > 0 ? (
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "6px" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 230px), 1fr))", gap: "6px" }}>
                         {assignedList.map((s) => {
                           const reviewUnlocked = isStudentReviewUnlocked(s);
                           return (
@@ -3649,7 +3812,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 <p>Complete feedback records collected for trainers including degree, designation, course, and dashboard consent.</p>
               </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "12px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "12px" }}>
               {sortReviewsNewestFirst(trainerReviews).map((rev) => {
                 const meta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
@@ -3705,20 +3868,39 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       </p>
                     )}
 
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "6px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--line)" }}>
                       <small style={{ fontSize: "11px", color: "var(--muted)" }}>
                         {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(revDate)) : ""}
                       </small>
-                      {linkedTrainer && (
+                      <div className="admin-review-card-actions" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        {linkedTrainer && (
+                          <button
+                            type="button"
+                            className="text-link"
+                            style={{ fontSize: "11.5px" }}
+                            onClick={() => setViewingTrainerReviews(linkedTrainer)}
+                          >
+                            Open Profile
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="text-link"
-                          style={{ fontSize: "11.5px" }}
-                          onClick={() => setViewingTrainerReviews(linkedTrainer)}
+                          className="button compact"
+                          style={{ padding: "3px 8px", minHeight: "26px", fontSize: "11px" }}
+                          onClick={() => openEditReviewModal(rev)}
                         >
-                          Open Profile
+                          <Pencil size={11} /> Edit
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          className="button compact"
+                          disabled={deletingReviewId === rev.id}
+                          style={{ padding: "3px 8px", minHeight: "26px", fontSize: "11px", background: "#fef2f2", color: "#b91c1c", borderColor: "#fecaca" }}
+                          onClick={() => handleDeleteTrainerReview(rev)}
+                        >
+                          <Trash2 size={11} /> {deletingReviewId === rev.id ? "..." : "Delete"}
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -3727,7 +3909,223 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </section>
         )}
       </section>
-    </> : view === "Courses" ? <>
+    </> : view === "Reviews" ? (() => {
+      const searchLower = query.trim().toLowerCase();
+      const filteredReviews = sortReviewsNewestFirst(trainerReviews).filter((rev) => {
+        if (reviewStatusFilter === "approved" && rev.can_use_on_dashboard === false) return false;
+        if (reviewStatusFilter === "hidden" && rev.can_use_on_dashboard !== false) return false;
+        if (reviewTrainerFilter !== "all") {
+          const selectedT = trainers.find((t) => t.id === reviewTrainerFilter);
+          if (selectedT) {
+            if (!reviewMatchesTrainer(rev, selectedT)) return false;
+          } else if ((rev.trainer_name || "").trim().toLowerCase() !== reviewTrainerFilter.toLowerCase()) {
+            return false;
+          }
+        }
+        if (!searchLower) return true;
+        return `${rev.student_name || ""} ${rev.designation || ""} ${rev.degree || ""} ${rev.course_name || ""} ${rev.trainer_name || ""} ${rev.review_text || ""} ${rev.reviewer_email || ""}`
+          .toLowerCase()
+          .includes(searchLower);
+      });
+      const avgRating = trainerReviews.length
+        ? (trainerReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / trainerReviews.length).toFixed(1)
+        : "0.0";
+      const approvedCount = trainerReviews.filter((r) => r.can_use_on_dashboard !== false).length;
+      const trainerNamesInReviews = Array.from(
+        new Set([
+          ...trainers.map((t) => t.full_name).filter(Boolean),
+          ...trainerReviews.map((r) => r.trainer_name).filter(Boolean),
+        ])
+      );
+
+      return <>
+        <section className="student-admin-summary course-admin-summary">
+          <article className="card summary-card summary-card-total">
+            <span>Total reviews</span>
+            <strong>{trainerReviews.length}</strong>
+          </article>
+          <article className="card summary-card summary-card-approved">
+            <span>Average rating</span>
+            <strong>{avgRating} / 5</strong>
+          </article>
+          <article className="card summary-card summary-card-courses">
+            <span>Dashboard showcase</span>
+            <strong>{approvedCount}</strong>
+          </article>
+          <article className="card summary-card summary-card-pending">
+            <span>Trainers reviewed</span>
+            <strong>{trainerNamesInReviews.length}</strong>
+          </article>
+        </section>
+
+        <section className="card panel">
+          <div className="panel-heading" style={{ flexWrap: "wrap", gap: "12px", marginBottom: "16px" }}>
+            <div>
+              <h2>All Student Reviews &amp; Ratings ({filteredReviews.length})</h2>
+              <p>Edit student name, designation, rating, or feedback anytime, toggle dashboard visibility, or remove reviews.</p>
+            </div>
+            <div className="admin-reviews-filters" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <select
+                className="input-select"
+                value={reviewTrainerFilter}
+                onChange={(e) => setReviewTrainerFilter(e.target.value)}
+                aria-label="Filter reviews by trainer"
+                style={{ fontSize: "12.5px", padding: "6px 10px", borderRadius: "8px" }}
+              >
+                <option value="all">All Trainers</option>
+                {trainers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.full_name || t.email}
+                  </option>
+                ))}
+              </select>
+              {[["all", "All"], ["approved", "Dashboard On"], ["hidden", "Hidden"]].map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`button compact ${reviewStatusFilter === val ? "primary" : ""}`}
+                  onClick={() => setReviewStatusFilter(val)}
+                >
+                  {label}
+                </button>
+              ))}
+              <button type="button" className="button primary compact" onClick={openAddReviewModal}>
+                <Plus size={13} /> Add Review
+              </button>
+              <button type="button" className="button compact" onClick={() => onNavigate("Trainers")}>
+                <GraduationCap size={13} /> Trainer Permissions
+              </button>
+            </div>
+          </div>
+
+          {filteredReviews.length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "14px" }}>
+              {filteredReviews.map((rev) => {
+                const meta = formatReviewerMeta(rev);
+                const extraPraise = getExtendedConsentFeedback(rev);
+                const revDate = getReviewTimestamp(rev);
+                const linkedTrainer = trainers.find((t) => reviewMatchesTrainer(rev, t));
+                const isDashboardApproved = rev.can_use_on_dashboard !== false;
+
+                return (
+                  <article
+                    key={rev.id}
+                    style={{
+                      padding: "16px",
+                      borderRadius: "12px",
+                      background: "#f8fafc",
+                      border: "1px solid var(--line)",
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                        <div style={{ minWidth: 0 }}>
+                          <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block" }}>
+                            {rev.student_name || "Student"}
+                          </strong>
+                          {meta && <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "2px" }}>{meta}</div>}
+                          {rev.reviewer_email && (
+                            <div style={{ fontSize: "11px", color: "var(--muted)" }}>{rev.reviewer_email}</div>
+                          )}
+                        </div>
+                        <span className="badge amber" style={{ fontSize: "11.5px", padding: "3px 8px", background: "#fef3c7", color: "#92400e", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                          <Star size={11} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {rev.rating}/5
+                        </span>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <span className="badge blue" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                          Trainer: {linkedTrainer?.full_name || rev.trainer_name || "Instructor"}
+                        </span>
+                        {rev.course_name && (
+                          <span className="course-code-badge" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                            {rev.course_name}
+                          </span>
+                        )}
+                        <span className={`badge ${isDashboardApproved ? "green" : "gray"}`} style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                          {isDashboardApproved ? "Dashboard Approved" : "Hidden"}
+                        </span>
+                      </div>
+
+                      {rev.review_text && (
+                        <p style={{ margin: "10px 0 4px", fontSize: "13px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                          {rev.review_text}
+                        </p>
+                      )}
+                      {extraPraise && (
+                        <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
+                          &ldquo;{extraPraise}&rdquo;
+                        </p>
+                      )}
+                    </div>
+
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", paddingTop: "10px", borderTop: "1px solid var(--line)" }}>
+                      <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                        {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(revDate)) : ""}
+                      </small>
+                      <div className="admin-review-card-actions" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="button compact"
+                          onClick={() => openEditReviewModal(rev)}
+                          title="Edit this review"
+                        >
+                          <Pencil size={12} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="button compact"
+                          onClick={() =>
+                            handleUpdateTrainerReview(
+                              rev,
+                              {
+                                studentName: rev.student_name || "Student",
+                                designation: rev.designation || "",
+                                degree: rev.degree || "",
+                                courseName: rev.course_name || "",
+                                trainerId: rev.trainer_id || "",
+                                trainerName: rev.trainer_name || "",
+                                rating: Number(rev.rating) || 5,
+                                reviewText: rev.review_text || "",
+                                canUseOnDashboard: !isDashboardApproved,
+                              },
+                              { skipRequiredMeta: true }
+                            ).catch((err) => setError(err.message))
+                          }
+                          title={isDashboardApproved ? "Hide from dashboard highlight" : "Approve for dashboard highlight"}
+                        >
+                          <Eye size={12} /> {isDashboardApproved ? "Hide" : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className="button compact"
+                          disabled={deletingReviewId === rev.id}
+                          style={{ background: "#fef2f2", color: "#b91c1c", borderColor: "#fecaca" }}
+                          onClick={() => handleDeleteTrainerReview(rev)}
+                          title="Delete this review"
+                        >
+                          <Trash2 size={12} /> {deletingReviewId === rev.id ? "Deleting…" : "Delete"}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-empty">
+              <Star size={24} />
+              <strong>No matching reviews</strong>
+              <span>Student reviews and feedback appear here once submitted or when filters are cleared.</span>
+            </div>
+          )}
+        </section>
+      </>;
+    })() : view === "Courses" ? <>
       <section className="student-admin-summary course-admin-summary">
         <article className="card summary-card summary-card-courses">
           <span>Total courses</span>
@@ -3918,11 +4316,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </section>
 
           {/* Quick Operations Bar */}
-          <div className="card" style={{ padding: "14px 16px", marginBottom: "20px", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ fontSize: "13px", color: "var(--muted)" }}>
+          <div className="card admin-intern-ops-bar" style={{ padding: "14px 16px", marginBottom: "20px", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ fontSize: "13px", color: "var(--muted)", flex: "1 1 280px", minWidth: 0 }}>
               <strong style={{ color: "var(--ink)" }}>All Internship Features Enabled:</strong> Create tracks, enroll interns, upload syllabi, assign daily tasks, track attendance, review submissions, and manage trainer ratings.
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            <div className="admin-intern-ops-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
               {onNavigate && (
                 <>
                   <button type="button" className="button compact" onClick={() => onNavigate("Tasks")}>
@@ -4179,7 +4577,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div className="admin-notes-student-filter" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Filter by Student:</span>
             <select
               className="status-select"
@@ -4203,7 +4601,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         </div>
 
         {selectedStudentFilter !== "all" && (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", marginBottom: "16px" }}>
+          <div className="admin-selected-student-banner" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", padding: "10px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", marginBottom: "16px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <span className="student-avatar" style={{ width: "28px", height: "28px", fontSize: "12px" }}>
                 {(studentsById[selectedStudentFilter]?.full_name || "S").slice(0, 1).toUpperCase()}
@@ -4664,14 +5062,184 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         canReview={false}
         reviewsTableMissing={reviewsTableMissing}
         onEditProfile={() => setEditingTrainer(viewingTrainerReviews)}
-        onDeleteReview={async (reviewId) => {
-          const { error: delErr } = await supabase.from("trainer_reviews").delete().eq("id", reviewId);
-          if (delErr) throw delErr;
-          onToast("Review deleted.");
-          await loadData();
-        }}
+        onUpdateReview={handleUpdateTrainerReview}
+        onDeleteReview={(reviewId) => handleDeleteTrainerReview(reviewId, true)}
         onClose={() => setViewingTrainerReviews(null)}
       />
+    )}
+
+    {editingReview && reviewEditDraft && (
+      <div
+        className="modal-backdrop"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !savingReviewEdit) {
+            setEditingReview(null);
+            setReviewEditDraft(null);
+          }
+        }}
+      >
+        <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "560px" }}>
+          <div className="modal-heading">
+            <div>
+              <h2>{editingReview.isNew ? "Add Student Review" : "Edit Student Review"}</h2>
+              <p>{editingReview.isNew ? "Create a student review with reviewer details, course, trainer, rating, and feedback." : "Update reviewer details, rating, feedback, or dashboard approval status."}</p>
+            </div>
+            <button
+              type="button"
+              className="quiet-icon"
+              disabled={savingReviewEdit}
+              onClick={() => {
+                setEditingReview(null);
+                setReviewEditDraft(null);
+              }}
+              aria-label="Close edit review dialog"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingReviewEdit(true);
+              setError("");
+              try {
+                await handleUpdateTrainerReview(editingReview, reviewEditDraft);
+                setEditingReview(null);
+                setReviewEditDraft(null);
+              } catch (err) {
+                setError(err.message || "Could not update review.");
+              } finally {
+                setSavingReviewEdit(false);
+              }
+            }}
+            style={{ display: "grid", gap: "12px" }}
+          >
+            <div className="form-grid-2">
+              <label className="form-field">
+                <span>Student / Reviewer Name *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={reviewEditDraft.studentName}
+                  onChange={(e) => setReviewEditDraft((prev) => ({ ...prev, studentName: e.target.value }))}
+                />
+              </label>
+              <label className="form-field">
+                <span>Designation *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  placeholder="e.g. College Student, Software Developer, Intern"
+                  value={reviewEditDraft.designation}
+                  onChange={(e) => setReviewEditDraft((prev) => ({ ...prev, designation: e.target.value }))}
+                />
+              </label>
+              <label className="form-field">
+                <span>Degree / Qualification *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  placeholder="e.g. B.E., MBA"
+                  value={reviewEditDraft.degree}
+                  onChange={(e) => setReviewEditDraft((prev) => ({ ...prev, degree: e.target.value }))}
+                />
+              </label>
+              <label className="form-field">
+                <span>Course *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  placeholder="e.g. DATA ANALYST, SAP ABAP, Python"
+                  value={reviewEditDraft.courseName}
+                  onChange={(e) => setReviewEditDraft((prev) => ({ ...prev, courseName: e.target.value }))}
+                />
+              </label>
+            </div>
+
+            {trainers.length > 0 && (
+              <label className="form-field">
+                <span>Trainer *</span>
+                <select
+                  required
+                  value={reviewEditDraft.trainerId}
+                  onChange={(e) => {
+                    const matched = trainers.find((t) => t.id === e.target.value);
+                    setReviewEditDraft((prev) => ({
+                      ...prev,
+                      trainerId: e.target.value,
+                      trainerName: matched?.full_name || prev.trainerName,
+                    }));
+                  }}
+                >
+                  <option value="">{reviewEditDraft.trainerName ? `${reviewEditDraft.trainerName} (Select Trainer)` : "Select a trainer..."}</option>
+                  {trainers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.full_name || t.email}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <div className="form-field">
+              <span>Rating *</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", paddingTop: "4px" }}>
+                <StarRow
+                  rating={reviewEditDraft.rating}
+                  hoverRating={reviewEditDraft.hoverRating || 0}
+                  onHover={(val) => setReviewEditDraft((prev) => ({ ...prev, hoverRating: val }))}
+                  onSelect={(val) => setReviewEditDraft((prev) => ({ ...prev, rating: val }))}
+                  size={22}
+                  interactive={true}
+                />
+                <strong style={{ fontSize: "13px", color: "#92400e" }}>{reviewEditDraft.rating} / 5</strong>
+              </div>
+            </div>
+
+            <label className="form-field">
+              <span>Review Feedback *</span>
+              <textarea
+                rows={4}
+                required
+                maxLength={1000}
+                value={reviewEditDraft.reviewText}
+                onChange={(e) => setReviewEditDraft((prev) => ({ ...prev, reviewText: e.target.value }))}
+              />
+            </label>
+
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(reviewEditDraft.canUseOnDashboard)}
+                onChange={(e) => setReviewEditDraft((prev) => ({ ...prev, canUseOnDashboard: e.target.checked }))}
+              />
+              <span>Approve this review for Dashboard Showcase</span>
+            </label>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button"
+                disabled={savingReviewEdit}
+                onClick={() => {
+                  setEditingReview(null);
+                  setReviewEditDraft(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="button primary" disabled={savingReviewEdit}>
+                <CheckCircle2 size={14} /> {savingReviewEdit ? "Saving…" : editingReview.isNew ? "Save New Review" : "Save Review Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
     )}
 
     {assigningTrainer && (

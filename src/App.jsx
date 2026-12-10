@@ -29,6 +29,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Star,
   Users,
   X,
 } from "lucide-react";
@@ -48,6 +49,7 @@ const NAV_ITEMS = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Students", icon: Users },
   { label: "Trainers", icon: GraduationCap },
+  { label: "Reviews", icon: Star },
   { label: "Courses", icon: BookOpen },
   { label: "Internships", icon: Briefcase },
   { label: "Syllabus", icon: FileText },
@@ -430,6 +432,7 @@ function App({ user, profile, supabase, onSignOut }) {
     Overview: "Search students...",
     Students: "Search students...",
     Trainers: "Search trainers...",
+    Reviews: "Search student reviews, trainer, designation...",
     Courses: "Search courses...",
     Internships: "Search internships or interns...",
     Attendance: "Search students...",
@@ -679,6 +682,7 @@ function App({ user, profile, supabase, onSignOut }) {
     Overview: renderAdminManagementView,
     Students: renderAdminManagementView,
     Trainers: renderAdminManagementView,
+    Reviews: renderAdminManagementView,
     Courses: renderAdminManagementView,
     Internships: renderAdminManagementView,
     Syllabus: renderAdminManagementView,
@@ -704,7 +708,7 @@ function App({ user, profile, supabase, onSignOut }) {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell admin-app">
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`} aria-label="Main navigation">
         {mobileNavOpen && <button className="drawer-close icon-button" type="button" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)}><X size={16} /></button>}
@@ -747,6 +751,25 @@ function App({ user, profile, supabase, onSignOut }) {
             <span className="top-avatar" title={profile?.email || user?.email}>{(profile?.full_name || "AM").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
           </div>
         </header>
+
+        <nav className="admin-mobile-quicknav" aria-label="Quick section navigation">
+          {NAV_ITEMS.filter((item) => !item.group).map((item) => {
+            const badgeCount = item.label === "Drive & Files" ? pendingDownloadsCount : 0;
+            return (
+              <button
+                key={`admin-mobile-pill-${item.label}`}
+                type="button"
+                className={`admin-quicknav-pill ${activeView === item.label ? "active" : ""}`}
+                onClick={() => changeView(item.label)}
+                aria-current={activeView === item.label ? "page" : undefined}
+              >
+                <item.icon size={14} />
+                <span>{item.label}</span>
+                {badgeCount > 0 && <span className="admin-quicknav-badge">{badgeCount}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
         <div className="content" key={activeView}>{(viewContent[activeView] || renderAdminManagementView)()}</div>
       </main>

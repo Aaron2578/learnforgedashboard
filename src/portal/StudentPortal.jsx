@@ -14,7 +14,7 @@ import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadE
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse } from "../lib/courseUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
-import { formatReviewerMeta, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
+import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
@@ -607,17 +607,6 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       : [];
   }, [myTrainers, trainersList, trainerReviews]);
 
-  function getStudentCountForTrainer(trainer) {
-    if (!trainer) return 0;
-    return getTrainerStudentCount({
-      trainer,
-      students: portalStudentsRoster,
-      enrollments: portalEnrollmentsRoster,
-      trainerStudents,
-      courses,
-    });
-  }
-
   function canStudentReviewTrainer(trainer) {
     if (!trainer) return false;
     if (!trainer.id || String(trainer.id).startsWith("trainer-aaron-directory")) return false;
@@ -635,31 +624,65 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     });
   }
 
-  async function handleSubmitTrainerReview({ trainerId, studentId, studentName, rating, reviewText }) {
-    const matchedTrainer = trainersList.find((t) => t.id === trainerId);
-    const matchedCourses = courses.filter((c) => {
+  const visibleStudentTrainerReviews = useMemo(
+    () => trainerReviews.filter((r) => r.can_use_on_dashboard !== false),
+    [trainerReviews]
+  );
+
+  function hasReviewedTrainer(trainer) {
+    if (!trainer || !effectiveUser?.id) return false;
+    return trainerReviews.some(
+      (r) => r.student_id === effectiveUser.id && reviewMatchesTrainer(r, trainer)
+    );
+  }
+
+  function getStudentCourseLabelForTrainer(trainer) {
+    if (!trainer) return "";
+    const tName = (trainer.full_name || "").trim().toLowerCase();
+    const matched = courses.filter((c) => {
       if (!enrolledCourseIds.has(c.id)) return false;
-      const tName = (matchedTrainer?.full_name || "").trim().toLowerCase();
       const inst = (c.instructor || "").trim().toLowerCase();
       return (
-        c.trainer_id === trainerId ||
+        c.trainer_id === trainer.id ||
         (tName && inst && (inst.includes(tName) || tName.includes(inst)))
       );
     });
-    const courseLabel = matchedCourses.map((c) => c.name || c.code).filter(Boolean).join(", ");
+    return matched.map((c) => c.name || c.code).filter(Boolean).join(", ");
+  }
+
+  async function handleSubmitTrainerReview({ trainerId, studentId, studentName, designation = "", degree = "", courseName = "", rating, reviewText }) {
+    const matchedTrainer = trainersList.find((t) => t.id === trainerId);
+    const alreadyReviewed = trainerReviews.some(
+      (r) => r.student_id === studentId && reviewMatchesTrainer(r, matchedTrainer || { id: trainerId })
+    );
+    if (alreadyReviewed) {
+      throw new Error("You have already submitted a review for this trainer. Only one review is allowed.");
+    }
+
+    const defaultCourseLabel = getStudentCourseLabelForTrainer(matchedTrainer);
+    const courseLabel = String(courseName || "").trim() || defaultCourseLabel;
     const nowIso = new Date().toISOString();
+    const cleanName = String(studentName || "").trim() || activeStudent?.full_name || "Student";
+    const cleanDesignation = String(designation || "").trim();
+    const cleanDegree = String(degree || "").trim();
+    const cleanFeedback = String(reviewText || "").trim();
+    if (!cleanName || !cleanDesignation || !cleanDegree || !courseLabel || !cleanFeedback) {
+      throw new Error("All review fields (Name, Designation, Degree, Course, Rating, and Feedback) are required.");
+    }
     const basePayload = {
       trainer_id: trainerId,
       student_id: studentId,
-      student_name: studentName || activeStudent?.full_name || effectiveUser?.email || "Student",
+      student_name: cleanName,
       rating,
-      review_text: reviewText,
+      review_text: cleanFeedback,
       updated_at: nowIso,
     };
     const extendedPayload = {
       ...basePayload,
       trainer_name: matchedTrainer?.full_name || "",
       reviewer_email: activeStudent?.email || effectiveUser?.email || "",
+      designation: cleanDesignation,
+      degree: cleanDegree,
       course_name: courseLabel,
       reviewed_at: nowIso,
       can_use_on_dashboard: true,
@@ -667,25 +690,23 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       source: "portal",
     };
 
-    let { error: upsertErr } = await supabase
+    let { error: insertErr } = await supabase
       .from("trainer_reviews")
-      .upsert(extendedPayload, { onConflict: "trainer_id,student_id" });
+      .insert(extendedPayload);
 
     // Graceful fallback if only the base 20261205000001 columns exist
-    if (upsertErr && /column/i.test(upsertErr.message || "")) {
-      ({ error: upsertErr } = await supabase
+    if (insertErr && /column/i.test(insertErr.message || "")) {
+      ({ error: insertErr } = await supabase
         .from("trainer_reviews")
-        .upsert(basePayload, { onConflict: "trainer_id,student_id" }));
+        .insert(basePayload));
     }
-    if (upsertErr) throw upsertErr;
+    if (insertErr) {
+      if (insertErr.code === "23505" || /duplicate key/i.test(insertErr.message || "")) {
+        throw new Error("You have already submitted a review for this trainer. Only one review is allowed.");
+      }
+      throw insertErr;
+    }
     setNotice("Your rating and feedback have been saved and sent to your trainer's profile!");
-    await loadPortal(false);
-  }
-
-  async function handleDeleteTrainerReview(reviewId) {
-    const { error: delErr } = await supabase.from("trainer_reviews").delete().eq("id", reviewId);
-    if (delErr) throw delErr;
-    setNotice("Your review has been deleted.");
     await loadPortal(false);
   }
   const enrolledInternCourses = useMemo(
@@ -1475,6 +1496,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               {/* Instructor Question Paper / Reference File */}
               {(assignment.question_file_path || assignment.question_url) && (
                 <div
+                  className="student-question-box"
                   style={{
                     marginTop: "12px",
                     padding: "12px 14px",
@@ -1488,10 +1510,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     gap: "10px",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: "200px" }}>
+                  <div className="student-question-meta" style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 200px" }}>
                     <Paperclip size={15} style={{ color: "#4f46e5", flexShrink: 0 }} />
-                    <div>
-                      <strong style={{ display: "block", fontSize: "13px", color: "#312e81" }}>
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ display: "block", fontSize: "13px", color: "#312e81", overflowWrap: "anywhere" }}>
                         {assignment.question_file_name || "Assignment Question Document"}
                       </strong>
                       <small style={{ color: "#4338ca", fontSize: "11.5px" }}>
@@ -1499,7 +1521,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       </small>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <div className="student-question-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                     <button
                       type="button"
                       className="button primary compact"
@@ -1569,20 +1591,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     )}
                   </div>
 
-                  <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px" }}>
+                  <div className="student-submission-files" style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px", width: "100%" }}>
                     {submission.submission_link && (
                       <a
                         href={submission.submission_link}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="button compact"
-                        style={{ background: "#ffffff", borderColor: "#93c5fd", color: "#1d4ed8", display: "inline-flex", alignItems: "center", gap: "5px", textDecoration: "none" }}
+                        className="button compact student-submission-url-btn"
+                        style={{ background: "#ffffff", borderColor: "#93c5fd", color: "#1d4ed8", display: "inline-flex", alignItems: "center", gap: "5px", textDecoration: "none", maxWidth: "100%" }}
                       >
                         <ExternalLink size={13} /> Open Submitted URL ({String(submission.submission_link || "").slice(0, 32)}...)
                       </a>
                     )}
                     {submission.file_path && (
-                      <div style={{ display: "inline-flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                      <div className="student-submission-file-actions" style={{ display: "inline-flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                         <button
                           className="button compact"
                           type="button"
@@ -1621,7 +1643,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               )}
 
               {!closed && !submission?.graded_at && (
-                <div style={{ marginTop: "12px" }}>
+                <div className="student-submission-cta" style={{ marginTop: "12px" }}>
                   <button
                     className="button"
                     type="button"
@@ -1636,7 +1658,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               {/* Submission Form with File Upload OR URL Link */}
               {editing && (
                 <form
-                  className="portal-form"
+                  className="portal-form student-submission-form"
                   onSubmit={(event) => submitAssignment(event, assignment)}
                   style={{ marginTop: "14px", padding: "16px", background: "#f8fafc", borderRadius: "10px", border: "1px solid var(--line)" }}
                 >
@@ -1644,7 +1666,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     <span style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--ink)", display: "block", marginBottom: "6px" }}>
                       Submission Method (Choose one):
                     </span>
-                    <div style={{ display: "inline-flex", gap: "8px" }}>
+                    <div className="student-submission-methods" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                       <button
                         type="button"
                         className="button compact"
@@ -2358,7 +2380,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             )}
           </div>
 
-          <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
+          <div className="student-card-footer-actions" style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
             {(() => {
               const matchedTrainer =
                 trainersList.find(
@@ -2367,11 +2389,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     (course.instructor && t.full_name && t.full_name.toLowerCase().trim() === course.instructor.toLowerCase().trim())
                 ) || visiblePortalTrainers[0];
               if (!matchedTrainer) return null;
-              const cRevs = trainerReviews.filter((r) => reviewMatchesTrainer(r, matchedTrainer));
+              const cRevs = visibleStudentTrainerReviews.filter((r) => reviewMatchesTrainer(r, matchedTrainer));
               const cAvg = cRevs.length
                 ? (cRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / cRevs.length).toFixed(1)
                 : null;
-              const cStudCount = getStudentCountForTrainer(matchedTrainer);
               return (
                 <button
                   type="button"
@@ -2382,7 +2403,6 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   <Star size={13} fill={cAvg ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />{" "}
                   {matchedTrainer.full_name || "Trainer"}
                   {cAvg ? ` · ${cAvg}★` : ""}
-                  {cStudCount > 0 ? ` · ${cStudCount} Students` : ""}
                 </button>
               );
             })()}
@@ -2584,7 +2604,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       const isExpanded = expandedCourseSyllabus.has(course.id);
 
       return (
-        <article className="card interactive-course-card student-course-card" key={course.id} style={{ display: "flex", flexDirection: "column", gap: "14px", padding: "20px" }}>
+        <article className="card interactive-course-card student-course-card student-syllabus-card" key={course.id} style={{ display: "flex", flexDirection: "column", gap: "14px", padding: "20px" }}>
           <div className="course-card-top" style={{ marginBottom: 0 }}>
             <div className="course-badges-group">
               <span className="course-code-badge" style={{ fontWeight: 700 }}>{course.code}</span>
@@ -2713,6 +2733,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   return (
                   <div
                     key={mat.id}
+                    className="student-syllabus-doc-row"
                     style={{
                       display: "flex",
                       flexWrap: "wrap",
@@ -2725,10 +2746,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       borderRadius: "8px"
                     }}
                   >
-                    <div style={{ flex: 1, minWidth: "200px" }}>
-                      <strong style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "14px", color: "#166534" }}>
-                        <FileSpreadsheet size={15} />
-                        {mat.title}
+                    <div className="student-syllabus-doc-info" style={{ flex: "1 1 200px", minWidth: 0 }}>
+                      <strong style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "14px", color: "#166534", overflowWrap: "anywhere" }}>
+                        <FileSpreadsheet size={15} style={{ flexShrink: 0 }} />
+                        <span>{mat.title}</span>
                       </strong>
                       {mat.description && (
                         <p style={{ margin: "3px 0 0", fontSize: "12px", color: "#15803d", lineHeight: "1.4" }}>
@@ -2740,7 +2761,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       </small>
                     </div>
 
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                    <div className="student-syllabus-doc-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
                       <button
                         type="button"
                         className="button primary compact"
@@ -2828,7 +2849,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     return (
       <div className="course-sessions-container">
         {/* Header Filter Bar */}
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "16px" }}>
+        <div className="student-syllabus-toolbar" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "16px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <span className="badge blue" style={{ fontSize: "12.5px", padding: "6px 14px", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "6px" }}>
               <BookOpen size={14} /> My Registered Courses ({activeCourses.length})
@@ -2836,7 +2857,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           </div>
 
           {activeCourses.length > 1 && (
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div className="student-syllabus-filter" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", maxWidth: "100%" }}>
               <label htmlFor="syllabus-course-select" style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)" }}>Filter Course:</label>
               <select
                 id="syllabus-course-select"
@@ -3004,8 +3025,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   const dlRevoked = dlStatus === "revoked";
 
                   return (
-                    <div style={{ marginTop: "14px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
-                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                    <div className="student-note-actions-bar" style={{ marginTop: "14px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
+                      <div className="student-note-actions-left" style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
                         <button
                           type="button"
                           className="button primary compact"
@@ -3326,9 +3347,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <div className="page-heading">
         <div>
           <div className="eyebrow">{new Intl.DateTimeFormat("en", { weekday: "long", year: "numeric", month: "long", day: "numeric" }).format(new Date())}</div>
-          <h1>Welcome, {activeStudent?.full_name || effectiveUser?.email?.split("@")[0]} <Sparkles className="greeting-icon" size={19} /></h1>
+          <h1>Welcome, {activeStudent?.full_name || "Student"} <Sparkles className="greeting-icon" size={19} /></h1>
           <p>Your assignments, tests, and campus messages in one place.</p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
+          <div className="student-overview-chips" style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
             {activeStudent?.timing && (
               <div className="student-timing-chip" style={{ width: "fit-content" }}>
                 <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
@@ -3336,25 +3357,22 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             )}
             {visiblePortalTrainers.length > 0 && (() => {
               const primaryTrainer = visiblePortalTrainers[0];
-              const pRevs = trainerReviews.filter((r) => reviewMatchesTrainer(r, primaryTrainer));
+              const pRevs = visibleStudentTrainerReviews.filter((r) => reviewMatchesTrainer(r, primaryTrainer));
               const pAvg = pRevs.length
                 ? (pRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / pRevs.length).toFixed(1)
                 : "0.0";
-              const pStudents = getStudentCountForTrainer(primaryTrainer);
               return (
                 <button
                   type="button"
-                  className="student-timing-chip"
+                  className="student-timing-chip student-trainer-pill"
                   onClick={() => setViewingTrainerProfile(primaryTrainer)}
                   style={{ cursor: "pointer", background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe", gap: "6px" }}
-                  title="View your trainer's profile, student count, and ratings"
+                  title="View your trainer's profile and ratings"
                 >
                   <GraduationCap size={13} />
                   <span>
-                    Trainer: <strong>{primaryTrainer.full_name || primaryTrainer.email}</strong>
+                    Trainer: <strong>{primaryTrainer.full_name || "Instructor"}</strong>
                   </span>
-                  <span>·</span>
-                  <Users size={12} /> <strong>{pStudents}</strong> Students
                   <span>·</span>
                   <StarRow rating={Math.round(Number(pAvg))} size={12} />
                   <strong>{pAvg}★</strong>
@@ -3364,7 +3382,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             })()}
           </div>
         </div>
-        <button className="button" onClick={loadPortal}>Refresh data</button>
+        <button className="button student-refresh-btn" onClick={loadPortal}>Refresh data</button>
       </div>
 
       {!loading && enrolledCourseIds.size === 0 && (
@@ -3433,15 +3451,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       {/* Trainer Rating & Student Feedback Overview Card */}
       {visiblePortalTrainers.length > 0 && (() => {
         const primaryTrainer = visiblePortalTrainers[0];
-        const tRevs = sortReviewsNewestFirst(trainerReviews.filter((r) => reviewMatchesTrainer(r, primaryTrainer)));
+        const tRevs = sortReviewsNewestFirst(visibleStudentTrainerReviews.filter((r) => reviewMatchesTrainer(r, primaryTrainer)));
         const avg = tRevs.length
           ? (tRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / tRevs.length).toFixed(1)
           : "0.0";
-        const studentCount = getStudentCountForTrainer(primaryTrainer);
         const reviewAllowed = canStudentReviewTrainer(primaryTrainer);
+        const alreadyReviewedOverview = hasReviewedTrainer(primaryTrainer);
 
         return (
-          <section className="card panel" style={{ marginTop: "18px" }}>
+          <section className="card panel student-trainer-overview-card" style={{ marginTop: "18px" }}>
             <div className="panel-heading">
               <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
                 <span
@@ -3461,31 +3479,34 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 </span>
                 <div>
                   <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", margin: 0 }}>
-                    <span>Trainer: {primaryTrainer.full_name || primaryTrainer.email || "Instructor"}</span>
-                    <span className="badge blue" style={{ fontSize: "11px" }}>
-                      <Users size={11} /> {studentCount} Student{studentCount === 1 ? "" : "s"}
-                    </span>
+                    <span>Trainer: {primaryTrainer.full_name || "Instructor"}</span>
                     <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "5px" }}>
                       <StarRow rating={Math.round(Number(avg))} size={12} />
                       <span>{avg} / 5 ({tRevs.length} reviews)</span>
                     </span>
                   </h2>
                   <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
-                    {primaryTrainer.timing ? `Shift: ${primaryTrainer.timing} · ` : ""}
-                    {reviewAllowed
+                    {alreadyReviewedOverview
+                      ? "Your one-time review has been submitted. Thank you for your feedback!"
+                      : reviewAllowed
                       ? "Admin has enabled rating & feedback — share your review for this trainer!"
                       : "Admin enables rating & feedback access when ready"}
                   </p>
                 </div>
               </div>
 
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <div className="student-trainer-overview-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className="button primary compact"
                   onClick={() => setViewingTrainerProfile(primaryTrainer)}
                 >
-                  <Star size={13} /> {reviewAllowed ? "Rate & View Reviews" : `View All ${tRevs.length} Reviews`}
+                  <Star size={13} />{" "}
+                  {alreadyReviewedOverview
+                    ? `View All ${tRevs.length} Reviews`
+                    : reviewAllowed
+                    ? "Rate & View Reviews"
+                    : `View All ${tRevs.length} Reviews`}
                 </button>
                 <button type="button" className="text-link" onClick={() => navigate("My Trainer")}>
                   My Trainer <ArrowRight size={13} />
@@ -3495,7 +3516,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
             {tRevs.length > 0 && (
               <>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "10px", marginTop: "10px" }}>
+                <div className="student-reviews-grid" style={{ marginTop: "10px" }}>
                   {(showAllOverviewReviews ? tRevs : tRevs.slice(0, 6)).map((rev) => {
                     const meta = formatReviewerMeta(rev);
                     const revDate = getReviewTimestamp(rev);
@@ -3570,13 +3591,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     return (
       <section className="portal-list" style={{ gap: "18px" }}>
         {visiblePortalTrainers.map((trainer) => {
-          const tReviews = sortReviewsNewestFirst(trainerReviews.filter((r) => reviewMatchesTrainer(r, trainer)));
+          const tReviews = sortReviewsNewestFirst(visibleStudentTrainerReviews.filter((r) => reviewMatchesTrainer(r, trainer)));
           const avg = tReviews.length
             ? (tReviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tReviews.length).toFixed(1)
             : "0.0";
-          const studentCount = getStudentCountForTrainer(trainer);
           const reviewAllowed = canStudentReviewTrainer(trainer);
-          const myRev = tReviews.find((r) => effectiveUser?.id && r.student_id === effectiveUser.id);
+          const myAnyRev = trainerReviews.find(
+            (r) => effectiveUser?.id && r.student_id === effectiveUser.id && reviewMatchesTrainer(r, trainer)
+          );
+          const myRev = myAnyRev && myAnyRev.can_use_on_dashboard !== false ? myAnyRev : null;
           const tCourses = courses.filter(
             (c) =>
               enrolledCourseIds.has(c.id) &&
@@ -3585,8 +3608,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           );
 
           return (
-            <article className="card" key={trainer.id || trainer.full_name} style={{ padding: "22px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "14px" }}>
+            <article className="card student-trainer-card" key={trainer.id || trainer.full_name} style={{ padding: "22px" }}>
+              <div className="student-trainer-card-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "14px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "14px", minWidth: 0 }}>
                   <span
                     style={{
@@ -3602,7 +3625,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       flexShrink: 0,
                     }}
                   >
-                    {(trainer.full_name || trainer.email || "TR").slice(0, 2).toUpperCase()}
+                    {(trainer.full_name || "TR").slice(0, 2).toUpperCase()}
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -3610,9 +3633,6 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         {trainer.full_name || "Instructor"}
                       </strong>
                       <span className="badge blue">Trainer / Instructor</span>
-                      <span className="badge blue" style={{ background: "#eff6ff", color: "#1d4ed8", border: "1px solid #bfdbfe" }}>
-                        <Users size={11} /> {studentCount} Student{studentCount === 1 ? "" : "s"}
-                      </span>
                       {reviewAllowed ? (
                         <span className="badge green" style={{ fontSize: "11px" }}>
                           <CheckCircle2 size={11} /> Rating &amp; Feedback Enabled by Admin
@@ -3622,9 +3642,6 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           <Lock size={11} /> Waiting for Admin Permission to Rate
                         </span>
                       )}
-                    </div>
-                    <div style={{ fontSize: "13px", color: "var(--muted)", marginTop: "3px" }}>
-                      {trainer.email ? `${trainer.email} ` : ""}{trainer.timing ? `${trainer.email ? "· " : ""}Shift: ${trainer.timing}` : ""}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
                       <StarRow rating={Math.round(Number(avg))} size={15} />
@@ -3638,12 +3655,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
                 <button
                   type="button"
-                  className="button primary"
+                  className="button primary student-trainer-cta"
                   onClick={() => setViewingTrainerProfile(trainer)}
                 >
                   <Star size={14} />{" "}
-                  {myRev
-                    ? "View Profile & Edit Review"
+                  {myAnyRev
+                    ? `View Profile & Reviews (${tReviews.length})`
                     : reviewAllowed
                     ? "View Profile & Share Review"
                     : `View Profile & Reviews (${tReviews.length})`}
@@ -3671,16 +3688,44 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     border: "1px solid #bfdbfe",
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                    <strong style={{ fontSize: "12.5px", color: "#1d4ed8" }}>Your Submitted Rating &amp; Feedback</strong>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                    <div>
+                      <strong style={{ fontSize: "12.5px", color: "#1d4ed8", display: "block" }}>Your Submitted Rating &amp; Feedback</strong>
+                      {(myRev.student_name || myRev.designation) && (
+                        <small style={{ fontSize: "11.5px", color: "var(--muted)" }}>
+                          {myRev.student_name || activeStudent?.full_name}
+                          {myRev.designation ? ` · ${myRev.designation}` : ""}
+                        </small>
+                      )}
+                    </div>
                     <StarRow rating={myRev.rating} size={13} />
                   </div>
                   <p style={{ margin: "6px 0 0", fontSize: "13px", color: "var(--ink)" }}>{myRev.review_text}</p>
                 </div>
               ) : null}
 
-              {/* Inline Rating & Feedback Form when Admin Allows It */}
-              {reviewsTableMissing ? (
+              {/* Inline Rating & Feedback Form when Admin Allows It (One-Time Only) */}
+              {myAnyRev ? (
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "12px 14px",
+                    borderRadius: "8px",
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    fontSize: "12.5px",
+                    color: "#166534",
+                  }}
+                >
+                  <CheckCircle2 size={15} style={{ color: "#16a34a", flexShrink: 0 }} />
+                  <span>
+                    <strong>Review Submitted:</strong> Only one review per trainer is allowed. Thank you for rating {trainer.full_name || "your trainer"}!
+                  </span>
+                </div>
+              ) : reviewsTableMissing ? (
                 <div
                   className="portal-alert"
                   style={{
@@ -3695,25 +3740,40 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   </span>
                 </div>
               ) : reviewAllowed ? (() => {
+                const defaultCourseStr = getStudentCourseLabelForTrainer(trainer);
                 const draft = inlineReviewDrafts[trainer.id] ?? {
+                  studentName: myRev?.student_name || activeStudent?.full_name || "",
+                  designation: myRev?.designation || "",
+                  degree: myRev?.degree || "",
+                  courseName: myRev?.course_name || defaultCourseStr,
                   rating: myRev?.rating || 5,
                   hoverRating: 0,
                   reviewText: myRev?.review_text || "",
                 };
                 const isSavingInline = inlineReviewSavingId === trainer.id;
+                const cleanNameVal = String(draft.studentName ?? myRev?.student_name ?? activeStudent?.full_name ?? "").trim();
+                const cleanDesigVal = String(draft.designation ?? myRev?.designation ?? "").trim();
+                const cleanDegreeVal = String(draft.degree ?? myRev?.degree ?? "").trim();
+                const cleanCourseVal = String(draft.courseName ?? myRev?.course_name ?? defaultCourseStr).trim();
                 return (
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
                       const text = String(draft.reviewText || "").trim();
-                      if (!text) return;
+                      if (!cleanNameVal || !cleanDesigVal || !cleanDegreeVal || !cleanCourseVal || !text) {
+                        setError("Please fill in Name, Designation, Degree / Qualification, Course, Rating, and Review Feedback.");
+                        return;
+                      }
                       setInlineReviewSavingId(trainer.id);
                       setError("");
                       try {
                         await handleSubmitTrainerReview({
                           trainerId: trainer.id,
                           studentId: effectiveUser?.id,
-                          studentName: activeStudent?.full_name || effectiveUser?.email,
+                          studentName: cleanNameVal,
+                          designation: cleanDesigVal,
+                          degree: cleanDegreeVal,
+                          courseName: cleanCourseVal,
                           rating: Number(draft.rating) || 5,
                           reviewText: text,
                         });
@@ -3731,11 +3791,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       border: "1px solid #c7d2fe",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "10px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
                       <div>
                         <strong style={{ fontSize: "14px", color: "#312e81", display: "flex", alignItems: "center", gap: "6px" }}>
                           <Star size={15} fill="#f59e0b" style={{ color: "#f59e0b" }} />
-                          {myRev ? "Update Your Rating & Feedback" : "Send Rating & Feedback to Your Trainer"}
+                          Send Rating &amp; Feedback to Your Trainer
                         </strong>
                         <small style={{ fontSize: "12px", color: "#4338ca" }}>
                           Your administrator enabled rating access. Share how {trainer.full_name || "your trainer"} helped you learn.
@@ -3764,36 +3824,134 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       </div>
                     </div>
 
-                    <textarea
-                      rows={3}
-                      maxLength={600}
-                      required
-                      placeholder={`Write your feedback for ${trainer.full_name || "your trainer"}...`}
-                      value={draft.reviewText}
-                      onChange={(e) =>
-                        setInlineReviewDrafts((prev) => ({
-                          ...prev,
-                          [trainer.id]: { ...draft, reviewText: e.target.value },
-                        }))
-                      }
-                      style={{
-                        width: "100%",
-                        padding: "10px 12px",
-                        borderRadius: "8px",
-                        border: "1px solid #c7d2fe",
-                        background: "#ffffff",
-                        fontSize: "13px",
-                        resize: "vertical",
-                      }}
-                    />
+                    <div className="form-grid-2" style={{ marginBottom: "10px" }}>
+                      <label className="form-field" style={{ margin: 0 }}>
+                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Student / Reviewer Name *</span>
+                        <input
+                          type="text"
+                          required
+                          maxLength={120}
+                          placeholder="Enter your full name"
+                          value={draft.studentName ?? ""}
+                          onChange={(e) =>
+                            setInlineReviewDrafts((prev) => ({
+                              ...prev,
+                              [trainer.id]: { ...draft, studentName: e.target.value },
+                            }))
+                          }
+                          style={{
+                            padding: "8px 11px",
+                            borderRadius: "8px",
+                            border: "1px solid #c7d2fe",
+                            background: "#ffffff",
+                            fontSize: "13px",
+                          }}
+                        />
+                      </label>
+                      <label className="form-field" style={{ margin: 0 }}>
+                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Designation *</span>
+                        <input
+                          type="text"
+                          required
+                          maxLength={120}
+                          placeholder="e.g. College Student, Software Developer, Intern"
+                          value={draft.designation ?? ""}
+                          onChange={(e) =>
+                            setInlineReviewDrafts((prev) => ({
+                              ...prev,
+                              [trainer.id]: { ...draft, designation: e.target.value },
+                            }))
+                          }
+                          style={{
+                            padding: "8px 11px",
+                            borderRadius: "8px",
+                            border: "1px solid #c7d2fe",
+                            background: "#ffffff",
+                            fontSize: "13px",
+                          }}
+                        />
+                      </label>
+                      <label className="form-field" style={{ margin: 0 }}>
+                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Degree / Qualification *</span>
+                        <input
+                          type="text"
+                          required
+                          maxLength={80}
+                          placeholder="e.g. B.E., MBA"
+                          value={draft.degree ?? ""}
+                          onChange={(e) =>
+                            setInlineReviewDrafts((prev) => ({
+                              ...prev,
+                              [trainer.id]: { ...draft, degree: e.target.value },
+                            }))
+                          }
+                          style={{
+                            padding: "8px 11px",
+                            borderRadius: "8px",
+                            border: "1px solid #c7d2fe",
+                            background: "#ffffff",
+                            fontSize: "13px",
+                          }}
+                        />
+                      </label>
+                      <label className="form-field" style={{ margin: 0 }}>
+                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Course *</span>
+                        <input
+                          type="text"
+                          required
+                          maxLength={120}
+                          placeholder="e.g. DATA ANALYST, SAP ABAP, Python"
+                          value={draft.courseName ?? ""}
+                          onChange={(e) =>
+                            setInlineReviewDrafts((prev) => ({
+                              ...prev,
+                              [trainer.id]: { ...draft, courseName: e.target.value },
+                            }))
+                          }
+                          style={{
+                            padding: "8px 11px",
+                            borderRadius: "8px",
+                            border: "1px solid #c7d2fe",
+                            background: "#ffffff",
+                            fontSize: "13px",
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81", marginBottom: "4px" }}>Review Feedback *</span>
+                      <textarea
+                        rows={3}
+                        maxLength={600}
+                        required
+                        placeholder={`Write your feedback for ${trainer.full_name || "your trainer"}...`}
+                        value={draft.reviewText}
+                        onChange={(e) =>
+                          setInlineReviewDrafts((prev) => ({
+                            ...prev,
+                            [trainer.id]: { ...draft, reviewText: e.target.value },
+                          }))
+                        }
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #c7d2fe",
+                          background: "#ffffff",
+                          fontSize: "13px",
+                          resize: "vertical",
+                        }}
+                      />
+                    </label>
 
                     <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "10px" }}>
                       <button
                         type="submit"
                         className="button primary compact"
-                        disabled={isSavingInline || !String(draft.reviewText || "").trim()}
+                        disabled={isSavingInline || !cleanNameVal || !cleanDesigVal || !cleanDegreeVal || !cleanCourseVal || !String(draft.reviewText || "").trim()}
                       >
-                        <Send size={13} /> {isSavingInline ? "Sending…" : myRev ? "Update Rating & Feedback" : "Send Rating & Feedback"}
+                        <Send size={13} /> {isSavingInline ? "Sending…" : "Send Rating & Feedback"}
                       </button>
                     </div>
                   </form>
@@ -3830,7 +3988,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       Open in Modal
                     </button>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+                  <div className="student-reviews-grid">
                     {tReviews.map((rev) => {
                       const meta = formatReviewerMeta(rev);
                       const revDate = getReviewTimestamp(rev);
@@ -3930,6 +4088,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   (course.instructor && t.full_name && t.full_name.toLowerCase().trim() === course.instructor.toLowerCase().trim())
               ) || visiblePortalTrainers[0];
             const canRate = matchedTrainer ? canStudentReviewTrainer(matchedTrainer) : false;
+            const alreadyReviewedIntern = matchedTrainer ? hasReviewedTrainer(matchedTrainer) : false;
 
             return (
               <article className="card interactive-course-card student-course-card" key={course.id}>
@@ -3959,10 +4118,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     <span className="course-meta-chip"><MapPin size={13} /> {course.room}</span>
                   )}
                 </div>
-                <div style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                <div className="student-card-footer-actions" style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
                   {matchedTrainer && (
                     <button type="button" className="button compact" onClick={() => setViewingTrainerProfile(matchedTrainer)}>
-                      <Star size={13} style={{ color: "#f59e0b" }} /> {canRate ? "Rate Mentor" : `Mentor: ${matchedTrainer.full_name || "Trainer"}`}
+                      <Star size={13} style={{ color: "#f59e0b" }} /> {canRate && !alreadyReviewedIntern ? "Rate Mentor" : `Mentor: ${matchedTrainer.full_name || "Trainer"}`}
                     </button>
                   )}
                   {isLabEligibleCourse(course) && (
@@ -4046,7 +4205,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               <div className="portal-empty compact"><FileText size={18} /><span>No internship tasks assigned yet.</span></div>
             )}
             {internMaterials.filter((m) => internIds.has(m.course_id)).length > 0 && (
-              <div style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div className="student-intern-drive-bar" style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                 <span style={{ fontSize: "12.5px", color: "var(--muted)" }}>
                   {internMaterials.filter((m) => internIds.has(m.course_id)).length} internship document(s) in Drive
                 </span>
@@ -4092,7 +4251,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <div className="profile">
         <span className="profile-avatar">{(activeStudent?.full_name || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "ST"}</span>
         <span className="profile-copy">
-          <strong>{activeStudent?.full_name || effectiveUser?.email}</strong>
+          <strong>{activeStudent?.full_name || "Student"}</strong>
           <small>{activeStudent?.timing ? `Timing: ${activeStudent.timing}` : (isAdminPreview ? "Student (Preview)" : "Student")}</small>
         </span>
       </div>
@@ -4170,7 +4329,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <span className="top-avatar" title={effectiveUser?.email}>
+          <span className="top-avatar" title={activeStudent?.full_name || "Student"}>
             {(activeStudent?.full_name || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "ST"}
           </span>
           {isAdminPreview && (
@@ -4238,6 +4397,32 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </button>
           </div>
         </aside>
+      )}
+
+      {activeTestMode !== "exam" && (
+        <nav className="student-mobile-quicknav" aria-label="Quick section navigation">
+          {visibleStudentNav.map((item) => {
+            const badgeCount =
+              item.label === "Messages"
+                ? unreadConversations
+                : item.label === "Updates"
+                ? notifications.filter((n) => !n.read_at).length
+                : 0;
+            return (
+              <button
+                key={`mobile-pill-${item.label}`}
+                type="button"
+                className={`student-quicknav-pill ${activeView === item.label ? "active" : ""}`}
+                onClick={() => navigate(item.label)}
+                aria-current={activeView === item.label ? "page" : undefined}
+              >
+                <item.icon size={14} />
+                <span>{item.label}</span>
+                {badgeCount > 0 && <span className="student-quicknav-badge">{badgeCount}</span>}
+              </button>
+            );
+          })}
+        </nav>
       )}
 
       <div className="content">
@@ -4320,17 +4505,19 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <TrainerProfileReviewsModal
         trainer={viewingTrainerProfile}
         courses={courses}
-        reviews={trainerReviews}
-        studentCount={getStudentCountForTrainer(viewingTrainerProfile)}
+        reviews={visibleStudentTrainerReviews}
+        studentCount={null}
         currentStudentId={effectiveUser?.id}
-        currentStudentName={activeStudent?.full_name || effectiveUser?.email}
-        canReview={canStudentReviewTrainer(viewingTrainerProfile)}
+        currentStudentName={activeStudent?.full_name || ""}
+        defaultCourseName={getStudentCourseLabelForTrainer(viewingTrainerProfile)}
+        canReview={!hasReviewedTrainer(viewingTrainerProfile) && canStudentReviewTrainer(viewingTrainerProfile)}
+        oneTimeSubmitted={hasReviewedTrainer(viewingTrainerProfile)}
         reviewLockedReason={
           "Your administrator must allow trainer rating & feedback for this student (or course) before submitting."
         }
         onSubmitReview={handleSubmitTrainerReview}
-        onDeleteReview={handleDeleteTrainerReview}
         reviewsTableMissing={reviewsTableMissing}
+        hideTrainerContact={true}
         onClose={() => setViewingTrainerProfile(null)}
       />
     )}

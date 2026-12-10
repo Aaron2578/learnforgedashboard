@@ -228,6 +228,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
   // Syllabus Tab State
   const [showSyllabusModal, setShowSyllabusModal] = useState(false);
+  const [syllabusCourseFilter, setSyllabusCourseFilter] = useState("all");
   const [syllabusCourseId, setSyllabusCourseId] = useState("");
   const [syllabusTitle, setSyllabusTitle] = useState("");
   const [syllabusDriveUrl, setSyllabusDriveUrl] = useState("");
@@ -308,7 +309,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         supabase.from("courses").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("profiles").select("*").eq("role", "student").eq("is_approved", true).order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
         supabase.from("trainer_students").select("trainer_id, student_id").then((r) => r.error ? { data: [] } : r),
-        supabase.from("profiles").select("id, email, full_name, timing").eq("role", "trainer").order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
+        supabase.from("profiles").select("id, email, full_name, timing, is_approved").eq("role", "trainer").order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
         supabase.from("course_enrollments").select("course_id, student_id").then((r) => r.error ? { data: [] } : r),
         supabase.from("student_notes").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("course_materials").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
@@ -454,21 +455,32 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     setBusy(true);
     setError("");
     try {
-      const allowedKeys = ["full_name", "timing", "is_approved"];
+      const allowedKeys = isAdminPreview ? ["full_name", "timing", "is_approved"] : ["full_name", "timing"];
       const cleanUpdates = {};
       for (const k of allowedKeys) {
         if (k in updates) cleanUpdates[k] = updates[k];
       }
       const { error: updateErr } = await supabase.from("profiles").update(cleanUpdates).eq("id", trainerId);
-      if (updateErr) throw updateErr;
+      if (updateErr) {
+        if (!isAdminPreview) {
+          const { error: rpcErr } = await supabase.rpc("update_own_trainer_profile", {
+            p_full_name: cleanUpdates.full_name || "",
+            p_timing: cleanUpdates.timing || "",
+          });
+          if (rpcErr) throw rpcErr;
+        } else {
+          throw updateErr;
+        }
+      }
+      setTrainersList((prev) =>
+        prev.map((t) => (t.id === trainerId ? { ...t, ...cleanUpdates } : t))
+      );
       setEditingMyProfile(false);
       setToast("Trainer profile updated successfully!");
-      if (profile && profile.id === trainerId) {
-        Object.assign(profile, cleanUpdates);
-      }
       await loadTrainerData(false);
     } catch (err) {
       setError("Failed to update profile: " + (err.message || "Unknown error"));
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -481,18 +493,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   const activeTrainerId = isAdminPreview ? (selectedTrainerId || trainersList[0]?.id || user?.id) : (user?.id || profile?.id);
 
   const activeTrainer = useMemo(() => {
+    const listMatch = trainersList.find((t) => t.id === activeTrainerId) || null;
     if (isAdminPreview) {
-      return (
-        trainersList.find((t) => t.id === activeTrainerId) ||
-        (trainersList.length > 0 ? trainersList[0] : null)
-      );
+      return listMatch || (trainersList.length > 0 ? trainersList[0] : null);
     }
-    return (
-      (profile && profile.id === activeTrainerId ? profile : null) ||
-      trainersList.find((t) => t.id === activeTrainerId) ||
-      profile ||
-      (user ? { id: user.id, email: user.email, full_name: user.user_metadata?.full_name } : null)
-    );
+    const baseProfile = (profile && profile.id === activeTrainerId ? profile : null) || profile;
+    if (baseProfile || listMatch) {
+      return { ...(baseProfile || {}), ...(listMatch || {}) };
+    }
+    return user ? { id: user.id, email: user.email, full_name: user.user_metadata?.full_name } : null;
   }, [isAdminPreview, trainersList, activeTrainerId, profile, user]);
 
   // Courses strictly taught by this trainer
@@ -573,7 +582,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     if (syllabusCourseId && !myTrainerCourseIds.has(syllabusCourseId)) {
       setSyllabusCourseId(myTrainerCourses[0]?.id || "");
     }
-  }, [syllabusCourseId, myTrainerCourseIds, myTrainerCourses]);
+    if (syllabusCourseFilter !== "all" && !myTrainerCourseIds.has(syllabusCourseFilter)) {
+      setSyllabusCourseFilter("all");
+    }
+  }, [syllabusCourseId, syllabusCourseFilter, myTrainerCourseIds, myTrainerCourses]);
 
   useEffect(() => {
     if (matCourseId && !myTrainerCourseIds.has(matCourseId)) {
@@ -1951,7 +1963,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       <div className="trainer-overview-view">
         {/* Welcome Banner */}
         <section
-          className="card"
+          className="card trainer-hero-banner"
           style={{
             background: "linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4338ca 100%)",
             color: "#ffffff",
@@ -1961,20 +1973,20 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             boxShadow: "0 10px 25px -5px rgba(49, 46, 129, 0.25)",
           }}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
-            <div>
+          <div className="trainer-hero-inner" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
+            <div style={{ minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#a5b4fc", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
                 <Sparkles size={16} /> LearnForge Trainer Workspace
               </div>
               <h1 style={{ fontSize: "24px", fontWeight: 800, margin: "0 0 6px", color: "#ffffff" }}>
-                Welcome back, {(isAdminPreview ? activeTrainer?.full_name : profile?.full_name) || "Trainer"}!
+                Welcome back, {activeTrainer?.full_name || "Trainer"}!
               </h1>
               <p style={{ margin: 0, color: "#c7d2fe", fontSize: "14px", maxWidth: "600px" }}>
                 Manage attendance check-ins, create coursework assignments, post learning notes, and monitor student evaluations in real time.
               </p>
             </div>
 
-            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+            <div className="trainer-hero-actions" style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
               <button
                 className="button primary"
                 style={{ background: "#ffffff", color: "#312e81", fontWeight: 700 }}
@@ -2029,8 +2041,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Class Attendance</span>
               <span className="metric-icon green"><CalendarCheck size={17} /></span>
             </div>
-            <strong>{overallAttRate}%</strong>
-            <small>{todayAttendanceCount} check-in{todayAttendanceCount === 1 ? "" : "s"} today</small>
+            <div className="metric-value">{overallAttRate}%</div>
+            <div className="metric-foot">{todayAttendanceCount} check-in{todayAttendanceCount === 1 ? "" : "s"} today</div>
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Assignments")}>
@@ -2038,8 +2050,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Active Assignments</span>
               <span className="metric-icon blue"><BookOpen size={17} /></span>
             </div>
-            <strong>{activeAssignments.length}</strong>
-            <small>{pendingGrading.length} pending review</small>
+            <div className="metric-value">{activeAssignments.length}</div>
+            <div className="metric-foot">{pendingGrading.length} pending review</div>
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Tests")}>
@@ -2047,8 +2059,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Tests &amp; Evaluations</span>
               <span className="metric-icon purple"><ClipboardList size={17} /></span>
             </div>
-            <strong>{myTrainerAssessments.length}</strong>
-            <small>{myAttempts.length} completed attempts</small>
+            <div className="metric-value">{myTrainerAssessments.length}</div>
+            <div className="metric-foot">{myAttempts.length} completed attempts</div>
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Students")}>
@@ -2056,8 +2068,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Assigned Students</span>
               <span className="metric-icon green"><Users size={17} /></span>
             </div>
-            <strong>{myAssignedStudents.length}</strong>
-            <small>{myAssignedStudents.length === 1 ? "1 active mentee" : `${myAssignedStudents.length} active mentees`}</small>
+            <div className="metric-value">{myAssignedStudents.length}</div>
+            <div className="metric-foot">{myAssignedStudents.length === 1 ? "1 active mentee" : `${myAssignedStudents.length} active mentees`}</div>
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Notes")}>
@@ -2065,50 +2077,90 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Course Notes</span>
               <span className="metric-icon amber"><FileText size={17} /></span>
             </div>
-            <strong>{myTasks.length}</strong>
-            <small>{myTasks.filter((t) => t.drive_url).length} with Google Drive links</small>
+            <div className="metric-value">{myTasks.length}</div>
+            <div className="metric-foot">{myTasks.filter((t) => t.drive_url).length} with Google Drive links</div>
           </article>
         </section>
 
         {/* Courses & Quick Actions Grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "20px" }}>
-          <article className="card panel">
-            <div className="panel-heading">
+        <div className="trainer-overview-split">
+          <article className="card panel trainer-active-courses-panel">
+            <div className="panel-heading" style={{ marginBottom: "14px" }}>
               <div>
                 <h2>Active Courses &amp; Subjects</h2>
-                <p>Curriculums and student enrollment counts</p>
+                <p>Curriculums, syllabus readiness, and student counts</p>
               </div>
-              <button className="button compact" type="button" onClick={() => setActiveTab("Syllabus")}>
+              <button
+                className="button compact"
+                type="button"
+                onClick={() => {
+                  setSyllabusCourseFilter("all");
+                  setActiveTab("Syllabus");
+                }}
+              >
                 View Syllabi
               </button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div className="trainer-course-list">
               {myTrainerCourses.map((course) => {
                 const enrolledCount = enrollments.filter((e) => e.course_id === course.id && myAssignedStudentIds.has(e.student_id)).length;
+                const courseSyllabiCount = materials.filter(
+                  (m) => m.category === "Syllabus" && m.course_id === course.id
+                ).length;
+
                 return (
                   <div
                     key={course.id}
-                    style={{
-                      padding: "12px 14px",
-                      background: "#f8fafc",
-                      borderRadius: "8px",
-                      border: "1px solid var(--line)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
+                    className="trainer-course-row"
+                    onClick={() => {
+                      setSyllabusCourseFilter(course.id);
+                      setSyllabusCourseId(course.id);
+                      setActiveTab("Syllabus");
                     }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSyllabusCourseFilter(course.id);
+                        setSyllabusCourseId(course.id);
+                        setActiveTab("Syllabus");
+                      }
+                    }}
+                    title={`Open syllabus for ${course.name}`}
                   >
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <div className="trainer-course-row-top">
+                      <div className="trainer-course-badges">
                         <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>
-                        <strong style={{ fontSize: "14px", color: "var(--ink)" }}>{course.name}</strong>
+                        {course.department && (
+                          <span className="course-dept-badge" style={{ fontSize: "10.5px" }}>{course.department}</span>
+                        )}
                       </div>
-                      <small style={{ color: "var(--muted)", display: "block", marginTop: "3px" }}>
-                        {course.schedule || "Regular schedule"} · Room {course.room || "TBD"}
-                      </small>
+                      <div className="trainer-course-status-badges">
+                        <span className={`trainer-syllabus-status-pill ${courseSyllabiCount > 0 ? "ready" : "missing"}`}>
+                          <BookOpen size={11} />
+                          <span>{courseSyllabiCount > 0 ? `${courseSyllabiCount} Syllabus` : "Needs Syllabus"}</span>
+                        </span>
+                        <span className="badge blue trainer-course-count-badge">
+                          <Users size={11} /> {enrolledCount} Student{enrolledCount === 1 ? "" : "s"}
+                        </span>
+                      </div>
                     </div>
-                    <span className="badge blue">{enrolledCount} Students</span>
+
+                    <div className="trainer-course-row-body">
+                      <strong className="trainer-course-row-title">{course.name}</strong>
+                      <span className="trainer-course-open-hint">Open Syllabus →</span>
+                    </div>
+
+                    <div className="trainer-course-row-meta">
+                      <span className="course-meta-chip">
+                        <Clock3 size={12} /> {course.schedule || "Regular schedule"}
+                      </span>
+                      <span className="course-meta-chip">
+                        <MapPin size={12} /> {course.room ? `Room ${course.room}` : "Room TBD"}
+                      </span>
+                    </div>
                   </div>
                 );
               })}
@@ -2117,14 +2169,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </article>
 
           <article className="card panel">
-            <div className="panel-heading">
+            <div className="panel-heading" style={{ marginBottom: "14px" }}>
               <div>
                 <h2>Quick Trainer Actions</h2>
                 <p>Common actions at a single tap</p>
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+            <div className="trainer-quick-actions-grid">
               <button
                 className="card"
                 type="button"
@@ -2224,12 +2276,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         {/* Trainer Profile & Student Reviews Panel */}
         <section className="card panel" style={{ marginTop: "24px" }}>
-          <div className="panel-heading">
+          <div className="panel-heading" style={{ marginBottom: "14px" }}>
             <div>
               <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span>My Profile &amp; Student Reviews</span>
                 <span className="badge blue" style={{ fontSize: "11px" }}>
                   <Users size={12} /> {myTrainerStudentCount} Student{myTrainerStudentCount === 1 ? "" : "s"}
+                </span>
+                <span className="badge gray" style={{ fontSize: "11px" }}>
+                  <BookOpen size={12} /> {myTrainerCourses.length} Course{myTrainerCourses.length === 1 ? "" : "s"}
                 </span>
                 {myTrainerReviews.length > 0 && (
                   <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "6px" }}>
@@ -2239,11 +2294,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 )}
               </h2>
               <p>
-                {(isAdminPreview ? activeTrainer?.full_name : profile?.full_name) || "Instructor"} ·{" "}
-                {(isAdminPreview ? activeTrainer?.timing : profile?.timing) || "Full Time (09:30 AM - 06:30 PM)"}
+                {activeTrainer?.full_name || "Instructor"}
+                {activeTrainer?.email ? ` · ${activeTrainer.email}` : ""} ·{" "}
+                {activeTrainer?.timing || "Full Time (09:30 AM - 06:30 PM)"}
               </p>
             </div>
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <div className="trainer-profile-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <button className="button compact" type="button" onClick={() => setViewingMyProfileModal(true)}>
                 <Star size={13} style={{ color: "#f59e0b" }} /> Full Profile &amp; Reviews
               </button>
@@ -2254,7 +2310,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           {myTrainerReviews.length > 0 ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+            <div className="trainer-reviews-grid">
               {myTrainerReviews.map((rev) => {
                 const reviewerMeta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
@@ -2278,11 +2334,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       </div>
                       <StarRow rating={rev.rating} size={13} />
                     </div>
-                    {rev.course_name && (
-                      <div style={{ marginTop: "6px" }}>
-                        <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                          {rev.course_name}
-                        </span>
+                    {(rev.course_name || rev.can_use_on_dashboard === false) && (
+                      <div style={{ marginTop: "6px", display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        {rev.course_name && (
+                          <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            {rev.course_name}
+                          </span>
+                        )}
+                        {rev.can_use_on_dashboard === false && (
+                          <span className="badge gray" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            Hidden from Student Portal
+                          </span>
+                        )}
                       </div>
                     )}
                     {rev.review_text && (
@@ -2332,6 +2395,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 return (
                   <div
                     key={sub.id}
+                    className="trainer-submission-item"
                     style={{
                       padding: "12px 16px",
                       background: "#f8fafc",
@@ -2344,12 +2408,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       gap: "10px",
                     }}
                   >
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                      <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                         <span className="badge green" style={{ fontSize: "11px", fontWeight: 700 }}>
                           {sub.submission_type || "File"}
                         </span>
-                        <strong style={{ fontSize: "14px", color: "var(--ink)" }}>
+                        <strong style={{ fontSize: "14px", color: "var(--ink)", overflowWrap: "anywhere" }}>
                           {assignment?.title || "Coursework Assignment"}
                         </strong>
                       </div>
@@ -2358,7 +2422,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       </small>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <div className="trainer-submission-actions" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       {isGraded ? (
                         <span className="badge purple" style={{ fontWeight: 700 }}>
                           Score: {sub.grade} / {assignment?.total_marks || 100}
@@ -2435,102 +2499,110 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "14px" }}>
+          <div className="trainer-overview-students-grid">
             {myAssignedStudents.map((student) => {
               const studentCourses = enrollments
                 .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
                 .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
 
-              const todayAtt = attendanceRecords.find(
-                (r) => r.student_id === student.id && r.attendance_date === todayStr
-              );
+              const studentAtt = attendanceRecords.filter((r) => r.student_id === student.id);
+              const totalPresent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "present").length;
+              const totalAbsent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
+              const todayAtt = studentAtt.find((r) => r.attendance_date === todayStr);
+              const todayStatus = todayAtt ? normalizeAttendanceStatus(todayAtt) : "unmarked";
+
+              const statusMeta =
+                todayStatus === "present"
+                  ? { label: "Present", cardClass: "is-present", badgeClass: "trainer-status-pill present" }
+                  : todayStatus === "absent"
+                  ? { label: "Absent", cardClass: "is-absent", badgeClass: "trainer-status-pill absent" }
+                  : todayStatus === "late"
+                  ? { label: "Late", cardClass: "is-late", badgeClass: "trainer-status-pill late" }
+                  : todayStatus === "holiday"
+                  ? { label: "Holiday", cardClass: "is-holiday", badgeClass: "trainer-status-pill holiday" }
+                  : { label: "Unmarked", cardClass: "is-unmarked", badgeClass: "trainer-status-pill unmarked" };
 
               return (
-                <div
+                <article
                   key={student.id}
-                  className="card"
-                  style={{
-                    padding: "16px",
-                    background: "#ffffff",
-                    border: "1px solid var(--line)",
-                    borderRadius: "10px",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                    gap: "12px",
-                  }}
+                  className={`card trainer-ov-student-card ${statusMeta.cardClass}`}
                 >
-                  <div>
-                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        <span
-                          className="student-avatar"
-                          style={{ width: "36px", height: "36px", background: "#16a34a", color: "#fff", fontSize: "14px", fontWeight: 700 }}
-                        >
-                          {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
-                        </span>
-                        <div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                            <strong style={{ fontSize: "14px", color: "var(--ink)" }}>{student.full_name || "Student"}</strong>
-                            <span className="badge green" style={{ fontSize: "10px", padding: "1px 5px" }}>Assigned</span>
-                          </div>
-                          <small style={{ color: "var(--muted)", fontSize: "12px" }}>{student.email}</small>
-                        </div>
-                      </div>
-
-                      {todayAtt ? (
-                        <span
-                          className={`badge ${todayAtt.status === "Present" ? "green" : todayAtt.status === "Late" ? "amber" : "rose"}`}
-                          style={{ fontSize: "11px", fontWeight: 700 }}
-                        >
-                          Today: {todayAtt.status}
-                        </span>
-                      ) : (
-                        <span className="badge" style={{ fontSize: "11px", color: "var(--muted)" }}>
-                          Unmarked
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Program Timing */}
-                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginTop: "10px", fontSize: "12px" }}>
-                      <span style={{ color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: "5px" }}>
-                        <Clock3 size={12} style={{ color: "var(--brand)" }} />
-                        <span style={{ color: "var(--ink)", fontWeight: 500 }}>
-                          {student.timing || "Standard timing"}
-                        </span>
+                  {/* Card Top: Identity + Present/Absent Status Pill */}
+                  <div className="trainer-ov-student-head">
+                    <div className="trainer-ov-student-id">
+                      <span className={`student-avatar trainer-ov-avatar ${statusMeta.cardClass}`}>
+                        {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
                       </span>
-                    </div>
-
-                    {/* Enrolled Courses */}
-                    <div style={{ marginTop: "10px" }}>
-                      <span style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--muted)", display: "block", marginBottom: "4px" }}>
-                        Enrolled Courses ({studentCourses.length})
-                      </span>
-                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                        {studentCourses.map((c) => (
-                          <span
-                            key={c.id}
-                            className="badge blue"
-                            style={{ fontSize: "11.5px", padding: "2px 7px" }}
-                            title={`${c.code} · ${c.name}`}
-                          >
-                            <strong>{c.code}</strong> · {c.name}
-                          </span>
-                        ))}
-                        {!studentCourses.length && (
-                          <span style={{ fontSize: "12px", color: "var(--muted)" }}>No enrolled courses</span>
-                        )}
+                      <div className="trainer-ov-student-copy">
+                        <strong className="trainer-ov-student-name">
+                          {student.full_name || "Student"}
+                        </strong>
+                        <small className="trainer-ov-student-email" title={student.email}>
+                          {student.email}
+                        </small>
                       </div>
                     </div>
+
+                    <span className={statusMeta.badgeClass} title={`Today's attendance: ${statusMeta.label}`}>
+                      {todayStatus === "present" && <Check size={12} strokeWidth={3} />}
+                      {todayStatus === "absent" && <X size={12} strokeWidth={3} />}
+                      {todayStatus === "late" && <Clock3 size={12} />}
+                      <span>{statusMeta.label}</span>
+                    </span>
                   </div>
 
-                  {/* Quick Student Actions */}
-                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", borderTop: "1px solid var(--line)", paddingTop: "10px" }}>
+                  {/* Simple Timing, Attendance Totals & Course Codes */}
+                  <div className="trainer-ov-student-meta">
+                    <span className="trainer-ov-chip">
+                      <Clock3 size={12} />
+                      <span>{student.timing || "Standard"}</span>
+                    </span>
+                    <span className="trainer-att-pill present" title="Total Present sessions">
+                      Present: {totalPresent}
+                    </span>
+                    <span className="trainer-att-pill absent" title="Total Absent sessions">
+                      Absent: {totalAbsent}
+                    </span>
+                    {studentCourses.slice(0, 3).map((c) => (
+                      <span
+                        key={c.id}
+                        className="course-code-badge"
+                        style={{ fontSize: "10.5px", padding: "2px 7px" }}
+                        title={`${c.code} · ${c.name}`}
+                      >
+                        {c.code}
+                      </span>
+                    ))}
+                    {studentCourses.length > 3 && (
+                      <span className="trainer-ov-chip">+{studentCourses.length - 3} more</span>
+                    )}
+                  </div>
+
+                  {/* Clean Responsive Actions */}
+                  <div className="trainer-ov-student-actions">
                     <button
                       className="button compact"
                       type="button"
-                      style={{ flex: 1, fontSize: "11.5px" }}
+                      onClick={() => setSelectedStudentDetail(student)}
+                      title="View Student Profile"
+                    >
+                      <Eye size={13} /> Profile
+                    </button>
+                    <button
+                      className="button compact"
+                      type="button"
+                      onClick={() => {
+                        setNewMsgStudentId(student.id);
+                        setShowNewMsgModal(true);
+                        setActiveTab("Messages");
+                      }}
+                      title="Message Student"
+                    >
+                      <Mail size={13} /> Message
+                    </button>
+                    <button
+                      className="button compact"
+                      type="button"
                       onClick={() => {
                         setTaskSelectedStudents([student.id]);
                         setShowTaskForm(true);
@@ -2538,43 +2610,21 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       }}
                       title={`Add note or task individually to ${student.full_name || "student"}`}
                     >
-                      <CheckCircle2 size={12} /> Add Note / Task
+                      <CheckCircle2 size={13} /> Note / Task
                     </button>
                     <button
                       className="button compact"
                       type="button"
-                      style={{ flex: 1, fontSize: "11.5px" }}
                       onClick={() => {
                         setTestTargetStudentIds([student.id]);
                         setShowAssignTestModal(true);
                         setActiveTab("Tests");
                       }}
                     >
-                      <ClipboardList size={12} /> Assign Test
-                    </button>
-                    <button
-                      className="button compact"
-                      type="button"
-                      style={{ fontSize: "11.5px" }}
-                      onClick={() => {
-                        setNewMsgStudentId(student.id);
-                        setShowNewMsgModal(true);
-                        setActiveTab("Messages");
-                      }}
-                    >
-                      <Mail size={12} />
-                    </button>
-                    <button
-                      className="button compact"
-                      type="button"
-                      style={{ fontSize: "11.5px" }}
-                      onClick={() => setSelectedStudentDetail(student)}
-                      title="View Student Profile"
-                    >
-                      <Eye size={12} />
+                      <ClipboardList size={13} /> Assign Test
                     </button>
                   </div>
-                </div>
+                </article>
               );
             })}
 
@@ -2622,15 +2672,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Toolbar & Filter Bar */}
-        <div className="card" style={{ padding: "16px", marginBottom: "20px" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "14px" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px" }}>
+        <div className="card trainer-att-toolbar-card" style={{ padding: "16px", marginBottom: "20px" }}>
+          <div className="trainer-att-toolbar" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "14px" }}>
+            <div className="trainer-att-filters" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px" }}>
               {/* Scope Badge: Strictly Assigned Students */}
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
+              <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
                 <Users size={14} /> My Assigned Students ({myAssignedStudents.length})
               </div>
 
-              <label className="form-field" style={{ margin: 0, minWidth: "160px" }}>
+              <label className="form-field" style={{ margin: 0, minWidth: 0, flex: "1 1 150px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700 }}>Attendance Date</span>
                 <input
                   type="date"
@@ -2640,7 +2690,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 />
               </label>
 
-              <label className="form-field" style={{ margin: 0, minWidth: "220px" }}>
+              <label className="form-field" style={{ margin: 0, minWidth: 0, flex: "1 1 200px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700 }}>Course / Subject</span>
                 <select
                   value={attendanceCourseId}
@@ -2662,7 +2712,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </label>
             </div>
 
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <div className="trainer-att-bulk-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <button
                 className="button compact"
                 type="button"
@@ -2705,7 +2755,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         {/* Student Attendance List */}
         <div className="card" style={{ padding: "6px" }}>
-          <div className="attendance-student-table-wrap" style={{ overflowX: "auto" }}>
+          <div className="attendance-student-table-wrap table-scroll trainer-desktop-table" style={{ overflowX: "auto" }}>
             <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr>
@@ -2870,6 +2920,116 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </div>
             )}
           </div>
+
+          {/* Mobile Card Layout for Attendance Marking (<= 768px) */}
+          <div className="trainer-mobile-list" style={{ padding: "8px" }}>
+            {attendanceStudents.map((student) => {
+              const status = attendanceState[student.id]?.status || null;
+              const note = attendanceState[student.id]?.note || "";
+              const studentCourses = enrollments
+                .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
+                .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
+              const lowerStatus = (status || "").toLowerCase();
+              const isPresent = lowerStatus === "present";
+              const isLate = lowerStatus === "late";
+              const isAbsent = lowerStatus === "absent";
+              const isHoliday = lowerStatus === "holiday";
+
+              return (
+                <article key={`mob-att-${student.id}`} className="trainer-mobile-card">
+                  <div className="trainer-mobile-card-head">
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
+                      <span className="student-avatar" style={{ width: "36px", height: "36px", fontSize: "13px", flexShrink: 0 }}>
+                        {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
+                      </span>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <strong style={{ fontSize: "14px", color: "var(--ink)", overflowWrap: "anywhere" }}>
+                            {student.full_name || "Student"}
+                          </strong>
+                          {myAssignedStudentIds.has(student.id) && (
+                            <span className="badge green" style={{ fontSize: "10px" }}>Assigned</span>
+                          )}
+                        </div>
+                        <small style={{ color: "var(--muted)", fontSize: "12px", display: "block", wordBreak: "break-all" }}>
+                          {student.email}
+                        </small>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px" }}>
+                    <span className="student-timing-chip" style={{ fontSize: "11px" }}>
+                      <Clock3 size={12} /> {student.timing || "Standard timing"}
+                    </span>
+                    {studentCourses.map((c) => (
+                      <span key={c.id} className="badge blue" style={{ fontSize: "10px", padding: "2px 6px" }}>
+                        {c.code}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="trainer-att-status-grid">
+                    <button
+                      type="button"
+                      className={`button compact ${isPresent ? "primary" : ""}`}
+                      style={isPresent ? { background: "#16a34a", borderColor: "#16a34a", color: "#fff" } : {}}
+                      onClick={() => setStudentAttendance(student.id, "Present")}
+                    >
+                      Present
+                    </button>
+                    <button
+                      type="button"
+                      className={`button compact ${isLate ? "primary" : ""}`}
+                      style={isLate ? { background: "#d97706", borderColor: "#d97706", color: "#fff" } : {}}
+                      onClick={() => setStudentAttendance(student.id, "Late")}
+                    >
+                      Late
+                    </button>
+                    <button
+                      type="button"
+                      className={`button compact ${isAbsent ? "primary" : ""}`}
+                      style={isAbsent ? { background: "#dc2626", borderColor: "#dc2626", color: "#fff" } : {}}
+                      onClick={() => setStudentAttendance(student.id, "Absent")}
+                    >
+                      Absent
+                    </button>
+                    <button
+                      type="button"
+                      className={`button compact ${isHoliday ? "primary" : ""}`}
+                      style={isHoliday ? { background: "#7c3aed", borderColor: "#7c3aed", color: "#fff" } : {}}
+                      onClick={() => setStudentAttendance(student.id, "Holiday")}
+                    >
+                      Holiday
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Optional note (e.g. Left 15m early)"
+                    value={note}
+                    onChange={(e) =>
+                      setAttendanceState((prev) => ({
+                        ...prev,
+                        [student.id]: {
+                          ...(prev[student.id] || {}),
+                          note: e.target.value,
+                        },
+                      }))
+                    }
+                    style={{ height: "36px", width: "100%", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "#fff" }}
+                  />
+                </article>
+              );
+            })}
+            {!attendanceStudents.length && (
+              <div className="card portal-empty">
+                <Users size={22} />
+                <strong>No assigned students found</strong>
+                <span>Only students assigned to your profile appear for attendance tracking.</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -2930,12 +3090,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Toolbar & Student/Category Filters */}
-        <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
+        <div className="trainer-filter-bar" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
+          <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
             <Users size={14} /> My Assigned Students ({myTasksCount} total items)
           </div>
 
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
+          <label className="trainer-filter-control" style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
             <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Student:</span>
             <select
               value={taskStudentFilter}
@@ -2951,7 +3111,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </select>
           </label>
 
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
+          <label className="trainer-filter-control" style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
             <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Category:</span>
             <select
               value={taskCategoryFilter}
@@ -3224,7 +3384,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             return (
               <article className={`card admin-assignment-card ${isCompleted ? "task-completed-card" : ""}`} key={task.id} style={{ padding: "16px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
-                  <div style={{ display: "flex", gap: "12px", alignItems: "flex-start", flex: 1, minWidth: "260px" }}>
+                  <div className="trainer-note-main" style={{ display: "flex", gap: "12px", alignItems: "flex-start", flex: "1 1 240px", minWidth: 0 }}>
                     <span
                       className="portal-item-icon"
                       style={{
@@ -3238,9 +3398,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       {isCompleted ? <CheckCircle2 size={18} /> : <FileText size={18} />}
                     </span>
 
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <strong style={{ fontSize: "15px", color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none" }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: "15px", color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none", overflowWrap: "anywhere" }}>
                           {task.title}
                         </strong>
                         {course && <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>}
@@ -3264,7 +3424,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                  <div className="trainer-note-actions" style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
                     <button
                       className="button compact"
                       type="button"
@@ -3315,6 +3475,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 {/* Google Drive Resource Link */}
                 {driveUrl && (
                   <div
+                    className="trainer-drive-bar"
                     style={{
                       marginTop: "12px",
                       padding: "10px 14px",
@@ -3328,13 +3489,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       gap: "10px",
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <HardDrive size={16} style={{ color: "#2563eb" }} />
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                      <HardDrive size={16} style={{ color: "#2563eb", flexShrink: 0 }} />
                       <span style={{ fontSize: "13px", fontWeight: 600, color: "#1e40af" }}>
                         Google Drive Resource ({docType})
                       </span>
                     </div>
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <div className="trainer-drive-actions" style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                       <button
                         className="button compact"
                         type="button"
@@ -3428,8 +3589,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Active Assignments</span>
               <span className="metric-icon blue"><BookOpen size={17} /></span>
             </div>
-            <strong>{myTrainerAssignments.length}</strong>
-            <small>Total coursework items</small>
+            <div className="metric-value">{myTrainerAssignments.length}</div>
+            <div className="metric-foot">Total coursework items</div>
           </article>
 
           <article className="card metric-card">
@@ -3437,8 +3598,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Total Submissions</span>
               <span className="metric-icon green"><CheckCircle2 size={17} /></span>
             </div>
-            <strong>{totalSubmissionsCount}</strong>
-            <small>Received from students</small>
+            <div className="metric-value">{totalSubmissionsCount}</div>
+            <div className="metric-foot">Received from students</div>
           </article>
 
           <article className="card metric-card">
@@ -3446,8 +3607,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Awaiting Grading</span>
               <span className="metric-icon amber"><Clock3 size={17} /></span>
             </div>
-            <strong>{pendingGradingCount}</strong>
-            <small>{pendingGradingCount > 0 ? "Pending review & scores" : "All graded"}</small>
+            <div className="metric-value">{pendingGradingCount}</div>
+            <div className="metric-foot">{pendingGradingCount > 0 ? "Pending review & scores" : "All graded"}</div>
           </article>
 
           <article className="card metric-card">
@@ -3455,18 +3616,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Graded &amp; Scored</span>
               <span className="metric-icon purple"><Award size={17} /></span>
             </div>
-            <strong>{gradedCount}</strong>
-            <small>Evaluations recorded</small>
+            <div className="metric-value">{gradedCount}</div>
+            <div className="metric-foot">Evaluations recorded</div>
           </article>
         </section>
 
         {/* Toolbar & Filter */}
-        <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
+        <div className="trainer-filter-bar" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
+          <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
             <Users size={14} /> My Assigned Students ({myAssignedStudents.length})
           </div>
 
-          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
+          <label className="trainer-filter-control" style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
             <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Filter Course:</span>
             <select
               value={assignmentCourseFilter}
@@ -3484,7 +3645,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Assignments Grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "18px" }}>
+        <div className="trainer-responsive-grid-wide">
           {filteredAssignments.map((assignment) => {
             const course = coursesById[assignment.course_id];
             const subs = assignmentSubmissions.filter((s) => s.assignment_id === assignment.id);
@@ -3597,7 +3758,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   <button
                     className="button primary compact"
                     type="button"
-                    style={{ flex: 1, minWidth: "140px" }}
+                    style={{ flex: "1 1 130px", minWidth: 0 }}
                     onClick={() => {
                       setSelectedAssignmentForSubmissions(assignment);
                       const state = {};
@@ -3731,8 +3892,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Assigned Students</span>
               <span className="metric-icon blue"><Users size={17} /></span>
             </div>
-            <strong>{myAssignedStudents.length}</strong>
-            <small>Active in your cohorts</small>
+            <div className="metric-value">{myAssignedStudents.length}</div>
+            <div className="metric-foot">Active in your cohorts</div>
           </article>
 
           <article className="card metric-card">
@@ -3740,8 +3901,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Class Attendance</span>
               <span className="metric-icon green"><CalendarCheck size={17} /></span>
             </div>
-            <strong>{classAvgAtt}%</strong>
-            <small>Overall check-in rate</small>
+            <div className="metric-value">{classAvgAtt}%</div>
+            <div className="metric-foot">Overall check-in rate</div>
           </article>
 
           <article className="card metric-card">
@@ -3749,8 +3910,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Avg Assignment Score</span>
               <span className="metric-icon purple"><Award size={17} /></span>
             </div>
-            <strong>{countGrades > 0 ? `${classAvgGrade} pts` : "N/A"}</strong>
-            <small>{classSubmissionRate}% submission rate</small>
+            <div className="metric-value">{countGrades > 0 ? `${classAvgGrade} pts` : "N/A"}</div>
+            <div className="metric-foot">{classSubmissionRate}% submission rate</div>
           </article>
 
           <article className="card metric-card">
@@ -3758,15 +3919,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Avg Test Score</span>
               <span className="metric-icon amber"><ClipboardList size={17} /></span>
             </div>
-            <strong>{countTestAttempts > 0 ? `${classAvgTest}%` : "N/A"}</strong>
-            <small>{countTestAttempts} test evaluations</small>
+            <div className="metric-value">{countTestAttempts > 0 ? `${classAvgTest}%` : "N/A"}</div>
+            <div className="metric-foot">{countTestAttempts} test evaluations</div>
           </article>
         </section>
 
         {/* Toolbar */}
-        <div className="card" style={{ padding: "14px", marginBottom: "18px", display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
+        <div className="card trainer-filter-bar" style={{ padding: "14px", marginBottom: "18px", display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center", justifyContent: "space-between" }}>
+          <div className="trainer-filter-control-group" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+            <label className="trainer-filter-control" style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
               <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Filter by Course:</span>
               <select
                 value={gradebookCourseFilter}
@@ -3783,7 +3944,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </label>
           </div>
 
-          <label className="search-box" style={{ width: "240px", margin: 0 }}>
+          <label className="search-box trainer-toolbar-search" style={{ margin: 0 }}>
             <Search size={14} />
             <input
               type="search"
@@ -3795,9 +3956,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </label>
         </div>
 
-        {/* Gradebook Table */}
+        {/* Gradebook Table & Mobile Cards */}
         <div className="card" style={{ padding: "6px" }}>
-          <div className="table-scroll" style={{ overflowX: "auto" }}>
+          <div className="table-scroll trainer-desktop-table" style={{ overflowX: "auto" }}>
             <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr>
@@ -3954,6 +4115,107 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Card View for Gradebook (<= 768px) */}
+          <div className="trainer-mobile-list" style={{ padding: "8px" }}>
+            {filteredStudents.map((student) => {
+              const studentCourses = enrollments
+                .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
+                .map((e) => coursesById[e.course_id])
+                .filter(Boolean);
+
+              const att = attendanceRecords.filter((r) => r.student_id === student.id);
+              const pres = att.filter((r) => normalizeAttendanceStatus(r) === "present").length;
+              const late = att.filter((r) => normalizeAttendanceStatus(r) === "late").length;
+              const abs = att.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
+              const workingDays = pres + late + abs;
+              const attRate = workingDays > 0 ? Math.round(((pres + late * 0.5) / workingDays) * 100) : 100;
+
+              const subs = assignmentSubmissions.filter((sub) => sub.student_id === student.id && myTrainerAssignmentIds.has(sub.assignment_id));
+              const gradedSubs = subs.filter((sub) => sub.grade !== null && sub.grade !== undefined);
+              const avgGrade = gradedSubs.length > 0 ? Math.round(gradedSubs.reduce((acc, c) => acc + Number(c.grade), 0) / gradedSubs.length) : null;
+
+              const attempts = assessmentAttempts.filter((attItem) => attItem.student_id === student.id && myTrainerAssessments.some((a) => a.id === attItem.assessment_id));
+              const avgTestScore = attempts.length > 0 ? Math.round(attempts.reduce((acc, c) => acc + (c.score / (c.max_score || 100)) * 100, 0) / attempts.length) : null;
+
+              const standingScore = Math.round((attRate * 0.3) + ((avgGrade ?? 85) * 0.35) + ((avgTestScore ?? 85) * 0.35));
+              const standingLabel = standingScore >= 85 ? "Excellent" : standingScore >= 70 ? "Good" : "Needs Attention";
+              const standingBadgeClass = standingScore >= 85 ? "badge green" : standingScore >= 70 ? "badge blue" : "badge rose";
+
+              return (
+                <article key={`mob-gb-${student.id}`} className="trainer-mobile-card">
+                  <div className="trainer-mobile-card-head">
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
+                      <span className="student-avatar" style={{ width: "36px", height: "36px", fontSize: "13px", flexShrink: 0 }}>
+                        {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
+                      </span>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block", overflowWrap: "anywhere" }}>
+                          {student.full_name || "Unnamed Student"}
+                        </strong>
+                        <small style={{ color: "var(--muted)", fontSize: "11.5px", display: "block", wordBreak: "break-all" }}>
+                          {student.email}
+                        </small>
+                      </div>
+                    </div>
+                    <span className={standingBadgeClass} style={{ fontWeight: 700, fontSize: "11px" }}>
+                      {standingLabel} ({standingScore}%)
+                    </span>
+                  </div>
+
+                  {studentCourses.length > 0 && (
+                    <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                      {studentCourses.map((c) => (
+                        <span key={c.id} className="course-code-badge" style={{ fontSize: "10.5px" }}>{c.code}</span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="trainer-mobile-stat-row">
+                    <div className="trainer-mobile-stat-box">
+                      <span>Attendance</span>
+                      <strong>{attRate}%</strong>
+                      <small>{pres}P · {late}L · {abs}A</small>
+                    </div>
+                    <div className="trainer-mobile-stat-box">
+                      <span>Assignments</span>
+                      <strong>{subs.length}/{myTrainerAssignments.length}</strong>
+                      <small>{avgGrade !== null ? `Avg ${avgGrade} pts` : "Ungraded"}</small>
+                    </div>
+                    <div className="trainer-mobile-stat-box">
+                      <span>Tests</span>
+                      <strong>{attempts.length}/{myTrainerAssessments.length}</strong>
+                      <small>{avgTestScore !== null ? `Avg ${avgTestScore}%` : "Pending"}</small>
+                    </div>
+                  </div>
+
+                  <div className="trainer-mobile-card-actions">
+                    <button className="button compact" type="button" onClick={() => setSelectedStudentDetail(student)}>
+                      <Eye size={13} /> View Profile
+                    </button>
+                    <button
+                      className="button primary compact"
+                      type="button"
+                      onClick={() => {
+                        setNewMsgStudentId(student.id);
+                        setShowNewMsgModal(true);
+                        setActiveTab("Messages");
+                      }}
+                    >
+                      <MessageSquare size={13} /> Message
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+
+            {!filteredStudents.length && (
+              <div className="card portal-empty">
+                <Users size={22} />
+                <span>No students found matching your criteria.</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -3963,9 +4225,23 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Tab 4: Syllabus Management
   // ----------------------------------------------------
   function renderSyllabus() {
-    const syllabi = materials.filter(
+    const allSyllabi = materials.filter(
       (m) => m.category === "Syllabus" && (myTrainerCourseIds.has(m.course_id) || m.uploaded_by === activeTrainerId)
     );
+    const filteredSyllabi = allSyllabi.filter((item) => {
+      if (syllabusCourseFilter !== "all" && item.course_id !== syllabusCourseFilter) return false;
+      if (!query.trim()) return true;
+      const q = query.trim().toLowerCase();
+      const course = coursesById[item.course_id];
+      return (
+        item.title?.toLowerCase().includes(q) ||
+        item.description?.toLowerCase().includes(q) ||
+        item.file_name?.toLowerCase().includes(q) ||
+        course?.code?.toLowerCase().includes(q) ||
+        course?.name?.toLowerCase().includes(q)
+      );
+    });
+    const activeFilterCourse = syllabusCourseFilter !== "all" ? coursesById[syllabusCourseFilter] : null;
 
     return (
       <div className="trainer-syllabus-view">
@@ -3979,12 +4255,52 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <button
               className="button primary"
               type="button"
-              onClick={() => setShowSyllabusModal(true)}
+              onClick={() => {
+                if (syllabusCourseFilter !== "all") {
+                  setSyllabusCourseId(syllabusCourseFilter);
+                } else if (!syllabusCourseId && myTrainerCourses[0]?.id) {
+                  setSyllabusCourseId(myTrainerCourses[0].id);
+                }
+                setShowSyllabusModal(true);
+              }}
             >
               <Plus size={15} /> Upload Course Syllabus
             </button>
           </div>
         </div>
+
+        {/* Course Filter Pills */}
+        {myTrainerCourses.length > 0 && (
+          <div className="trainer-chip-strip" style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "18px", alignItems: "center" }}>
+            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)", marginRight: "4px" }}>
+              <Filter size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Subject:
+            </span>
+            <button
+              type="button"
+              className={`trainer-syllabus-filter-pill ${syllabusCourseFilter === "all" ? "active" : ""}`}
+              onClick={() => setSyllabusCourseFilter("all")}
+            >
+              All Courses ({allSyllabi.length})
+            </button>
+            {myTrainerCourses.map((c) => {
+              const count = allSyllabi.filter((m) => m.course_id === c.id).length;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`trainer-syllabus-filter-pill ${syllabusCourseFilter === c.id ? "active" : ""}`}
+                  onClick={() => {
+                    setSyllabusCourseFilter(c.id);
+                    setSyllabusCourseId(c.id);
+                  }}
+                >
+                  <span>{c.code}</span>
+                  <span style={{ opacity: 0.8 }}>({count})</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Syllabus Modal */}
         {showSyllabusModal && (
@@ -4071,28 +4387,58 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         )}
 
         {/* Syllabi List */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "18px" }}>
-          {syllabi.map((item) => {
+        <div className="trainer-responsive-grid-wide trainer-syllabus-grid">
+          {filteredSyllabi.map((item) => {
             const course = coursesById[item.course_id];
+            const hasFile = Boolean(item.file_path || item.file_name);
+            const hasDrive = Boolean(item.drive_url);
+            const formatLabel = hasFile ? "PDF / File" : hasDrive ? "Google Drive" : "Outline";
+            const formatClass = hasFile ? "file" : hasDrive ? "drive" : "outline";
+
             return (
-              <article className="card panel" key={item.id} style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
-                    <span className="badge blue" style={{ fontSize: "11px", fontWeight: 700 }}>
-                      {course ? course.code : "General"}
-                    </span>
-                    <span className="badge-view-only" style={{ background: "#f0fdf4", color: "#166534", fontSize: "11px" }}>
-                      Syllabus
+              <article className="card panel trainer-syllabus-card" key={item.id}>
+                <div className="trainer-syllabus-card-body">
+                  <div className="trainer-syllabus-card-head">
+                    <div className="trainer-course-badges" style={{ flex: 1 }}>
+                      <span className="course-code-badge" style={{ fontSize: "11px" }}>
+                        {course ? course.code : "GENERAL"}
+                      </span>
+                      {course?.name && (
+                        <span className="trainer-syllabus-course-name" title={course.name}>
+                          {course.name}
+                        </span>
+                      )}
+                    </div>
+                    <span className={`trainer-syllabus-format-pill ${formatClass}`}>
+                      {hasDrive && !hasFile ? <HardDrive size={11} /> : <FileText size={11} />}
+                      <span>{formatLabel}</span>
                     </span>
                   </div>
 
-                  <h3 style={{ fontSize: "16px", fontWeight: 700, margin: "0 0 6px", color: "var(--ink)" }}>{item.title}</h3>
-                  <p style={{ fontSize: "13px", color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.4 }}>
-                    {item.description || "No description provided."}
+                  <h3 className="trainer-syllabus-card-title">{item.title}</h3>
+                  <p className="trainer-syllabus-card-desc">
+                    {item.description || "Curriculum modules, schedule, and course learning objectives."}
                   </p>
+
+                  {(item.file_name || item.created_at) && (
+                    <div className="trainer-syllabus-meta">
+                      {item.file_name && (
+                        <span className="trainer-syllabus-meta-chip" title={item.file_name}>
+                          <Paperclip size={11} />
+                          <span>{item.file_name}</span>
+                        </span>
+                      )}
+                      {item.created_at && (
+                        <span className="trainer-syllabus-meta-chip">
+                          <CalendarClock size={11} />
+                          <span>Updated {formatDateMedium(item.created_at, "Recently")}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", borderTop: "1px solid var(--line)", paddingTop: "12px", alignItems: "center" }}>
+                <div className="trainer-syllabus-actions">
                   <button
                     className="button primary compact"
                     type="button"
@@ -4129,24 +4475,45 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     <Pencil size={12} /> Edit
                   </button>
                   <button
-                    className="quiet-icon danger-icon"
+                    className="button compact danger-outline"
                     type="button"
                     onClick={() => handleDeleteMaterial(item)}
                     title="Delete syllabus"
                     aria-label={`Delete ${item.title}`}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={13} />
                   </button>
                 </div>
               </article>
             );
           })}
 
-          {!syllabi.length && (
+          {!filteredSyllabi.length && (
             <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
               <BookOpen size={24} />
-              <strong>No course syllabi uploaded yet</strong>
-              <span>Use the button above to upload and distribute a syllabus for your courses.</span>
+              <strong>
+                {activeFilterCourse
+                  ? `No syllabus uploaded for ${activeFilterCourse.code} yet`
+                  : "No course syllabi uploaded yet"}
+              </strong>
+              <span>
+                {activeFilterCourse
+                  ? `Upload a PDF outline or Google Drive link for ${activeFilterCourse.name}.`
+                  : "Use the button above to upload and distribute a syllabus for your courses."}
+              </span>
+              {activeFilterCourse && (
+                <button
+                  className="button primary compact"
+                  type="button"
+                  style={{ marginTop: "8px" }}
+                  onClick={() => {
+                    setSyllabusCourseId(activeFilterCourse.id);
+                    setShowSyllabusModal(true);
+                  }}
+                >
+                  <Plus size={14} /> Upload Syllabus for {activeFilterCourse.code}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -4260,8 +4627,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             {filteredStudentUploadedDocs.length > 0 ? (
-              <div style={{ overflowX: "auto" }}>
-                <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+              <>
+                <div className="table-scroll trainer-desktop-table" style={{ overflowX: "auto" }}>
+                  <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead>
                     <tr>
                       <th style={{ textAlign: "left", padding: "10px 14px" }}>Student</th>
@@ -4356,7 +4724,76 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     })}
                   </tbody>
                 </table>
-              </div>
+                </div>
+
+                {/* Mobile Cards for Student Submissions */}
+                <div className="trainer-mobile-list">
+                  {filteredStudentUploadedDocs.map((sub) => {
+                    const student = studentsById[sub.student_id];
+                    const assignment = assignments.find((a) => a.id === sub.assignment_id);
+                    const course = coursesById[assignment?.course_id];
+                    const cleanName = sub.file_path
+                      ? getSubmissionFileName(sub.file_path, "Submitted File")
+                      : "External Link";
+                    const maxMarks = Number(assignment?.total_marks) > 0 ? Number(assignment.total_marks) : 100;
+
+                    return (
+                      <article key={`mob-doc-${sub.id}`} className="trainer-mobile-card">
+                        <div className="trainer-mobile-card-head">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block" }}>
+                              {student?.full_name || "Student"}
+                            </strong>
+                            <small style={{ color: "var(--muted)", fontSize: "12px", wordBreak: "break-all" }}>
+                              {assignment?.title || "Coursework Assignment"} {course ? `· ${course.code}` : ""}
+                            </small>
+                          </div>
+                          {sub.grade !== null && sub.grade !== undefined ? (
+                            <span className="badge green" style={{ fontSize: "11px", fontWeight: 700 }}>
+                              {sub.grade} / {maxMarks} pts
+                            </span>
+                          ) : (
+                            <span className="badge amber" style={{ fontSize: "11px" }}>Pending</span>
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12.5px", background: "#f8fafc", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                          <FileText size={14} style={{ color: "var(--blue)", flexShrink: 0 }} />
+                          <span style={{ fontWeight: 600, overflowWrap: "anywhere", flex: 1 }}>{cleanName}</span>
+                          <small style={{ color: "var(--muted)", flexShrink: 0 }}>{formatDateTime(sub.submitted_at, "Recently")}</small>
+                        </div>
+
+                        <div className="trainer-mobile-card-actions">
+                          <button
+                            className="button primary compact"
+                            type="button"
+                            onClick={() =>
+                              setEvaluatingSubmission({
+                                assignment: assignment || { id: sub.assignment_id, title: "Coursework Assignment", total_marks: 100 },
+                                student: student || { id: sub.student_id, full_name: "Student", email: "" },
+                                submission: sub,
+                                course,
+                              })
+                            }
+                          >
+                            <Eye size={12} /> View &amp; Evaluate
+                          </button>
+                          {sub.file_path && (
+                            <button
+                              className="button compact"
+                              type="button"
+                              onClick={() => handleDownloadSubmissionFile(sub.file_path)}
+                              title="Download submitted file"
+                            >
+                              <Download size={12} /> Download
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
             ) : (
               <div className="card portal-empty">
                 <Upload size={22} />
@@ -4375,7 +4812,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               Student Download Requests ({myDownloadRequests.length})
             </h2>
 
-            <div style={{ overflowX: "auto" }}>
+            <div className="table-scroll trainer-desktop-table" style={{ overflowX: "auto" }}>
               <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr>
@@ -4444,12 +4881,65 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </div>
               )}
             </div>
+
+            {/* Mobile Cards for Download Requests */}
+            <div className="trainer-mobile-list">
+              {myDownloadRequests.map((req) => {
+                const student = studentsById[req.student_id];
+                const mat = materials.find((m) => m.id === req.material_id);
+                const isPending = req.status === "pending";
+                return (
+                  <article key={`mob-req-${req.id}`} className="trainer-mobile-card">
+                    <div className="trainer-mobile-card-head">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block" }}>
+                          {student?.full_name || student?.email || "Student"}
+                        </strong>
+                        <small style={{ color: "var(--muted)", fontSize: "12px" }}>
+                          {mat?.title || "Document"} · {mat?.category || "File"}
+                        </small>
+                      </div>
+                      <span className={`portal-status ${req.status}`}>
+                        {req.status === "approved" ? "Approved" : req.status === "rejected" ? "Declined" : "Pending"}
+                      </span>
+                    </div>
+                    {req.reason && (
+                      <p style={{ margin: 0, fontSize: "12.5px", color: "var(--muted)" }}>{req.reason}</p>
+                    )}
+                    {isPending && (
+                      <div className="trainer-mobile-card-actions">
+                        <button
+                          className="button primary compact"
+                          type="button"
+                          onClick={() => handleReviewDownloadRequest(req.id, "approved", student?.full_name || student?.email)}
+                        >
+                          <Check size={12} /> Approve
+                        </button>
+                        <button
+                          className="button compact"
+                          type="button"
+                          onClick={() => handleReviewDownloadRequest(req.id, "rejected", student?.full_name || student?.email)}
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+              {!myDownloadRequests.length && (
+                <div className="card portal-empty">
+                  <Download size={22} />
+                  <span>No download requests from students.</span>
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           /* Materials List */
           <div>
             {/* Category Filter Pills */}
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "16px", alignItems: "center" }}>
+            <div className="trainer-chip-strip" style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "16px", alignItems: "center" }}>
               <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--muted)", marginRight: "4px" }}>
                 <Filter size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Category:
               </span>
@@ -4479,7 +4969,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             {/* Grid */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "16px" }}>
+            <div className="trainer-responsive-grid">
               {filteredMaterials.map((mat) => {
                 const course = coursesById[mat.course_id];
                 const isDrive = !!mat.drive_url;
@@ -4578,7 +5068,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </div>
 
               <form onSubmit={handleUploadMaterial} style={{ marginTop: "16px" }}>
-                <div style={{ display: "flex", gap: "10px", marginBottom: "14px" }}>
+                <div className="trainer-source-toggle" style={{ display: "flex", gap: "10px", marginBottom: "14px", flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className={`button ${matSource === "upload" ? "primary" : ""}`}
@@ -4805,8 +5295,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Available Tests</span>
               <span className="metric-icon blue"><ClipboardList size={17} /></span>
             </div>
-            <strong>{myTrainerAssessments.length}</strong>
-            <small>{myTrainerAssessments.length === 1 ? "1 active test in curriculum" : `${myTrainerAssessments.length} active tests in curriculum`}</small>
+            <div className="metric-value">{myTrainerAssessments.length}</div>
+            <div className="metric-foot">{myTrainerAssessments.length === 1 ? "1 active test in curriculum" : `${myTrainerAssessments.length} active tests in curriculum`}</div>
           </article>
 
           <article className="card metric-card">
@@ -4814,8 +5304,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>My Assigned Students</span>
               <span className="metric-icon green"><Users size={17} /></span>
             </div>
-            <strong>{myAssignedStudents.length}</strong>
-            <small>Eligible for test targeting</small>
+            <div className="metric-value">{myAssignedStudents.length}</div>
+            <div className="metric-foot">Eligible for test targeting</div>
           </article>
 
           <article className="card metric-card">
@@ -4823,13 +5313,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Completed Attempts</span>
               <span className="metric-icon purple"><CheckCircle2 size={17} /></span>
             </div>
-            <strong>{myAttempts.length}</strong>
-            <small>Evaluations from your students</small>
+            <div className="metric-value">{myAttempts.length}</div>
+            <div className="metric-foot">Evaluations from your students</div>
           </article>
         </section>
 
         {/* Tests Grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "18px" }}>
+        <div className="trainer-responsive-grid-wide">
           {filteredTests.map((test) => {
             const course = coursesById[test.course_id];
             const testRecipients = assessmentRecipients.filter((r) => r.assessment_id === test.id);
@@ -4948,11 +5438,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   )}
                 </div>
 
-                <div className="card-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
+                <div className="card-actions trainer-test-card-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
                   <button
                     className="button primary compact"
                     type="button"
-                    style={{ flex: 1 }}
                     onClick={() => {
                       setSelectedTestToAssign(test);
                       const currentAssigned = testRecipients
@@ -5052,15 +5541,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Split Inbox Layout */}
-        <div className="card admin-inbox" style={{ minHeight: "520px", display: "grid", gridTemplateColumns: "320px 1fr" }}>
+        <div className="card admin-inbox trainer-inbox">
           {/* Threads Column */}
-          <aside className="thread-list" style={{ borderRight: "1px solid var(--line)" }}>
+          <aside className="thread-list">
             <div className="thread-list-heading" style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
               <strong>Student Threads</strong>
               <span className="day-label">{myConversations.length} total</span>
             </div>
 
-            <div style={{ overflowY: "auto", maxHeight: "480px" }}>
+            <div className="trainer-thread-scroll" style={{ overflowY: "auto", maxHeight: "480px" }}>
               {myConversations.map((thread) => {
                 const student = studentsById[thread.student_id];
                 const isSelected = thread.id === selectedConversationId;
@@ -5112,9 +5601,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             {selectedConversationId ? (
               <>
                 {/* Chat Header */}
-                <div style={{ padding: "12px 18px", borderBottom: "1px solid var(--line)", background: "#fafafa", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <div>
-                    <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block" }}>
+                <div className="trainer-chat-header" style={{ padding: "12px 18px", borderBottom: "1px solid var(--line)", background: "#fafafa", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block", overflowWrap: "anywhere" }}>
                       {conversations.find((c) => c.id === selectedConversationId)?.subject || "Conversation"}
                     </strong>
                     <small style={{ color: "var(--muted)" }}>
@@ -5126,6 +5615,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 {/* Messages Stream */}
                 <div
                   ref={chatScrollRef}
+                  className="trainer-chat-messages"
                   style={{
                     flex: 1,
                     overflowY: "auto",
@@ -5142,6 +5632,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     return (
                       <div
                         key={msg.id}
+                        className="trainer-chat-bubble-wrap"
                         style={{
                           alignSelf: isMe ? "flex-end" : "flex-start",
                           maxWidth: "75%",
@@ -5192,7 +5683,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     placeholder="Type a message to the student…"
                     value={chatMessageText}
                     onChange={(e) => setChatMessageText(e.target.value)}
-                    style={{ flex: 1, height: "40px", padding: "0 14px", borderRadius: "8px", border: "1px solid var(--line)", fontSize: "13.5px" }}
+                    style={{ flex: 1, minWidth: 0, height: "40px", padding: "0 14px", borderRadius: "8px", border: "1px solid var(--line)", fontSize: "13.5px" }}
                   />
                   <button
                     className="button primary"
@@ -5352,8 +5843,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </section>
 
         {/* In-page Search & Filter Toolbar */}
-        <div className="card student-admin-toolbar" style={{ padding: "14px", marginBottom: "20px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
-          <label className="search-box" style={{ flex: "1 1 280px", minWidth: "220px", margin: 0 }}>
+        <div className="card student-admin-toolbar trainer-students-toolbar" style={{ padding: "14px", marginBottom: "20px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+          <label className="search-box" style={{ flex: "1 1 220px", minWidth: 0, margin: 0 }}>
             <Search size={15} />
             <input
               type="search"
@@ -5364,7 +5855,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             />
           </label>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Timing:</span>
             <select
               value={trainerStudentTimingFilter}
@@ -5420,7 +5911,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
                       </span>
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                           <strong style={{ fontSize: "15px", color: "var(--ink)" }}>
                             {student.full_name || "Student"}
                           </strong>
@@ -5765,23 +6256,23 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top"><span>My Internships</span><span className="metric-icon blue"><Briefcase size={17} /></span></div>
-            <strong>{myTrainerInternships.length}</strong>
-            <small>Active internship tracks</small>
+            <div className="metric-value">{myTrainerInternships.length}</div>
+            <div className="metric-foot">Active internship tracks</div>
           </article>
           <article className="card metric-card">
             <div className="metric-top"><span>Enrolled Interns</span><span className="metric-icon green"><Users size={17} /></span></div>
-            <strong>{myInternStudents.length}</strong>
-            <small>Under your mentorship</small>
+            <div className="metric-value">{myInternStudents.length}</div>
+            <div className="metric-foot">Under your mentorship</div>
           </article>
           <article className="card metric-card">
             <div className="metric-top"><span>Internship Tasks</span><span className="metric-icon purple"><CheckCircle2 size={17} /></span></div>
-            <strong>{internTasks.length}</strong>
-            <small>{internTasks.filter((t) => t.status === "completed").length} completed</small>
+            <div className="metric-value">{internTasks.length}</div>
+            <div className="metric-foot">{internTasks.filter((t) => t.status === "completed").length} completed</div>
           </article>
           <article className="card metric-card">
             <div className="metric-top"><span>Project Submissions</span><span className="metric-icon amber"><BookOpen size={17} /></span></div>
-            <strong>{internSubs.length}</strong>
-            <small>{internSubs.filter((s) => s.grade === null || s.grade === undefined).length} awaiting evaluation</small>
+            <div className="metric-value">{internSubs.length}</div>
+            <div className="metric-foot">{internSubs.filter((s) => s.grade === null || s.grade === undefined).length} awaiting evaluation</div>
           </article>
         </section>
 
@@ -5795,7 +6286,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           {myTrainerInternships.length > 0 ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "14px" }}>
+            <div className="trainer-responsive-grid">
               {myTrainerInternships.map((course) => {
                 const enrolledCount = enrollments.filter((e) => e.course_id === course.id).length;
                 const cAssigns = internAssigns.filter((a) => a.course_id === course.id);
@@ -5820,7 +6311,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <span>Assignments: <strong>{cAssigns.length}</strong></span>
                       <span>Materials: <strong>{cMats.length}</strong></span>
                     </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    <div className="trainer-intern-card-actions" style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                       <button
                         type="button"
                         className="button primary compact"
@@ -5837,6 +6328,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         type="button"
                         className="button compact"
                         onClick={() => {
+                          setSyllabusCourseFilter(course.id);
                           setSyllabusCourseId(course.id);
                           setActiveTab("Syllabus");
                         }}
@@ -5886,7 +6378,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           {myInternStudents.length > 0 ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "12px" }}>
+            <div className="trainer-responsive-grid">
               {myInternStudents.map((intern) => {
                 const coursesEnrolled = enrollments
                   .filter((e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id))
@@ -5922,7 +6414,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <span className="badge amber" style={{ fontSize: "10.5px" }}>{iSubs.length} Submissions</span>
                     </div>
 
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    <div className="trainer-intern-actions" style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                       <button type="button" className="button compact" onClick={() => setSelectedStudentDetail(intern)}>
                         <Eye size={12} /> View Profile
                       </button>
@@ -5979,7 +6471,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </button>
         )}
 
-        <div className="brand" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Overview")}>
+        <div
+          className="brand"
+          style={{ cursor: "pointer" }}
+          onClick={() => {
+            setActiveTab("Overview");
+            setMobileNavOpen(false);
+          }}
+        >
           <span className="brand-mark" style={{ background: "#4338ca", color: "#fff" }}>
             <GraduationCap size={21} />
           </span>
@@ -6028,15 +6527,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <div
           className="profile"
           style={{ cursor: "pointer" }}
-          onClick={() => setViewingMyProfileModal(true)}
+          onClick={() => {
+            setViewingMyProfileModal(true);
+            setMobileNavOpen(false);
+          }}
           title="Click to view trainer profile and student reviews"
         >
           <span className="profile-avatar">
-            {((isAdminPreview ? activeTrainer?.full_name : profile?.full_name) || "TR").slice(0, 2).toUpperCase()}
+            {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}
           </span>
           <span className="profile-copy">
             <strong style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              {(isAdminPreview ? activeTrainer?.full_name : (profile?.full_name || user?.email)) || "Trainer"}
+              {activeTrainer?.full_name || user?.email || "Trainer"}
               <Star size={11} fill={myTrainerReviews.length ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
             </strong>
             <small>
@@ -6044,7 +6546,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 ? `Instructor (${activeTrainer?.email || "Preview"})`
                 : myTrainerReviews.length > 0
                 ? `${myAvgRating}★ · ${myTrainerReviews.length} review${myTrainerReviews.length === 1 ? "" : "s"}`
-                : "View Profile & Reviews"}
+                : activeTrainer?.timing || "View Profile & Reviews"}
             </small>
           </span>
         </div>
@@ -6084,7 +6586,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               Trainer Portal <span>/</span> <strong>{activeTab}</strong>
             </div>
             {isAdminPreview && (
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", marginLeft: "12px" }}>
+              <div className="admin-trainer-preview-badge" style={{ display: "inline-flex", alignItems: "center", gap: "8px", marginLeft: "12px", flexWrap: "wrap" }}>
                 <span className="badge blue" style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
                   <Shield size={12} /> Admin Mode
                 </span>
@@ -6130,13 +6632,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               />
             </label>
 
-            <span className="top-avatar" title={user?.email}>
-              {(profile?.full_name || "TR").slice(0, 2).toUpperCase()}
+            <span className="top-avatar" title={activeTrainer?.email || user?.email}>
+              {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}
             </span>
 
             {isAdminPreview ? (
               <button
-                className="button primary compact"
+                className="button primary compact trainer-topbar-exit-btn"
                 type="button"
                 onClick={onExitToAdmin || onSignOut}
                 title="Return to Admin Workspace"
@@ -6149,11 +6651,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 }}
               >
                 <ArrowLeft size={13} />
-                <span>Back to Admin Dashboard</span>
+                <span>Back to Admin</span>
               </button>
             ) : onSignOut ? (
               <button
-                className="button compact"
+                className="button compact trainer-topbar-signout-btn"
                 type="button"
                 onClick={onSignOut}
                 title="Sign out of Trainer Portal"
@@ -6174,6 +6676,54 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             ) : null}
           </div>
         </header>
+
+        {isAdminPreview && trainersList.length > 0 && (
+          <div className="trainer-mobile-admin-bar">
+            <span className="badge blue" style={{ fontSize: "10.5px", display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+              <Shield size={11} /> Admin Mode
+            </span>
+            <select
+              aria-label="Select trainer to view"
+              value={activeTrainerId}
+              onChange={(e) => setSelectedTrainerId(e.target.value)}
+            >
+              {trainersList.map((t) => (
+                <option key={`mob-tr-${t.id}`} value={t.id}>
+                  {t.full_name || t.email} {t.timing ? `(${t.timing})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <nav className="trainer-mobile-quicknav" aria-label="Quick section navigation">
+          {visibleTrainerNav.map((item) => {
+            const pendingMaterialReqs =
+              item.label === "Materials & Drive"
+                ? downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length
+                : 0;
+            const badgeCount =
+              item.label === "Internships"
+                ? myTrainerInternships.length
+                : pendingMaterialReqs;
+            return (
+              <button
+                key={`trainer-mobile-pill-${item.label}`}
+                type="button"
+                className={`trainer-quicknav-pill ${activeTab === item.label ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab(item.label);
+                  setMobileNavOpen(false);
+                }}
+                aria-current={activeTab === item.label ? "page" : undefined}
+              >
+                <item.icon size={14} />
+                <span>{item.label}</span>
+                {badgeCount > 0 && <span className="trainer-quicknav-badge">{badgeCount}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
         <div className="content">
           {error && (
@@ -6670,12 +7220,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     .filter((e) => e.student_id === selectedStudentDetail.id && myTrainerCourseIds.has(e.course_id))
                     .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" })
                     .map((c) => (
-                      <div key={c.id} style={{ padding: "8px 12px", background: "#f1f5f9", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <div>
+                      <div key={c.id} className="trainer-enroll-item" style={{ padding: "8px 12px", background: "#f1f5f9", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <div style={{ minWidth: 0 }}>
                           <span className="badge blue" style={{ fontSize: "11px", marginRight: "6px" }}>{c.code}</span>
                           <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{c.name}</strong>
                         </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                           <small style={{ color: "var(--muted)" }}>{c.schedule || "Regular"}</small>
                           <button
                             type="button"
@@ -6697,10 +7247,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
                 {/* Quick Course Enrollment Selector for Trainers */}
                 {myTrainerCourses.filter((c) => !enrollments.some((e) => e.student_id === selectedStudentDetail.id && e.course_id === c.id)).length > 0 && (
-                  <div style={{ display: "flex", gap: "8px", marginTop: "10px", alignItems: "center" }}>
+                  <div className="trainer-course-enroll-row" style={{ display: "flex", gap: "8px", marginTop: "10px", alignItems: "center", flexWrap: "wrap" }}>
                     <select
                       className="form-input"
-                      style={{ fontSize: "12px", padding: "6px 10px", flex: 1 }}
+                      style={{ fontSize: "12px", padding: "6px 10px", flex: "1 1 200px", minWidth: 0 }}
                       value={enrollingCourseId}
                       onChange={(e) => setEnrollingCourseId(e.target.value)}
                     >
@@ -6753,7 +7303,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </div>
 
               {/* Quick Actions */}
-              <div style={{ display: "flex", gap: "8px", borderTop: "1px solid var(--line)", paddingTop: "14px", marginTop: "4px" }}>
+              <div className="trainer-modal-quick-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px", borderTop: "1px solid var(--line)", paddingTop: "14px", marginTop: "4px" }}>
                 <button
                   className="button primary"
                   type="button"
@@ -7187,7 +7737,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         </div>
 
                         {hasSubmission ? (
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                             <span className="badge green" style={{ fontWeight: 700, fontSize: "11px" }}>
                               <Check size={11} strokeWidth={3} /> Completed
                             </span>
@@ -7268,8 +7818,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         )}
 
                         {/* Inline Grading Form for All Students */}
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", background: "#f8fafc", padding: "12px", borderRadius: "8px" }}>
-                          <label style={{ display: "flex", alignItems: "center", gap: "6px", margin: 0 }}>
+                        <div className="trainer-inline-grade-row" style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", background: "#f8fafc", padding: "12px", borderRadius: "8px" }}>
+                          <label className="trainer-grade-score" style={{ display: "flex", alignItems: "center", gap: "6px", margin: 0 }}>
                             <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>Score:</span>
                             <input
                               type="number"
@@ -7290,6 +7840,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                           </label>
 
                           <input
+                            className="trainer-grade-feedback"
                             placeholder="Feedback comments for student..."
                             value={currentGrading?.feedback ?? ""}
                             onChange={(e) =>
@@ -7298,7 +7849,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                                 [draftKey]: { ...(prev[draftKey] || {}), feedback: e.target.value },
                               }))
                             }
-                            style={{ flex: 1, minWidth: "180px", height: "32px", fontSize: "12px", padding: "0 8px" }}
+                            style={{ flex: "1 1 160px", minWidth: 0, height: "32px", fontSize: "12px", padding: "0 8px" }}
                           />
 
                           <button
@@ -7416,7 +7967,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </label>
 
               {testDeliveryType === "external" ? (
-                <div className="form-grid-3" style={{ marginTop: "12px", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "10px" }}>
+                <div className="form-grid-3 trainer-form-grid-3" style={{ marginTop: "12px" }}>
                   <label className="form-field">
                     <span>Total Marks</span>
                     <input
@@ -7571,6 +8122,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       {editingMyProfile && (
         <EditTrainerModal
           trainer={activeTrainer || profile || { id: activeTrainerId, email: user?.email }}
+          isOwnProfile={!isAdminPreview}
           onClose={() => setEditingMyProfile(false)}
           onSave={handleUpdateMyProfile}
         />

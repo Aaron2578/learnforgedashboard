@@ -67,6 +67,7 @@ export default function TrainerProfileReviewsModal({
   studentCount = null,
   currentStudentId = "",
   currentStudentName = "",
+  defaultCourseName = "",
   canReview = false,
   reviewLockedReason = "",
   isOwnProfile = false,
@@ -77,14 +78,24 @@ export default function TrainerProfileReviewsModal({
   togglingPermissionId = "",
   onEditProfile,
   onSubmitReview,
+  onUpdateReview = null,
   onDeleteReview,
   reviewsTableMissing = false,
+  hideTrainerContact = false,
+  oneTimeSubmitted = false,
   onCopyReviewsSql,
   onClose,
 }) {
+  const isStudentView = !isAdmin && !isOwnProfile;
+
   const trainerReviews = useMemo(
-    () => sortReviewsNewestFirst(reviews.filter((r) => reviewMatchesTrainer(r, trainer))),
-    [reviews, trainer]
+    () =>
+      sortReviewsNewestFirst(
+        reviews.filter(
+          (r) => reviewMatchesTrainer(r, trainer) && (!isStudentView || r.can_use_on_dashboard !== false)
+        )
+      ),
+    [reviews, trainer, isStudentView]
   );
 
   const myExistingReview = useMemo(
@@ -92,19 +103,44 @@ export default function TrainerProfileReviewsModal({
     [trainerReviews, currentStudentId]
   );
 
+  const [studentName, setStudentName] = useState(myExistingReview?.student_name || currentStudentName || "");
+  const [designation, setDesignation] = useState(myExistingReview?.designation || "");
+  const [degree, setDegree] = useState(myExistingReview?.degree || "");
+  const [courseName, setCourseName] = useState(myExistingReview?.course_name || defaultCourseName || "");
   const [rating, setRating] = useState(myExistingReview?.rating || 5);
   const [hoverRating, setHoverRating] = useState(0);
   const [reviewText, setReviewText] = useState(myExistingReview?.review_text || "");
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const [editingReviewId, setEditingReviewId] = useState("");
+  const [editDraft, setEditDraft] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    setStudentName(myExistingReview?.student_name || currentStudentName || "");
+    setDesignation(myExistingReview?.designation || "");
+    setDegree(myExistingReview?.degree || "");
+    setCourseName(myExistingReview?.course_name || defaultCourseName || "");
     setRating(myExistingReview?.rating || 5);
     setReviewText(myExistingReview?.review_text || "");
-  }, [trainer?.id, myExistingReview?.id, myExistingReview?.rating, myExistingReview?.review_text]);
+  }, [
+    trainer?.id,
+    myExistingReview?.id,
+    myExistingReview?.student_name,
+    myExistingReview?.designation,
+    myExistingReview?.degree,
+    myExistingReview?.course_name,
+    myExistingReview?.rating,
+    myExistingReview?.review_text,
+    currentStudentName,
+    defaultCourseName,
+  ]);
 
   if (!trainer) return null;
+
+  const showTrainerContact = !hideTrainerContact && (isAdmin || isOwnProfile);
+  const studentAlreadySubmitted = Boolean(oneTimeSubmitted || (isStudentView && myExistingReview));
 
   const avgRating = trainerReviews.length
     ? (trainerReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / trainerReviews.length).toFixed(1)
@@ -120,8 +156,32 @@ export default function TrainerProfileReviewsModal({
   async function handleSaveReview(e) {
     e.preventDefault();
     if (!onSubmitReview) return;
+    if (studentAlreadySubmitted) {
+      setError("You have already submitted a review for this trainer. Only one review is allowed.");
+      return;
+    }
+    if (!studentName.trim()) {
+      setError("Please enter your name.");
+      return;
+    }
+    if (!designation.trim()) {
+      setError("Please enter your designation.");
+      return;
+    }
+    if (!degree.trim()) {
+      setError("Please enter your degree or qualification.");
+      return;
+    }
+    if (!courseName.trim()) {
+      setError("Please enter your course.");
+      return;
+    }
     if (!rating || rating < 1 || rating > 5) {
       setError("Please select a star rating from 1 to 5.");
+      return;
+    }
+    if (!reviewText.trim()) {
+      setError("Please enter your review feedback.");
       return;
     }
     setSaving(true);
@@ -130,7 +190,10 @@ export default function TrainerProfileReviewsModal({
       await onSubmitReview({
         trainerId: trainer.id,
         studentId: currentStudentId,
-        studentName: currentStudentName,
+        studentName: studentName.trim(),
+        designation: designation.trim(),
+        degree: degree.trim(),
+        courseName: courseName.trim(),
         rating,
         reviewText: reviewText.trim(),
       });
@@ -143,10 +206,17 @@ export default function TrainerProfileReviewsModal({
 
   async function handleDelete(review) {
     if (!onDeleteReview) return;
+    if (isAdmin && !window.confirm(`Delete review by "${review.student_name || "Student"}"?`)) {
+      return;
+    }
     setDeletingId(review.id);
     setError("");
     try {
       await onDeleteReview(review.id);
+      if (editingReviewId === review.id) {
+        setEditingReviewId("");
+        setEditDraft(null);
+      }
       if (review.student_id === currentStudentId) {
         setRating(5);
         setReviewText("");
@@ -155,6 +225,47 @@ export default function TrainerProfileReviewsModal({
       setError(err.message || "Could not remove review.");
     } finally {
       setDeletingId("");
+    }
+  }
+
+  function startEditReview(rev) {
+    setEditingReviewId(rev.id);
+    setEditDraft({
+      studentName: rev.student_name || "",
+      designation: rev.designation || "",
+      degree: rev.degree || "",
+      courseName: rev.course_name || "",
+      rating: Number(rev.rating) || 5,
+      hoverRating: 0,
+      reviewText: rev.review_text || "",
+      canUseOnDashboard: rev.can_use_on_dashboard !== false,
+    });
+    setError("");
+  }
+
+  async function handleSaveAdminEdit(e, rev) {
+    e.preventDefault();
+    if (!onUpdateReview || !editDraft) return;
+    if (
+      !String(editDraft.studentName || "").trim() ||
+      !String(editDraft.designation || "").trim() ||
+      !String(editDraft.degree || "").trim() ||
+      !String(editDraft.courseName || "").trim() ||
+      !String(editDraft.reviewText || "").trim()
+    ) {
+      setError("All review fields (Name, Designation, Degree / Qualification, Course, and Feedback) are required.");
+      return;
+    }
+    setSavingEdit(true);
+    setError("");
+    try {
+      await onUpdateReview(rev, editDraft);
+      setEditingReviewId("");
+      setEditDraft(null);
+    } catch (err) {
+      setError(err.message || "Could not update review.");
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -183,7 +294,7 @@ export default function TrainerProfileReviewsModal({
                 flexShrink: 0,
               }}
             >
-              {(trainer.full_name || trainer.email || "TR").slice(0, 2).toUpperCase()}
+              {(trainer.full_name || (showTrainerContact ? trainer.email : "") || "TR").slice(0, 2).toUpperCase()}
             </span>
             <div style={{ minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -192,12 +303,14 @@ export default function TrainerProfileReviewsModal({
                   <GraduationCap size={11} /> Trainer / Instructor
                 </span>
               </div>
-              <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span><Mail size={12} style={{ verticalAlign: "-2px" }} /> {trainer.email}</span>
-                {trainer.timing && (
-                  <span>· <Clock3 size={12} style={{ verticalAlign: "-2px" }} /> {trainer.timing}</span>
-                )}
-              </p>
+              {showTrainerContact && (trainer.email || trainer.timing) && (
+                <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  {trainer.email && <span><Mail size={12} style={{ verticalAlign: "-2px" }} /> {trainer.email}</span>}
+                  {trainer.timing && (
+                    <span>{trainer.email ? "· " : ""}<Clock3 size={12} style={{ verticalAlign: "-2px" }} /> {trainer.timing}</span>
+                  )}
+                </p>
+              )}
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -223,7 +336,7 @@ export default function TrainerProfileReviewsModal({
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
             gap: "12px",
             marginBottom: "18px",
           }}
@@ -301,7 +414,27 @@ export default function TrainerProfileReviewsModal({
           </div>
         )}
 
-        {!canReview && !isOwnProfile && !isAdmin && reviewLockedReason && !reviewsTableMissing && (
+        {isStudentView && studentAlreadySubmitted && !reviewsTableMissing && (
+          <div
+            className="portal-alert"
+            style={{
+              marginBottom: "16px",
+              background: "#f0fdf4",
+              borderColor: "#bbf7d0",
+              color: "#166534",
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+            }}
+          >
+            <CheckCircle2 size={15} style={{ color: "#16a34a", flexShrink: 0 }} />
+            <span>
+              <strong>Review Submitted:</strong> You have already submitted your review for this trainer (one-time review only).
+            </span>
+          </div>
+        )}
+
+        {!canReview && !isOwnProfile && !isAdmin && !studentAlreadySubmitted && reviewLockedReason && !reviewsTableMissing && (
           <div
             className="portal-alert"
             style={{
@@ -405,7 +538,7 @@ export default function TrainerProfileReviewsModal({
         )}
 
         {/* Student Review Submission Form */}
-        {canReview && !reviewsTableMissing && (
+        {canReview && !reviewsTableMissing && !studentAlreadySubmitted && (
           <form
             onSubmit={handleSaveReview}
             style={{
@@ -434,25 +567,103 @@ export default function TrainerProfileReviewsModal({
               </div>
             </div>
 
-            <textarea
-              rows={3}
-              maxLength={600}
-              required
-              placeholder={`Share your feedback about ${trainer.full_name || "your trainer"}'s teaching, clarity, and support...`}
-              value={reviewText}
-              onChange={(e) => setReviewText(e.target.value)}
-              style={{
-                width: "100%",
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #c7d2fe",
-                background: "#ffffff",
-                fontSize: "13px",
-                resize: "vertical",
-              }}
-            />
+            <div className="form-grid-2" style={{ marginBottom: "10px" }}>
+              <label className="form-field" style={{ margin: 0 }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Student / Reviewer Name *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  placeholder="Enter your full name"
+                  value={studentName}
+                  onChange={(e) => setStudentName(e.target.value)}
+                  style={{
+                    padding: "8px 11px",
+                    borderRadius: "8px",
+                    border: "1px solid #c7d2fe",
+                    background: "#ffffff",
+                    fontSize: "13px",
+                  }}
+                />
+              </label>
+              <label className="form-field" style={{ margin: 0 }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Designation *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  placeholder="e.g. College Student, Software Developer, Intern"
+                  value={designation}
+                  onChange={(e) => setDesignation(e.target.value)}
+                  style={{
+                    padding: "8px 11px",
+                    borderRadius: "8px",
+                    border: "1px solid #c7d2fe",
+                    background: "#ffffff",
+                    fontSize: "13px",
+                  }}
+                />
+              </label>
+              <label className="form-field" style={{ margin: 0 }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Degree / Qualification *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  placeholder="e.g. B.E., MBA"
+                  value={degree}
+                  onChange={(e) => setDegree(e.target.value)}
+                  style={{
+                    padding: "8px 11px",
+                    borderRadius: "8px",
+                    border: "1px solid #c7d2fe",
+                    background: "#ffffff",
+                    fontSize: "13px",
+                  }}
+                />
+              </label>
+              <label className="form-field" style={{ margin: 0 }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Course *</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  placeholder="e.g. DATA ANALYST, SAP ABAP, Python"
+                  value={courseName}
+                  onChange={(e) => setCourseName(e.target.value)}
+                  style={{
+                    padding: "8px 11px",
+                    borderRadius: "8px",
+                    border: "1px solid #c7d2fe",
+                    background: "#ffffff",
+                    fontSize: "13px",
+                  }}
+                />
+              </label>
+            </div>
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "10px" }}>
+            <label className="form-field" style={{ margin: 0 }}>
+              <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81", marginBottom: "4px" }}>Review Feedback *</span>
+              <textarea
+                rows={3}
+                maxLength={600}
+                required
+                placeholder={`Share your feedback about ${trainer.full_name || "your trainer"}'s teaching, clarity, and support...`}
+                value={reviewText}
+                onChange={(e) => setReviewText(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #c7d2fe",
+                  background: "#ffffff",
+                  fontSize: "13px",
+                  resize: "vertical",
+                }}
+              />
+            </label>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
               {myExistingReview && onDeleteReview && (
                 <button
                   type="button"
@@ -463,7 +674,11 @@ export default function TrainerProfileReviewsModal({
                   <Trash2 size={13} /> Delete My Review
                 </button>
               )}
-              <button type="submit" className="button primary compact" disabled={saving || !reviewText.trim()}>
+              <button
+                type="submit"
+                className="button primary compact"
+                disabled={saving || !studentName.trim() || !designation.trim() || !degree.trim() || !courseName.trim() || !reviewText.trim()}
+              >
                 <Send size={13} /> {saving ? "Saving…" : myExistingReview ? "Update Review" : "Submit Review"}
               </button>
             </div>
@@ -484,7 +699,9 @@ export default function TrainerProfileReviewsModal({
                 const reviewerMeta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
                 const revDate = getReviewTimestamp(rev);
-                const canDeleteCard = Boolean(onDeleteReview && !String(rev.id || "").startsWith("seed-") && (isMine || isAdmin));
+                const canDeleteCard = Boolean(onDeleteReview && isAdmin);
+                const canEditCard = Boolean(isAdmin && onUpdateReview);
+                const isEditingCard = editingReviewId === rev.id && editDraft;
                 return (
                   <div
                     key={rev.id}
@@ -495,6 +712,109 @@ export default function TrainerProfileReviewsModal({
                       borderRadius: "10px",
                     }}
                   >
+                    {isEditingCard ? (
+                      <form onSubmit={(e) => handleSaveAdminEdit(e, rev)} style={{ display: "grid", gap: "10px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <strong style={{ fontSize: "13px", color: "var(--ink)" }}>Edit Student Review</strong>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <StarRow
+                              rating={editDraft.rating}
+                              hoverRating={editDraft.hoverRating || 0}
+                              onHover={(val) => setEditDraft((prev) => ({ ...prev, hoverRating: val }))}
+                              onSelect={(val) => setEditDraft((prev) => ({ ...prev, rating: val }))}
+                              size={17}
+                              interactive={true}
+                            />
+                            <span style={{ fontSize: "12px", fontWeight: 700, color: "#92400e" }}>{editDraft.rating}/5</span>
+                          </div>
+                        </div>
+
+                        <div className="form-grid-2">
+                          <label className="form-field" style={{ margin: 0 }}>
+                            <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Name *</span>
+                            <input
+                              type="text"
+                              required
+                              maxLength={120}
+                              value={editDraft.studentName}
+                              onChange={(e) => setEditDraft((prev) => ({ ...prev, studentName: e.target.value }))}
+                            />
+                          </label>
+                          <label className="form-field" style={{ margin: 0 }}>
+                            <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Designation *</span>
+                            <input
+                              type="text"
+                              required
+                              maxLength={120}
+                              placeholder="e.g. Software Developer, Intern"
+                              value={editDraft.designation}
+                              onChange={(e) => setEditDraft((prev) => ({ ...prev, designation: e.target.value }))}
+                            />
+                          </label>
+                          <label className="form-field" style={{ margin: 0 }}>
+                            <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Degree / Qualification *</span>
+                            <input
+                              type="text"
+                              required
+                              maxLength={80}
+                              placeholder="e.g. B.E., MBA"
+                              value={editDraft.degree}
+                              onChange={(e) => setEditDraft((prev) => ({ ...prev, degree: e.target.value }))}
+                            />
+                          </label>
+                          <label className="form-field" style={{ margin: 0 }}>
+                            <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Course Name *</span>
+                            <input
+                              type="text"
+                              required
+                              maxLength={120}
+                              placeholder="e.g. Python, SAP ABAP"
+                              value={editDraft.courseName}
+                              onChange={(e) => setEditDraft((prev) => ({ ...prev, courseName: e.target.value }))}
+                            />
+                          </label>
+                        </div>
+
+                        <label className="form-field" style={{ margin: 0 }}>
+                          <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Feedback *</span>
+                          <textarea
+                            rows={3}
+                            required
+                            maxLength={1000}
+                            value={editDraft.reviewText}
+                            onChange={(e) => setEditDraft((prev) => ({ ...prev, reviewText: e.target.value }))}
+                          />
+                        </label>
+
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer" }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(editDraft.canUseOnDashboard)}
+                              onChange={(e) => setEditDraft((prev) => ({ ...prev, canUseOnDashboard: e.target.checked }))}
+                            />
+                            <span>Approved for Dashboard Showcase</span>
+                          </label>
+                          <div style={{ display: "flex", gap: "8px" }}>
+                            <button
+                              type="button"
+                              className="button compact"
+                              disabled={savingEdit}
+                              onClick={() => {
+                                setEditingReviewId("");
+                                setEditDraft(null);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                            <button type="submit" className="button primary compact" disabled={savingEdit}>
+                              <CheckCircle2 size={13} /> {savingEdit ? "Saving…" : "Save Changes"}
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px", flexWrap: "wrap" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
                         <span
@@ -527,16 +847,27 @@ export default function TrainerProfileReviewsModal({
                           <small style={{ fontSize: "11px", color: "var(--muted)", display: "block", marginTop: "2px" }}>
                             {reviewerMeta ? `${reviewerMeta} · ` : ""}
                             {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
-                            {!canReview && rev.reviewer_email ? ` · ${rev.reviewer_email}` : ""}
+                            {isAdmin && rev.reviewer_email ? ` · ${rev.reviewer_email}` : ""}
                           </small>
                         </div>
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <StarRow rating={rev.rating} size={14} />
-                        {canDeleteCard && (
+                        {canEditCard && (
                           <button
                             type="button"
                             className="quiet-icon"
+                            onClick={() => startEditReview(rev)}
+                            title="Edit review"
+                            aria-label="Edit review"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
+                        {canDeleteCard && (
+                          <button
+                            type="button"
+                            className="quiet-icon danger-icon"
                             disabled={deletingId === rev.id}
                             onClick={() => handleDelete(rev)}
                             title="Delete review"
@@ -557,6 +888,8 @@ export default function TrainerProfileReviewsModal({
                       <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
                         &ldquo;{extraPraise}&rdquo;
                       </p>
+                    )}
+                      </>
                     )}
                   </div>
                 );
