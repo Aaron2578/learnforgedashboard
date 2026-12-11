@@ -21,6 +21,7 @@ import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
 import { isInternshipCourse, isItCourse, isSapCourse } from "../lib/courseUtils.js";
+import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 
 const headings = {
@@ -33,7 +34,7 @@ const headings = {
   Syllabus: ["Academic curriculum", "Course Syllabus", "Upload, review, and distribute course syllabi, curriculum roadmaps, and learning goals across all courses."],
   Attendance: ["Academic operations", "Attendance", "Record and review daily student attendance."],
   Tasks: ["Academic & Student support", "Tasks", "Assign tasks, homework, and practice milestones to students separately or in batches."],
-  Notes: ["Academic & Student support", "Tasks", "Assign tasks, homework, and practice milestones to students separately or in batches."],
+  Notes: ["Academic & Student support", "Notes", "Create and distribute class notes, study guides, and Google Drive resources to students."],
 };
 
 function formatCourseDate(value) {
@@ -132,14 +133,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   }, [notePrefillStudentId]);
 
   const notesCountByStudent = useMemo(() => {
+    const source = allStudentNotes.length > 0 ? allStudentNotes.filter(isNoteRecord) : notesSummary;
     const map = {};
-    for (const item of notesSummary) {
+    for (const item of source) {
       if (item.student_id) {
         map[item.student_id] = (map[item.student_id] || 0) + 1;
       }
     }
     return map;
-  }, [notesSummary]);
+  }, [allStudentNotes, notesSummary]);
 
   const loadData = useCallback(async (forceLoading = false) => {
     if (forceLoading) setLoading(true);
@@ -1153,18 +1155,20 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       return;
     }
 
-    // view === "Tasks" || view === "Notes" - multi-student checkbox task assignment
+    // view === "Tasks" || view === "Notes" - multi-student checkbox creation
+    const isNotesView = view === "Notes";
     const targetStudentIds = noteSelectedStudentIds.length > 0
       ? noteSelectedStudentIds
       : (values.get("student_id") || notePrefillStudentId ? [values.get("student_id") || notePrefillStudentId] : []);
     const courseId = noteFormCourseId || values.get("course_id") || null;
     const title = String(values.get("title") || "").trim();
-    const taskCategory = String(values.get("category") || "Task").trim();
-    const dueAt = values.get("due_at") ? new Date(values.get("due_at")).toISOString() : null;
+    const rawCategory = String(values.get("category") || (isNotesView ? "Class Notes" : "Task")).trim();
+    const dueAt = !isNotesView && values.get("due_at") ? new Date(values.get("due_at")).toISOString() : null;
+    const itemCategory = !isNotesView && rawCategory.toLowerCase() === "other" && !dueAt ? "Task" : rawCategory;
     let body = String(values.get("body") || "").trim();
 
     if (!title) {
-      setError("Task title is required.");
+      setError(`${isNotesView ? "Note" : "Task"} title is required.`);
       setBusy(false);
       return;
     }
@@ -1176,7 +1180,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     }
 
     if (!body) {
-      body = "Task assigned by instructor.";
+      body = isNotesView ? "Course notes and study material shared by instructor." : "Task assigned by instructor.";
     }
 
     const payloads = targetStudentIds.map((sid) => ({
@@ -1185,7 +1189,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       title,
       body,
       status: "assigned",
-      category: taskCategory,
+      category: itemCategory,
       due_at: dueAt,
       drive_url: noteDriveUrl ? noteDriveUrl.trim() : null,
       created_by: user.id,
@@ -1217,7 +1221,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       const count = targetStudentIds.length;
       setNoteSelectedStudentIds([]);
       setNoteFormCourseId("");
-      onToast(`Task assigned to ${count} student${count === 1 ? "" : "s"}!`);
+      onToast(`${isNotesView ? "Note shared with" : "Task assigned to"} ${count} student${count === 1 ? "" : "s"}!`);
       await loadData();
     }
     setBusy(false);
@@ -1228,7 +1232,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     const { error: deleteError } = await supabase.from(table).delete().eq("id", record.id);
     if (deleteError) setError(deleteError.message);
     else {
-      onToast(view === "Attendance" ? "Attendance record deleted." : "Task deleted.");
+      onToast(
+        view === "Attendance"
+          ? "Attendance record deleted."
+          : view === "Notes"
+          ? "Note deleted."
+          : "Task deleted."
+      );
       await loadData();
     }
   }
@@ -2364,6 +2374,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             ? "Upload syllabus"
             : view === "Attendance"
             ? "Record attendance"
+            : view === "Notes"
+            ? "Add note"
             : "Assign task"}
         </button>
       )}
@@ -2647,254 +2659,280 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       </form>
     )}
 
-    {showForm && (view === "Tasks" || view === "Notes") && (
-      <form className="card admin-create-form" onSubmit={createRecord}>
-        <div className="panel-heading">
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span className="portal-item-icon assignment" style={{ width: "34px", height: "34px", background: "#eef2ff", color: "#4f46e5" }}>
-                <CheckCircle2 size={18} />
-              </span>
-              <div>
-                <h2>Assign Task to Students</h2>
-                <p>Assign practical tasks, coding challenges, project milestones, and homework to students separately.</p>
+    {showForm && (view === "Tasks" || view === "Notes") && (() => {
+      const isNotesView = view === "Notes";
+      const categoryOptions = isNotesView ? NOTE_CATEGORY_OPTIONS : TASK_CATEGORY_OPTIONS;
+      return (
+        <form key={`create-${view}`} className="card admin-create-form" onSubmit={createRecord}>
+          <div className="panel-heading">
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span className="portal-item-icon assignment" style={{ width: "34px", height: "34px", background: "#eef2ff", color: "#4f46e5" }}>
+                  {isNotesView ? <FileText size={18} /> : <CheckCircle2 size={18} />}
+                </span>
+                <div>
+                  <h2>{isNotesView ? "Create & Assign Note to Students" : "Assign Task to Students"}</h2>
+                  <p>
+                    {isNotesView
+                      ? "Publish study notes, lecture summaries, and Google Drive links to selected students."
+                      : "Assign practical tasks, coding challenges, project milestones, and homework to students separately."}
+                  </p>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Individual Student Assignment Notice */}
-        <div style={{ marginTop: "12px", padding: "10px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", display: "flex", alignItems: "center", gap: "10px" }}>
-          <ShieldCheck size={18} style={{ color: "#166534", flexShrink: 0 }} />
-          <div style={{ fontSize: "12.5px", color: "#166534", lineHeight: 1.4 }}>
-            <strong>Individual Student Assignment:</strong> Each task is assigned to each selected student separately. Students can view task instructions and mark their task as completed in their portal.
+          {/* Individual Student Assignment Notice */}
+          <div style={{ marginTop: "12px", padding: "10px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", display: "flex", alignItems: "center", gap: "10px" }}>
+            <ShieldCheck size={18} style={{ color: "#166534", flexShrink: 0 }} />
+            <div style={{ fontSize: "12.5px", color: "#166534", lineHeight: 1.4 }}>
+              {isNotesView ? (
+                <>
+                  <strong>Individual Note Delivery:</strong> Each note is shared separately with the selected students and appears in their Notes session.
+                </>
+              ) : (
+                <>
+                  <strong>Individual Student Assignment:</strong> Each task is assigned to each selected student separately. Students can view task instructions and mark their task as completed in their Tasks session.
+                </>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div style={{ marginTop: "12px" }}>
-          <label className="form-field">
-            <span>Linked Course (Optional)</span>
-            <select
-              name="course_id"
-              value={noteFormCourseId}
-              onChange={(e) => {
-                const cid = e.target.value;
-                setNoteFormCourseId(cid);
-                if (cid) {
-                  const enrolled = enrollments.filter((en) => en.course_id === cid).map((en) => en.student_id);
-                  const approvedEnrolled = students.filter((s) => s.is_approved && enrolled.includes(s.id)).map((s) => s.id);
-                  if (approvedEnrolled.length > 0) {
-                    setNoteSelectedStudentIds(approvedEnrolled);
+          <div style={{ marginTop: "12px" }}>
+            <label className="form-field">
+              <span>Linked Course (Optional)</span>
+              <select
+                name="course_id"
+                value={noteFormCourseId}
+                onChange={(e) => {
+                  const cid = e.target.value;
+                  setNoteFormCourseId(cid);
+                  if (cid) {
+                    const enrolled = enrollments.filter((en) => en.course_id === cid).map((en) => en.student_id);
+                    const approvedEnrolled = students.filter((s) => s.is_approved && enrolled.includes(s.id)).map((s) => s.id);
+                    if (approvedEnrolled.length > 0) {
+                      setNoteSelectedStudentIds(approvedEnrolled);
+                    }
                   }
-                }
-              }}
-            >
-              <option value="">General / Campus-wide (All Courses)</option>
-              {courses.map((course) => (
-                <option key={course.id} value={course.id}>{course.code} · {course.name}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {/* Multi-Student Checkbox Selection */}
-        <div style={{ marginTop: "14px", padding: "14px", background: "#f8fafc", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
-            <span style={{ fontWeight: 750, color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px", fontSize: "13.5px" }}>
-              <Users size={16} style={{ color: "#4f46e5" }} />
-              <span>Select Students to Assign Task To *</span>
-            </span>
-            <span className="badge blue" style={{ fontSize: "11.5px", padding: "3px 8px" }}>
-              {noteSelectedStudentIds.length} student{noteSelectedStudentIds.length === 1 ? "" : "s"} selected
-            </span>
+                }}
+              >
+                <option value="">General / Campus-wide (All Courses)</option>
+                {courses.map((course) => (
+                  <option key={course.id} value={course.id}>{course.code} · {course.name}</option>
+                ))}
+              </select>
+            </label>
           </div>
 
-          {/* Quick Actions & Search Filter */}
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "10px", alignItems: "center" }}>
-            <input
-              type="search"
-              placeholder="Search student by name or email…"
-              value={noteStudentSearch}
-              onChange={(e) => setNoteStudentSearch(e.target.value)}
-              style={{ flex: 1, minWidth: "180px", height: "32px", fontSize: "12px", padding: "0 10px", borderRadius: "6px", border: "1px solid var(--line)", background: "#fff" }}
-            />
-            <button
-              type="button"
-              className="button compact"
-              style={{ fontSize: "11.5px", height: "32px" }}
-              onClick={() => {
-                const allApproved = students.filter((s) => s.is_approved).map((s) => s.id);
-                setNoteSelectedStudentIds(allApproved);
-              }}
-            >
-              <Check size={12} /> Select All ({students.filter((s) => s.is_approved).length})
-            </button>
-            {noteFormCourseId && (
+          {/* Multi-Student Checkbox Selection */}
+          <div style={{ marginTop: "14px", padding: "14px", background: "#f8fafc", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
+              <span style={{ fontWeight: 750, color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px", fontSize: "13.5px" }}>
+                <Users size={16} style={{ color: "#4f46e5" }} />
+                <span>{isNotesView ? "Select Students to Share Note With *" : "Select Students to Assign Task To *"}</span>
+              </span>
+              <span className="badge blue" style={{ fontSize: "11.5px", padding: "3px 8px" }}>
+                {noteSelectedStudentIds.length} student{noteSelectedStudentIds.length === 1 ? "" : "s"} selected
+              </span>
+            </div>
+
+            {/* Quick Actions & Search Filter */}
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "10px", alignItems: "center" }}>
+              <input
+                type="search"
+                placeholder="Search student by name or email…"
+                value={noteStudentSearch}
+                onChange={(e) => setNoteStudentSearch(e.target.value)}
+                style={{ flex: 1, minWidth: "180px", height: "32px", fontSize: "12px", padding: "0 10px", borderRadius: "6px", border: "1px solid var(--line)", background: "#fff" }}
+              />
               <button
                 type="button"
                 className="button compact"
                 style={{ fontSize: "11.5px", height: "32px" }}
                 onClick={() => {
-                  const enrolled = enrollments.filter((en) => en.course_id === noteFormCourseId).map((en) => en.student_id);
-                  const approvedEnrolled = students.filter((s) => s.is_approved && enrolled.includes(s.id)).map((s) => s.id);
-                  setNoteSelectedStudentIds(approvedEnrolled);
+                  const allApproved = students.filter((s) => s.is_approved).map((s) => s.id);
+                  setNoteSelectedStudentIds(allApproved);
                 }}
               >
-                <BookOpen size={12} /> Select Enrolled ({coursesById[noteFormCourseId]?.code})
+                <Check size={12} /> Select All ({students.filter((s) => s.is_approved).length})
               </button>
-            )}
-            {noteSelectedStudentIds.length > 0 && (
-              <button
-                type="button"
-                className="button compact"
-                style={{ fontSize: "11.5px", height: "32px", color: "var(--danger)" }}
-                onClick={() => setNoteSelectedStudentIds([])}
-              >
-                Clear Selection
-              </button>
-            )}
-          </div>
+              {noteFormCourseId && (
+                <button
+                  type="button"
+                  className="button compact"
+                  style={{ fontSize: "11.5px", height: "32px" }}
+                  onClick={() => {
+                    const enrolled = enrollments.filter((en) => en.course_id === noteFormCourseId).map((en) => en.student_id);
+                    const approvedEnrolled = students.filter((s) => s.is_approved && enrolled.includes(s.id)).map((s) => s.id);
+                    setNoteSelectedStudentIds(approvedEnrolled);
+                  }}
+                >
+                  <BookOpen size={12} /> Select Enrolled ({coursesById[noteFormCourseId]?.code})
+                </button>
+              )}
+              {noteSelectedStudentIds.length > 0 && (
+                <button
+                  type="button"
+                  className="button compact"
+                  style={{ fontSize: "11.5px", height: "32px", color: "var(--danger)" }}
+                  onClick={() => setNoteSelectedStudentIds([])}
+                >
+                  Clear Selection
+                </button>
+              )}
+            </div>
 
-          {/* Checkbox List Box */}
-          <div
-            style={{
-              maxHeight: "220px",
-              overflowY: "auto",
-              border: "1px solid var(--line)",
-              borderRadius: "8px",
-              background: "#ffffff",
-              padding: "6px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "4px",
-            }}
-          >
-            {students
-              .filter((s) => s.is_approved)
-              .filter((s) => {
-                if (!noteStudentSearch.trim()) return true;
-                const q = noteStudentSearch.trim().toLowerCase();
-                return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
-              })
-              .map((student) => {
-                const isChecked = noteSelectedStudentIds.includes(student.id);
-                const isEnrolled = noteFormCourseId
-                  ? enrollments.some((en) => en.course_id === noteFormCourseId && en.student_id === student.id)
-                  : false;
+            {/* Checkbox List Box */}
+            <div
+              style={{
+                maxHeight: "220px",
+                overflowY: "auto",
+                border: "1px solid var(--line)",
+                borderRadius: "8px",
+                background: "#ffffff",
+                padding: "6px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "4px",
+              }}
+            >
+              {students
+                .filter((s) => s.is_approved)
+                .filter((s) => {
+                  if (!noteStudentSearch.trim()) return true;
+                  const q = noteStudentSearch.trim().toLowerCase();
+                  return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
+                })
+                .map((student) => {
+                  const isChecked = noteSelectedStudentIds.includes(student.id);
+                  const isEnrolled = noteFormCourseId
+                    ? enrollments.some((en) => en.course_id === noteFormCourseId && en.student_id === student.id)
+                    : false;
 
-                return (
-                  <label
-                    key={student.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "10px",
-                      padding: "7px 10px",
-                      borderRadius: "6px",
-                      background: isChecked ? "#eef2ff" : "#ffffff",
-                      border: isChecked ? "1px solid #c7d2fe" : "1px solid transparent",
-                      cursor: "pointer",
-                      userSelect: "none",
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setNoteSelectedStudentIds((prev) => [...prev, student.id]);
-                        } else {
-                          setNoteSelectedStudentIds((prev) => prev.filter((id) => id !== student.id));
-                        }
+                  return (
+                    <label
+                      key={student.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "7px 10px",
+                        borderRadius: "6px",
+                        background: isChecked ? "#eef2ff" : "#ffffff",
+                        border: isChecked ? "1px solid #c7d2fe" : "1px solid transparent",
+                        cursor: "pointer",
+                        userSelect: "none",
+                        transition: "all 0.15s ease",
                       }}
-                      style={{ width: "16px", height: "16px", accentColor: "#4f46e5", cursor: "pointer" }}
-                    />
-                    <span className="student-avatar" style={{ width: "26px", height: "26px", fontSize: "11px" }}>
-                      {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                      <div style={{ minWidth: 0 }}>
-                        <strong style={{ fontSize: "13px", color: "var(--ink)", display: "block" }}>
-                          {student.full_name || student.email}
-                        </strong>
-                        <small style={{ fontSize: "11px", color: "var(--muted)" }}>{student.email}</small>
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setNoteSelectedStudentIds((prev) => [...prev, student.id]);
+                          } else {
+                            setNoteSelectedStudentIds((prev) => prev.filter((id) => id !== student.id));
+                          }
+                        }}
+                        style={{ width: "16px", height: "16px", accentColor: "#4f46e5", cursor: "pointer" }}
+                      />
+                      <span className="student-avatar" style={{ width: "26px", height: "26px", fontSize: "11px" }}>
+                        {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                        <div style={{ minWidth: 0 }}>
+                          <strong style={{ fontSize: "13px", color: "var(--ink)", display: "block" }}>
+                            {student.full_name || student.email}
+                          </strong>
+                          <small style={{ fontSize: "11px", color: "var(--muted)" }}>{student.email}</small>
+                        </div>
+                        {isEnrolled && (
+                          <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            Enrolled
+                          </span>
+                        )}
                       </div>
-                      {isEnrolled && (
-                        <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                          Enrolled
-                        </span>
-                      )}
-                    </div>
-                  </label>
-                );
-              })}
-            {students.filter((s) => s.is_approved).length === 0 && (
-              <div style={{ padding: "16px", textAlign: "center", color: "var(--muted)", fontSize: "12px" }}>
-                No approved students found.
-              </div>
-            )}
+                    </label>
+                  );
+                })}
+              {students.filter((s) => s.is_approved).length === 0 && (
+                <div style={{ padding: "16px", textAlign: "center", color: "var(--muted)", fontSize: "12px" }}>
+                  No approved students found.
+                </div>
+              )}
+            </div>
+            <small className="muted" style={{ display: "block", marginTop: "6px", fontSize: "11.5px" }}>
+              {isNotesView
+                ? "Check each student who should receive this study note."
+                : "Check each student who should receive this task assignment."}
+            </small>
           </div>
-          <small className="muted" style={{ display: "block", marginTop: "6px", fontSize: "11.5px" }}>
-            Check each student who should receive this task assignment.
-          </small>
-        </div>
 
-        <div className="form-grid-2" style={{ marginTop: "14px" }}>
-          <label className="form-field">
-            <span>Task Title *</span>
-            <input name="title" required maxLength={150} placeholder="e.g. Implement Binary Search Tree, Week 4 Homework" />
+          <div className="form-grid-2" style={{ marginTop: "14px" }}>
+            <label className="form-field">
+              <span>{isNotesView ? "Note Title *" : "Task Title *"}</span>
+              <input
+                name="title"
+                required
+                maxLength={150}
+                placeholder={isNotesView ? "e.g. Week 4 Lecture Summary, SAP ABAP Cheat Sheet" : "e.g. Implement Binary Search Tree, Week 4 Homework"}
+              />
+            </label>
+
+            <label className="form-field">
+              <span>{isNotesView ? "Note Category" : "Task Category"}</span>
+              <select name="category" defaultValue={isNotesView ? "Class Notes" : "Task"}>
+                {categoryOptions.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+                {isNotesView && <option value="Other">Other</option>}
+              </select>
+            </label>
+          </div>
+
+          {!isNotesView && (
+            <label className="form-field" style={{ marginTop: "12px" }}>
+              <span>Due Date / Deadline (Optional)</span>
+              <input name="due_at" type="datetime-local" />
+            </label>
+          )}
+
+          <label className="form-field" style={{ marginTop: "12px" }}>
+            <span>Google Drive Resource Link (Optional)</span>
+            <input
+              type="url"
+              placeholder="https://drive.google.com/file/d/... or Google Drive folder"
+              value={noteDriveUrl}
+              onChange={(e) => setNoteDriveUrl(e.target.value)}
+            />
           </label>
 
-          <label className="form-field">
-            <span>Task Category</span>
-            <select name="category" defaultValue="Task">
-              <option value="Task">Task</option>
-              <option value="Practice Data Sets">Practice Data Sets</option>
-              <option value="Projects">Projects</option>
-              <option value="Homework">Homework</option>
-              <option value="Class Notes">Class Notes Review</option>
-              <option value="Lab Exercise">Lab Exercise</option>
-              <option value="Other">Other</option>
-            </select>
+          <label className="form-field" style={{ marginTop: "14px" }}>
+            <span>{isNotesView ? "Note Content & Study Details *" : "Task Instructions & Requirements *"}</span>
+            <textarea
+              name="body"
+              rows={4}
+              maxLength={10000}
+              required
+              placeholder={isNotesView
+                ? "Write key concepts, study notes, reference summary, or reading points..."
+                : "Explain the task objectives, requirements, submission format, or practice problem details..."}
+            />
           </label>
-        </div>
 
-        <label className="form-field" style={{ marginTop: "12px" }}>
-          <span>Due Date / Deadline (Optional)</span>
-          <input name="due_at" type="datetime-local" />
-        </label>
-
-        <label className="form-field" style={{ marginTop: "12px" }}>
-          <span>Google Drive Resource Link (Optional)</span>
-          <input
-            type="url"
-            placeholder="https://drive.google.com/file/d/... or Google Drive folder"
-            value={noteDriveUrl}
-            onChange={(e) => setNoteDriveUrl(e.target.value)}
-          />
-        </label>
-
-        <label className="form-field" style={{ marginTop: "14px" }}>
-          <span>Task Instructions &amp; Requirements *</span>
-          <textarea
-            name="body"
-            rows={4}
-            maxLength={10000}
-            required
-            placeholder="Explain the task objectives, requirements, submission format, or practice problem details..."
-          />
-        </label>
-
-        <div className="form-actions" style={{ marginTop: "18px" }}>
-          <button className="button" type="button" onClick={() => { setShowForm(false); setNotePrefillStudentId(""); setNoteSelectedStudentIds([]); }}>Cancel</button>
-          <button className="button primary" disabled={busy}>
-            <Plus size={14} />
-            {busy ? "Assigning task…" : "Assign Task to Selected Students"}
-          </button>
-        </div>
-      </form>
-    )}
+          <div className="form-actions" style={{ marginTop: "18px" }}>
+            <button className="button" type="button" onClick={() => { setShowForm(false); setNotePrefillStudentId(""); setNoteSelectedStudentIds([]); }}>Cancel</button>
+            <button className="button primary" disabled={busy}>
+              <Plus size={14} />
+              {busy
+                ? (isNotesView ? "Sharing note…" : "Assigning task…")
+                : (isNotesView ? "Share Note with Selected Students" : "Assign Task to Selected Students")}
+            </button>
+          </div>
+        </form>
+      );
+    })()}
     {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Overview" ? <>
       <section className="metrics student-metrics">
         <article className="card metric-card">
@@ -4288,7 +4326,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           .filter((c) => allInternCourseIdSet.has(c.id) && (c.instructor || c.trainer_id))
           .map((c) => c.trainer_id || c.instructor)
       );
-      const internTasks = allStudentNotes.filter((n) => allInternCourseIdSet.has(n.course_id) || enrolledInternIds.has(n.student_id));
+      const internTasks = allStudentNotes.filter((n) => (allInternCourseIdSet.has(n.course_id) || enrolledInternIds.has(n.student_id)) && isTaskRecord(n));
       const internAssignIds = new Set(internAssignments.filter((a) => allInternCourseIdSet.has(a.course_id)).map((a) => a.id));
       const internSubsCount = internSubmissions.filter((s) => internAssignIds.has(s.assignment_id) || enrolledInternIds.has(s.student_id)).length;
 
@@ -4548,32 +4586,57 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           setShowForm(true);
         }}
       />
-    ) : (
+    ) : (() => {
+      const isNotesView = view === "Notes";
+      const sessionRecords = records.filter((r) => (isNotesView ? isNoteRecord(r) : isTaskRecord(r)));
+      const visibleSessionRecords = sessionRecords.filter((record) => {
+        if (selectedStudentFilter !== "all" && record.student_id !== selectedStudentFilter) {
+          return false;
+        }
+        if (!isNotesView) {
+          if (noteFilter === "assigned" && record.status === "completed") return false;
+          if (noteFilter === "completed" && record.status !== "completed") return false;
+        }
+        const student = studentsById[record.student_id];
+        const course = coursesById[record.course_id];
+        const haystack = `${record.title} ${record.body} ${record.category || ""} ${student?.full_name || ""} ${student?.email || ""} ${course?.name || ""} ${course?.code || ""}`.toLowerCase();
+        return haystack.includes(query.trim().toLowerCase());
+      });
+
+      return (
       <div className="admin-notes-section">
         <div className="student-admin-toolbar" style={{ marginBottom: "16px", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
-          <div className="form-actions" role="group" aria-label="Filter notes">
-            <button
-              type="button"
-              className={`button ${noteFilter === "all" ? "primary" : ""}`}
-              onClick={() => setNoteFilter("all")}
-            >
-              All Tasks ({records.length})
-            </button>
-            <button
-              type="button"
-              className={`button ${noteFilter === "assigned" ? "primary" : ""}`}
-              onClick={() => setNoteFilter("assigned")}
-            >
-              <Clock3 size={13} /> Assigned ({records.filter((r) => r.status !== "completed").length})
-            </button>
-            <button
-              type="button"
-              className={`button ${noteFilter === "completed" ? "primary" : ""}`}
-              onClick={() => setNoteFilter("completed")}
-            >
-              <Check size={13} /> Completed ({records.filter((r) => r.status === "completed").length})
-            </button>
-          </div>
+          {!isNotesView ? (
+            <div className="form-actions" role="group" aria-label="Filter tasks">
+              <button
+                type="button"
+                className={`button ${noteFilter === "all" ? "primary" : ""}`}
+                onClick={() => setNoteFilter("all")}
+              >
+                All Tasks ({sessionRecords.length})
+              </button>
+              <button
+                type="button"
+                className={`button ${noteFilter === "assigned" ? "primary" : ""}`}
+                onClick={() => setNoteFilter("assigned")}
+              >
+                <Clock3 size={13} /> Assigned ({sessionRecords.filter((r) => r.status !== "completed").length})
+              </button>
+              <button
+                type="button"
+                className={`button ${noteFilter === "completed" ? "primary" : ""}`}
+                onClick={() => setNoteFilter("completed")}
+              >
+                <Check size={13} /> Completed ({sessionRecords.filter((r) => r.status === "completed").length})
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <span className="badge blue" style={{ fontSize: "12px", padding: "5px 10px" }}>
+                <FileText size={13} /> {sessionRecords.length} {sessionRecords.length === 1 ? "Note" : "Notes"} Shared
+              </span>
+            </div>
+          )}
 
           <div className="admin-notes-student-filter" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Filter by Student:</span>
@@ -4583,14 +4646,17 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               onChange={(e) => setSelectedStudentFilter(e.target.value)}
               style={{ height: "34px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "#ffffff", fontSize: "12.5px" }}
             >
-              <option value="all">👥 All Students ({records.length} tasks)</option>
+              <option value="all">
+                👥 All Students ({sessionRecords.length} {isNotesView ? "notes" : "tasks"})
+              </option>
               {students
                 .filter((s) => s.is_approved)
                 .map((s) => {
-                  const count = records.filter((r) => r.student_id === s.id).length;
+                  const count = sessionRecords.filter((r) => r.student_id === s.id).length;
+                  const noun = isNotesView ? "note" : "task";
                   return (
                     <option key={s.id} value={s.id}>
-                      {s.full_name || s.email} ({count} task{count === 1 ? "" : "s"})
+                      {s.full_name || s.email} ({count} {noun}{count === 1 ? "" : "s"})
                     </option>
                   );
                 })}
@@ -4605,7 +4671,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 {(studentsById[selectedStudentFilter]?.full_name || "S").slice(0, 1).toUpperCase()}
               </span>
               <span style={{ fontSize: "13px", color: "#166534" }}>
-                Viewing tasks specifically for <strong>{studentsById[selectedStudentFilter]?.full_name || studentsById[selectedStudentFilter]?.email}</strong>
+                Viewing {isNotesView ? "notes" : "tasks"} specifically for <strong>{studentsById[selectedStudentFilter]?.full_name || studentsById[selectedStudentFilter]?.email}</strong>
               </span>
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
@@ -4618,7 +4684,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                   setShowForm(true);
                 }}
               >
-                <Plus size={12} /> Assign Task for this Student
+                <Plus size={12} /> {isNotesView ? "Add Note for this Student" : "Assign Task for this Student"}
               </button>
               <button
                 type="button"
@@ -4632,44 +4698,33 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         )}
 
         <section className="admin-work-list">
-          {records
-            .filter((record) => {
-              if (selectedStudentFilter !== "all" && record.student_id !== selectedStudentFilter) {
-                return false;
-              }
-              if (noteFilter === "assigned" && record.status === "completed") return false;
-              if (noteFilter === "completed" && record.status !== "completed") return false;
-              const student = studentsById[record.student_id];
-              const course = coursesById[record.course_id];
-              const haystack = `${record.title} ${record.body} ${record.category || ""} ${student?.full_name || ""} ${student?.email || ""} ${course?.name || ""} ${course?.code || ""}`.toLowerCase();
-              return haystack.includes(query.trim().toLowerCase());
-            })
-            .map((record) => {
+          {visibleSessionRecords.map((record) => {
               const student = studentsById[record.student_id];
               const course = coursesById[record.course_id];
               const driveUrl = record.drive_url || extractDriveUrl(record.body);
               const cleanBody = cleanNoteBody(record.body, driveUrl);
               const docType = getDriveDocTypeLabel(driveUrl);
+              const isCompleted = !isNotesView && record.status === "completed";
 
               return (
                 <article className="card admin-assignment-card note-card" key={record.id}>
                   <div className="panel-heading" style={{ alignItems: "flex-start" }}>
                     <div className="admin-assignment-title" style={{ flex: 1 }}>
-                      <span className="portal-item-icon assignment" style={{ width: "42px", height: "42px", flexShrink: 0, background: record.status === "completed" ? "#ecfdf5" : "#eef2ff", color: record.status === "completed" ? "#059669" : "#4f46e5" }}>
-                        <CheckCircle2 size={18} />
+                      <span className="portal-item-icon assignment" style={{ width: "42px", height: "42px", flexShrink: 0, background: isCompleted ? "#ecfdf5" : "#eef2ff", color: isCompleted ? "#059669" : "#4f46e5" }}>
+                        {isNotesView ? <FileText size={18} /> : <CheckCircle2 size={18} />}
                       </span>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
-                          <h2 style={{ fontSize: "16px", fontWeight: 700, margin: 0, color: "var(--ink)", textDecoration: record.status === "completed" ? "line-through" : "none" }}>{record.title}</h2>
+                          <h2 style={{ fontSize: "16px", fontWeight: 700, margin: 0, color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none" }}>{record.title}</h2>
                           {course && (
                             <span className="course-code-badge" style={{ fontSize: "11px" }}>
                               {course.code}
                             </span>
                           )}
                           <span className="badge blue" style={{ fontSize: "11px", fontWeight: 650 }}>
-                            {record.category || "Task"}
+                            {record.category || (isNotesView ? "Class Notes" : "Task")}
                           </span>
-                          {record.status === "completed" ? (
+                          {!isNotesView && (isCompleted ? (
                             <span
                               className="badge green"
                               style={{
@@ -4695,7 +4750,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             >
                               <Clock3 size={11} /> Status: Assigned
                             </span>
-                          )}
+                          ))}
                         </div>
 
                         <p style={{ margin: "4px 0 0", fontSize: "13px", color: "var(--muted)" }}>
@@ -4704,7 +4759,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           <span style={{ marginLeft: "10px", fontSize: "12px", opacity: 0.8 }}>
                             {formatCourseDate(record.created_at)}
                           </span>
-                          {record.due_at && (
+                          {!isNotesView && record.due_at && (
                             <span style={{ marginLeft: "10px", fontSize: "12px", color: "#d97706", fontWeight: 600 }}>
                               Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(record.due_at))}
                             </span>
@@ -4714,14 +4769,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     </div>
 
                     <div className="heading-actions" style={{ flexShrink: 0 }}>
-                      <button
-                        className="button compact"
-                        type="button"
-                        onClick={() => toggleAdminTaskStatus(record)}
-                        title="Toggle task completion status for this student"
-                      >
-                        <CheckCircle2 size={12} /> {record.status === "completed" ? "Mark Assigned" : "Mark Completed"}
-                      </button>
+                      {!isNotesView && (
+                        <button
+                          className="button compact"
+                          type="button"
+                          onClick={() => toggleAdminTaskStatus(record)}
+                          title="Toggle task completion status for this student"
+                        >
+                          <CheckCircle2 size={12} /> {isCompleted ? "Mark Assigned" : "Mark Completed"}
+                        </button>
+                      )}
                       <button
                         className="button compact"
                         type="button"
@@ -4729,9 +4786,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           setSharingNoteRecord(sharingNoteRecord?.id === record.id ? null : record);
                           setShareTargetStudentId("");
                         }}
-                        title="Assign this task to another student separately"
+                        title={isNotesView ? "Share this note with another student" : "Assign this task to another student separately"}
                       >
-                        <Users size={12} /> Assign to another student
+                        <Users size={12} /> {isNotesView ? "Share with another student" : "Assign to another student"}
                       </button>
                       <button
                         className="button compact"
@@ -4741,14 +4798,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           setNoteRecipientType("single");
                           setShowForm(true);
                         }}
-                        title={`Assign another task specifically for ${student?.full_name || "this student"}`}
+                        title={isNotesView
+                          ? `Add another note specifically for ${student?.full_name || "this student"}`
+                          : `Assign another task specifically for ${student?.full_name || "this student"}`}
                       >
                         <Plus size={12} /> Add for this student
                       </button>
-                      <button className="button compact" type="button" onClick={() => setEditingRecord(record)} title="Edit task details">
+                      <button className="button compact" type="button" onClick={() => setEditingRecord(record)} title={isNotesView ? "Edit note details" : "Edit task details"}>
                         <Pencil size={13} /> Edit
                       </button>
-                      <button className="quiet-icon danger-icon" type="button" onClick={() => deleteRecord(record)} aria-label="Delete task">
+                      <button className="quiet-icon danger-icon" type="button" onClick={() => deleteRecord(record)} aria-label={isNotesView ? "Delete note" : "Delete task"}>
                         <Trash2 size={15} />
                       </button>
                     </div>
@@ -4969,11 +5028,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               );
             })}
 
-          {!records.length && (
+          {!visibleSessionRecords.length && (
             <div className="card portal-empty">
-              <CheckCircle2 size={24} />
-              <strong>No tasks assigned yet</strong>
-              <span>Use the "Assign task" button above to assign tasks, homework, or milestones to students.</span>
+              {isNotesView ? <FileText size={24} /> : <CheckCircle2 size={24} />}
+              <strong>{isNotesView ? "No notes shared yet" : "No tasks assigned yet"}</strong>
+              <span>
+                {isNotesView
+                  ? 'Use the "Add note" button above to share class notes, study guides, or Drive resources.'
+                  : 'Use the "Assign task" button above to assign tasks, homework, or milestones to students.'}
+              </span>
             </div>
           )}
         </section>
@@ -4992,7 +5055,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           />
         )}
       </div>
-    )}
+      );
+    })()}
 
     {editingCourse && (
       <EditCourseModal

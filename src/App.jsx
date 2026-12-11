@@ -56,6 +56,7 @@ const NAV_ITEMS = [
   { label: "Drive & Files", icon: HardDrive },
   { label: "Attendance", icon: ClipboardCheck },
   { label: "Tasks", icon: CheckCircle2 },
+  { label: "Notes", icon: FileText },
   { label: "Reports", icon: BarChart3 },
   { label: "Assignments", icon: FileSpreadsheet },
   { label: "Tests", icon: CheckCircle2 },

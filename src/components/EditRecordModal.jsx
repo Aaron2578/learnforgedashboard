@@ -4,7 +4,7 @@ import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel } from "../lib/dri
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 
 export default function EditRecordModal({
-  view, // "Attendance" | "Notes"
+  view, // "Attendance" | "Notes" | "Tasks"
   record,
   students,
   courses,
@@ -13,6 +13,9 @@ export default function EditRecordModal({
   onDelete,
 }) {
   const isAttendance = view === "Attendance";
+  const isTask = view === "Tasks";
+  const itemLabel = isTask ? "Task" : "Note";
+  const itemLower = isTask ? "task" : "note";
   const [studentId, setStudentId] = useState(record.student_id || "");
   const [courseId, setCourseId] = useState(record.course_id || "");
   const [attendanceDate, setAttendanceDate] = useState(record.attendance_date || "");
@@ -35,7 +38,7 @@ export default function EditRecordModal({
       return;
     }
     if (!isAttendance && !title.trim()) {
-      setError("Note title is required.");
+      setError(`${itemLabel} title is required.`);
       return;
     }
     setSaving(true);
@@ -79,8 +82,8 @@ export default function EditRecordModal({
               {isAttendance ? <Clock3 size={18} /> : <FileText size={18} />}
             </span>
             <div>
-              <h2>{isAttendance ? "Edit Attendance" : "Edit Student Note"}</h2>
-              <p>{isAttendance ? "Update date, status, or notes for this student." : "Update note details, course association, or Google Drive link."}</p>
+              <h2>{isAttendance ? "Edit Attendance" : `Edit Student ${itemLabel}`}</h2>
+              <p>{isAttendance ? "Update date, status, or notes for this student." : `Update ${itemLower} details, course association, or Google Drive link.`}</p>
             </div>
           </div>
           <button type="button" className="quiet-icon" onClick={onClose} aria-label="Close modal">
@@ -172,14 +175,14 @@ export default function EditRecordModal({
           ) : (
             <>
               <label className="form-field" style={{ marginTop: "12px" }}>
-                <span>Note Title *</span>
+                <span>{itemLabel} Title *</span>
                 <input
                   type="text"
                   required
                   maxLength={150}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Midterm Progress Review, Lecture 4 Notes"
+                  placeholder={isTask ? "e.g. Week 4 Coding Task, Lab Exercise" : "e.g. Midterm Progress Review, Lecture 4 Notes"}
                 />
               </label>
 
@@ -219,13 +222,13 @@ export default function EditRecordModal({
               </label>
 
               <label className="form-field" style={{ marginTop: "12px" }}>
-                <span>Note Details / Description (optional if Drive link provided)</span>
+                <span>{itemLabel} Details / Instructions (optional if Drive link provided)</span>
                 <textarea
                   rows={4}
                   maxLength={10000}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Enter study observations, instructions, or reading guide..."
+                  placeholder={isTask ? "Enter task instructions, deliverables, or requirements..." : "Enter study observations, instructions, or reading guide..."}
                 />
               </label>
             </>
@@ -241,7 +244,7 @@ export default function EditRecordModal({
                 className="button danger-icon"
                 style={{ color: "var(--red)", borderColor: "rgba(239, 68, 68, 0.3)" }}
                 onClick={() => {
-                  if (window.confirm(`Delete this ${isAttendance ? "attendance record" : "note"}?`)) {
+                  if (window.confirm(`Delete this ${isAttendance ? "attendance record" : itemLower}?`)) {
                     onDelete(record);
                     onClose();
                   }

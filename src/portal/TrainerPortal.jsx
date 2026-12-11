@@ -58,6 +58,7 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
+import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
@@ -69,6 +70,7 @@ const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.
 const TRAINER_NAV = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Notes", icon: FileText },
+  { label: "Tasks", icon: CheckCircle2 },
   { label: "Assignments", icon: BookOpen },
   { label: "Internships", icon: Briefcase },
   { label: "Attendance", icon: CalendarCheck },
@@ -579,6 +581,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }, [taskCourseId, myTrainerCourseIds]);
 
   useEffect(() => {
+    setTaskCategoryFilter("all");
+    setTaskStatusFilter("all");
+    if (activeTab === "Notes") {
+      setTaskCategory((prev) =>
+        NOTE_CATEGORY_OPTIONS.includes(prev) || prev === "Other" ? prev : "Class Notes"
+      );
+    } else if (activeTab === "Tasks") {
+      setTaskCategory((prev) => (TASK_CATEGORY_OPTIONS.includes(prev) ? prev : "Task"));
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
     if (syllabusCourseId && !myTrainerCourseIds.has(syllabusCourseId)) {
       setSyllabusCourseId(myTrainerCourses[0]?.id || "");
     }
@@ -819,12 +833,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // ----------------------------------------------------
   async function handleCreateTask(e) {
     e.preventDefault();
+    const isNotesMode = activeTab === "Notes";
+    const resolvedCategory = isNotesMode
+      ? (NOTE_CATEGORY_OPTIONS.includes(taskCategory) || taskCategory === "Other" ? taskCategory : "Class Notes")
+      : (TASK_CATEGORY_OPTIONS.includes(taskCategory) ? taskCategory : "Task");
+
     if (!taskTitle.trim()) {
-      setError("Note / task title is required.");
+      setError(`${isNotesMode ? "Note" : "Task"} title is required.`);
       return;
     }
     if (taskSelectedStudents.length === 0) {
-      setError("Select at least one student to assign this note.");
+      setError(`Select at least one student to assign this ${isNotesMode ? "note" : "task"}.`);
       return;
     }
 
@@ -832,15 +851,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     setError("");
 
     try {
-      const dueIso = taskDueAt ? new Date(taskDueAt).toISOString() : null;
+      const dueIso = !isNotesMode && taskDueAt ? new Date(taskDueAt).toISOString() : null;
       const payloads = taskSelectedStudents.map((sid) => ({
         student_id: sid,
         course_id: taskCourseId || null,
         title: taskTitle.trim(),
-        body: taskInstructions.trim() || "Course notes and materials.",
+        body: taskInstructions.trim() || (isNotesMode ? "Course notes and study materials." : "Task assigned by instructor."),
         drive_url: noteDriveUrl.trim() || null,
         status: "assigned",
-        category: taskCategory || "Class Notes",
+        category: resolvedCategory,
         due_at: dueIso,
         created_by: user.id,
       }));
@@ -864,7 +883,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           student_id: sid,
           course_id: taskCourseId || null,
           title: taskTitle.trim(),
-          body: taskInstructions.trim() || "Course notes and materials.",
+          body: taskInstructions.trim() || (isNotesMode ? "Course notes and study materials." : "Task assigned by instructor."),
           created_by: user.id,
         }));
         const retry = await supabase.from("student_notes").insert(fallback).select();
@@ -884,7 +903,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const targetName = taskSelectedStudents.length === 1 
         ? (studentsById[taskSelectedStudents[0]]?.full_name || "student") 
         : `${taskSelectedStudents.length} students`;
-      setToast(`Note / task successfully assigned separately to ${targetName}!`);
+      setToast(`${isNotesMode ? "Note shared" : "Task assigned"} separately with ${targetName}!`);
       setShowTaskForm(false);
       setTaskTitle("");
       setTaskInstructions("");
@@ -893,7 +912,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       setTaskSelectedStudents([]);
       loadTrainerData(false);
     } catch (err) {
-      setError(err.message || "Failed to assign note.");
+      setError(err.message || `Failed to save ${isNotesMode ? "note" : "task"}.`);
     } finally {
       setBusy(false);
     }
@@ -1957,7 +1976,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     }).length;
     const overallAttRate = attWorkingDays > 0 ? Math.round(((attPresent + attLate * 0.5) / attWorkingDays) * 100) : 100;
 
-    const myTasks = tasks.filter((t) => myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId);
+    const myNotes = tasks.filter((t) => (myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId) && isNoteRecord(t));
+    const myTasks = tasks.filter((t) => (myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId) && isTaskRecord(t));
     const activeAssignments = myTrainerAssignments;
     const submissions = myTrainerSubmissions;
     const pendingGrading = submissions.filter((s) => s.grade === null || s.grade === undefined);
@@ -2082,8 +2102,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span>Course Notes</span>
               <span className="metric-icon amber"><FileText size={17} /></span>
             </div>
-            <div className="metric-value">{myTasks.length}</div>
-            <div className="metric-foot">{myTasks.filter((t) => t.drive_url).length} with Google Drive links</div>
+            <div className="metric-value">{myNotes.length}</div>
+            <div className="metric-foot">{myTasks.length} tasks · {myNotes.filter((t) => t.drive_url).length} Drive links</div>
           </article>
         </section>
 
@@ -2230,6 +2250,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 className="card"
                 type="button"
                 onClick={() => {
+                  setTaskCategory("Class Notes");
                   setShowTaskForm(true);
                   setActiveTab("Notes");
                 }}
@@ -2610,12 +2631,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       type="button"
                       onClick={() => {
                         setTaskSelectedStudents([student.id]);
+                        setTaskCategory("Task");
                         setShowTaskForm(true);
                         setActiveTab("Tasks");
                       }}
-                      title={`Add note or task individually to ${student.full_name || "student"}`}
+                      title={`Assign task individually to ${student.full_name || "student"}`}
                     >
-                      <CheckCircle2 size={13} /> Note / Task
+                      <CheckCircle2 size={13} /> Assign Task
                     </button>
                     <button
                       className="button compact"
@@ -3041,21 +3063,28 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }
 
   // ----------------------------------------------------
-  // Tab 3: Notes & Learning Materials
   // ----------------------------------------------------
-  function renderNotes() {
-    const filteredTasks = tasks.filter((t) => {
-      // Strictly only notes/tasks for trainer's assigned students or created by trainer
+  // Tab: Notes Session & Tasks Session
+  // ----------------------------------------------------
+  function renderNotesOrTasksView(mode) {
+    const isNotesMode = mode === "notes";
+    const categoryOptions = isNotesMode ? NOTE_CATEGORY_OPTIONS : TASK_CATEGORY_OPTIONS;
+    const sessionTasks = tasks.filter((t) => {
       const isAssigned = myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId;
       if (!isAssigned) return false;
+      return isNotesMode ? isNoteRecord(t) : isTaskRecord(t);
+    });
 
+    const filteredTasks = sessionTasks.filter((t) => {
       // Filter by individual student
       if (taskStudentFilter !== "all" && t.student_id !== taskStudentFilter) return false;
       // Filter by category
       if (taskCategoryFilter !== "all" && t.category !== taskCategoryFilter) return false;
-      // Filter by completion status
-      if (taskStatusFilter === "assigned" && t.status === "completed") return false;
-      if (taskStatusFilter === "completed" && t.status !== "completed") return false;
+      // Filter by completion status (tasks mode)
+      if (!isNotesMode) {
+        if (taskStatusFilter === "assigned" && t.status === "completed") return false;
+        if (taskStatusFilter === "completed" && t.status !== "completed") return false;
+      }
 
       if (!query.trim()) return true;
       const q = query.trim().toLowerCase();
@@ -3071,17 +3100,19 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       );
     });
 
-    const myTasksCount = tasks.filter(
-      (t) => myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId
-    ).length;
+    const mySessionCount = sessionTasks.length;
 
     return (
       <div className="trainer-tasks-view">
         <div className="page-heading">
           <div>
-            <div className="eyebrow">Learning Materials &amp; Guides</div>
-            <h1>Notes &amp; Tasks</h1>
-            <p>Publish formatted study notes, problem sets, and Google Drive resources for your assigned students.</p>
+            <div className="eyebrow">{isNotesMode ? "Learning Materials & Guides" : "Practice & Milestones"}</div>
+            <h1>{isNotesMode ? "Notes" : "Tasks"}</h1>
+            <p>
+              {isNotesMode
+                ? "Publish formatted study notes, lecture summaries, and Google Drive resources for your assigned students."
+                : "Assign tasks, homework, lab exercises, and track completion across your assigned students."}
+            </p>
           </div>
           <div className="heading-actions">
             <button
@@ -3089,7 +3120,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               type="button"
               onClick={() => setShowTaskForm((prev) => !prev)}
             >
-              <Plus size={15} /> {showTaskForm ? "Close Form" : "Add Note / Task"}
+              <Plus size={15} /> {showTaskForm ? "Close Form" : (isNotesMode ? "Add Note" : "Assign Task")}
             </button>
           </div>
         </div>
@@ -3097,7 +3128,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         {/* Toolbar & Student/Category Filters */}
         <div className="trainer-filter-bar" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
           <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
-            <Users size={14} /> My Assigned Students ({myTasksCount} total items)
+            <Users size={14} /> My Assigned Students ({mySessionCount} {isNotesMode ? "notes" : "tasks"})
           </div>
 
           <label className="trainer-filter-control" style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
@@ -3124,13 +3155,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               style={{ height: "34px", fontSize: "12px", padding: "0 8px", borderRadius: "6px", border: "1px solid var(--line)", background: "#fff" }}
             >
               <option value="all">All Categories</option>
-              <option value="Class Notes">Class Notes</option>
-              <option value="Task">Task</option>
-              <option value="Practice Data Sets">Practice Data Sets</option>
-              <option value="Projects">Projects</option>
-              <option value="Homework">Homework</option>
-              <option value="Lab Assignment">Lab Assignment</option>
-              <option value="Other">Other</option>
+              {categoryOptions.map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+              {isNotesMode && <option value="Other">Other</option>}
             </select>
           </label>
         </div>
@@ -3140,8 +3168,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <form className="card admin-create-form" onSubmit={handleCreateTask} style={{ marginBottom: "24px" }}>
             <div className="panel-heading">
               <div>
-                <h2>Create Note / Task</h2>
-                <p>Define note or exercise content once and distribute it separately to each selected student.</p>
+                <h2>{isNotesMode ? "Create & Share Note" : "Assign Task to Students"}</h2>
+                <p>
+                  {isNotesMode
+                    ? "Create study notes or attach Drive material and share it separately with selected students."
+                    : "Define practical task instructions once and assign separately to each selected student."}
+                </p>
               </div>
             </div>
 
@@ -3151,7 +3183,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <CheckCircle2 size={16} style={{ color: "#16a34a" }} />
                   <span style={{ fontSize: "13px", color: "#166534" }}>
-                    Assigning note individually to: <strong>{studentsById[taskSelectedStudents[0]]?.full_name || studentsById[taskSelectedStudents[0]]?.email || "Student"}</strong>
+                    {isNotesMode ? "Sharing note" : "Assigning task"} individually to: <strong>{studentsById[taskSelectedStudents[0]]?.full_name || studentsById[taskSelectedStudents[0]]?.email || "Student"}</strong>
                   </span>
                 </div>
                 <button
@@ -3167,10 +3199,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
             <div className="form-grid-2">
               <label className="form-field">
-                <span>Title *</span>
+                <span>{isNotesMode ? "Note Title *" : "Task Title *"}</span>
                 <input
                   required
-                  placeholder="e.g. React Hooks Deep-Dive, SAP Configuration Steps"
+                  placeholder={isNotesMode ? "e.g. React Hooks Deep-Dive, SAP Configuration Notes" : "e.g. Week 4 Coding Challenge, Build REST API"}
                   value={taskTitle}
                   onChange={(e) => setTaskTitle(e.target.value)}
                 />
@@ -3201,28 +3233,27 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </label>
             </div>
 
-            <div className="form-grid-2" style={{ marginTop: "12px" }}>
+            <div className={isNotesMode ? "" : "form-grid-2"} style={{ marginTop: "12px" }}>
               <label className="form-field">
-                <span>Category / Type</span>
+                <span>{isNotesMode ? "Note Category" : "Task Category"}</span>
                 <select value={taskCategory} onChange={(e) => setTaskCategory(e.target.value)}>
-                  <option value="Class Notes">Class Notes</option>
-                  <option value="Task">Task</option>
-                  <option value="Practice Data Sets">Practice Data Sets</option>
-                  <option value="Projects">Projects</option>
-                  <option value="Homework">Homework</option>
-                  <option value="Lab Assignment">Lab Assignment</option>
-                  <option value="Other">Other</option>
+                  {categoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                  {isNotesMode && <option value="Other">Other</option>}
                 </select>
               </label>
 
-              <label className="form-field">
-                <span>Deadline / Due Date (Optional)</span>
-                <input
-                  type="datetime-local"
-                  value={taskDueAt}
-                  onChange={(e) => setTaskDueAt(e.target.value)}
-                />
-              </label>
+              {!isNotesMode && (
+                <label className="form-field">
+                  <span>Deadline / Due Date (Optional)</span>
+                  <input
+                    type="datetime-local"
+                    value={taskDueAt}
+                    onChange={(e) => setTaskDueAt(e.target.value)}
+                  />
+                </label>
+              )}
             </div>
 
             <label className="form-field" style={{ marginTop: "12px" }}>
@@ -3243,7 +3274,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
                 <strong style={{ fontSize: "13.5px", color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
                   <Users size={16} style={{ color: "#4f46e5" }} />
-                  Select Students to Assign ({taskSelectedStudents.length} of {myAssignedStudents.length} selected) *
+                  Select Students to {isNotesMode ? "Share Note With" : "Assign Task To"} ({taskSelectedStudents.length} of {myAssignedStudents.length} selected) *
                 </strong>
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                   <button
@@ -3328,11 +3359,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             <label className="form-field" style={{ marginTop: "14px" }}>
-              <span>Formatted Text Content &amp; Instructions *</span>
+              <span>{isNotesMode ? "Formatted Note Content & References *" : "Task Instructions & Deliverables *"}</span>
               <textarea
                 required
                 rows={4}
-                placeholder="Enter lecture summary, core concepts, exercise guidelines, or references..."
+                placeholder={isNotesMode
+                  ? "Enter lecture summary, core concepts, formulas, or reading references..."
+                  : "Enter task objectives, requirements, exercises, or project milestones..."}
                 value={taskInstructions}
                 onChange={(e) => setTaskInstructions(e.target.value)}
               />
@@ -3344,44 +3377,46 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </button>
               <button className="button primary" disabled={busy || taskSelectedStudents.length === 0}>
                 <Plus size={14} /> {busy ? "Publishing..." : taskSelectedStudents.length === 1
-                  ? `Assign Note to ${studentsById[taskSelectedStudents[0]]?.full_name || "Student"}`
-                  : `Assign Separately to ${taskSelectedStudents.length} Students`}
+                  ? `${isNotesMode ? "Share Note with" : "Assign Task to"} ${studentsById[taskSelectedStudents[0]]?.full_name || "Student"}`
+                  : `${isNotesMode ? "Share Note Separately with" : "Assign Task Separately to"} ${taskSelectedStudents.length} Students`}
               </button>
             </div>
           </form>
         )}
 
         {/* Filter Pills */}
-        <div style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
-          <button
-            className={`button compact ${taskStatusFilter === "all" ? "primary" : ""}`}
-            type="button"
-            onClick={() => setTaskStatusFilter("all")}
-          >
-            All Notes ({tasks.length})
-          </button>
-          <button
-            className={`button compact ${taskStatusFilter === "assigned" ? "primary" : ""}`}
-            type="button"
-            onClick={() => setTaskStatusFilter("assigned")}
-          >
-            <Clock3 size={12} /> Assigned ({tasks.filter((t) => t.status !== "completed").length})
-          </button>
-          <button
-            className={`button compact ${taskStatusFilter === "completed" ? "primary" : ""}`}
-            type="button"
-            onClick={() => setTaskStatusFilter("completed")}
-          >
-            <Check size={12} /> Completed ({tasks.filter((t) => t.status === "completed").length})
-          </button>
-        </div>
+        {!isNotesMode && (
+          <div style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
+            <button
+              className={`button compact ${taskStatusFilter === "all" ? "primary" : ""}`}
+              type="button"
+              onClick={() => setTaskStatusFilter("all")}
+            >
+              All Tasks ({sessionTasks.length})
+            </button>
+            <button
+              className={`button compact ${taskStatusFilter === "assigned" ? "primary" : ""}`}
+              type="button"
+              onClick={() => setTaskStatusFilter("assigned")}
+            >
+              <Clock3 size={12} /> Assigned ({sessionTasks.filter((t) => t.status !== "completed").length})
+            </button>
+            <button
+              className={`button compact ${taskStatusFilter === "completed" ? "primary" : ""}`}
+              type="button"
+              onClick={() => setTaskStatusFilter("completed")}
+            >
+              <Check size={12} /> Completed ({sessionTasks.filter((t) => t.status === "completed").length})
+            </button>
+          </div>
+        )}
 
-        {/* Note Cards */}
+        {/* Note / Task Cards */}
         <div className="admin-work-list" style={{ display: "grid", gap: "14px" }}>
           {filteredTasks.map((task) => {
             const student = studentsById[task.student_id];
             const course = coursesById[task.course_id];
-            const isCompleted = task.status === "completed";
+            const isCompleted = !isNotesMode && task.status === "completed";
             const driveUrl = task.drive_url || extractDriveUrl(task.body);
             const cleanBody = cleanNoteBody(task.body, driveUrl);
             const docType = getDriveDocTypeLabel(driveUrl);
@@ -3400,7 +3435,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         color: isCompleted ? "#059669" : "#4f46e5",
                       }}
                     >
-                      {isCompleted ? <CheckCircle2 size={18} /> : <FileText size={18} />}
+                      {isNotesMode ? <FileText size={18} /> : <CheckCircle2 size={18} />}
                     </span>
 
                     <div style={{ minWidth: 0, flex: 1 }}>
@@ -3409,18 +3444,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                           {task.title}
                         </strong>
                         {course && <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>}
-                        <span className="badge blue" style={{ fontSize: "11px" }}>{task.category || "Class Notes"}</span>
-                        {isCompleted ? (
+                        <span className="badge blue" style={{ fontSize: "11px" }}>{task.category || (isNotesMode ? "Class Notes" : "Task")}</span>
+                        {!isNotesMode && (isCompleted ? (
                           <span className="badge green"><Check size={11} strokeWidth={3} /> Completed</span>
                         ) : (
                           <span className="badge amber"><Clock3 size={11} /> Assigned</span>
-                        )}
+                        ))}
                       </div>
 
                       <p style={{ margin: "4px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
                         Student: <strong>{student?.full_name || student?.email || "Student"}</strong>
                         {course ? ` · ${course.name}` : ""}
-                        {task.due_at && (
+                        {!isNotesMode && task.due_at && (
                           <span style={{ marginLeft: "10px", color: "#d97706", fontWeight: 600 }}>
                             Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(task.due_at))}
                           </span>
@@ -3430,14 +3465,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   </div>
 
                   <div className="trainer-note-actions" style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-                    <button
-                      className="button compact"
-                      type="button"
-                      onClick={() => handleToggleTaskStatus(task)}
-                      title="Toggle completion status"
-                    >
-                      <CheckCircle2 size={12} /> {isCompleted ? "Mark Assigned" : "Mark Completed"}
-                    </button>
+                    {!isNotesMode && (
+                      <button
+                        className="button compact"
+                        type="button"
+                        onClick={() => handleToggleTaskStatus(task)}
+                        title="Toggle completion status"
+                      >
+                        <CheckCircle2 size={12} /> {isCompleted ? "Mark Assigned" : "Mark Completed"}
+                      </button>
+                    )}
                     <button
                       className="button compact"
                       type="button"
@@ -3447,7 +3484,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         setNoteShareTargetStudentIds([]);
                         setShowShareNoteModal(true);
                       }}
-                      title="Assign or share this note individually to other students"
+                      title={isNotesMode ? "Share this note with other students" : "Assign this task to other students"}
                     >
                       <Send size={11} /> Assign to Student
                     </button>
@@ -3455,7 +3492,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       className="button compact"
                       type="button"
                       onClick={() => setEditingNote(task)}
-                      title="Edit note"
+                      title={isNotesMode ? "Edit note" : "Edit task"}
                     >
                       <Pencil size={12} /> Edit
                     </button>
@@ -3463,7 +3500,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       className="quiet-icon danger-icon"
                       type="button"
                       onClick={() => handleDeleteTask(task.id)}
-                      aria-label="Delete note"
+                      aria-label={isNotesMode ? "Delete note" : "Delete task"}
                     >
                       <Trash2 size={15} />
                     </button>
@@ -3533,9 +3570,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
           {!filteredTasks.length && (
             <div className="card portal-empty">
-              <FileText size={24} />
-              <strong>No notes found</strong>
-              <span>Use the Add Note / Task button above to distribute study material and exercises.</span>
+              {isNotesMode ? <FileText size={24} /> : <CheckCircle2 size={24} />}
+              <strong>{isNotesMode ? "No notes found" : "No tasks found"}</strong>
+              <span>
+                {isNotesMode
+                  ? "Use the Add Note button above to distribute study notes and guides."
+                  : "Use the Assign Task button above to assign homework, labs, and milestones."}
+              </span>
             </div>
           )}
         </div>
@@ -3543,7 +3584,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     );
   }
 
-  const renderTasks = renderNotes;
+  function renderNotes() {
+    return renderNotesOrTasksView("notes");
+  }
+
+  function renderTasks() {
+    return renderNotesOrTasksView("tasks");
+  }
 
   // ----------------------------------------------------
   // Tab: Assignments & Submissions Management
@@ -6258,7 +6305,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     const internAssigns = myTrainerAssignments.filter((a) => myTrainerInternshipIds.has(a.course_id));
     const internAssignIds = new Set(internAssigns.map((a) => a.id));
     const internSubs = assignmentSubmissions.filter((s) => internAssignIds.has(s.assignment_id));
-    const internTasks = tasks.filter((t) => myTrainerInternshipIds.has(t.course_id) || myInternStudents.some((s) => s.id === t.student_id));
+    const internTasks = tasks.filter((t) => (myTrainerInternshipIds.has(t.course_id) || myInternStudents.some((s) => s.id === t.student_id)) && isTaskRecord(t));
     const internMaterials = materials.filter((m) => myTrainerInternshipIds.has(m.course_id));
 
     return (
@@ -6286,7 +6333,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               type="button"
               onClick={() => {
                 if (myTrainerInternships[0]?.id) setTaskCourseId(myTrainerInternships[0].id);
-                setActiveTab("Notes");
+                setTaskCategory("Task");
+                setShowTaskForm(true);
+                setActiveTab("Tasks");
               }}
             >
               <FileText size={14} /> Assign Internship Task
@@ -6805,8 +6854,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <div className="card portal-loading">Loading trainer dashboard records…</div>
           ) : activeTab === "Attendance" ? (
             renderAttendance()
-          ) : activeTab === "Notes" || activeTab === "Tasks" ? (
+          ) : activeTab === "Notes" ? (
             renderNotes()
+          ) : activeTab === "Tasks" ? (
+            renderTasks()
           ) : activeTab === "Assignments" ? (
             renderAssignments()
           ) : activeTab === "Internships" ? (
@@ -7426,8 +7477,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   <Pencil size={18} />
                 </span>
                 <div>
-                  <h2 style={{ margin: 0 }}>Edit Note / Learning Material</h2>
-                  <p style={{ margin: 0 }}>Update note content, instructions, or Google Drive link.</p>
+                  <h2 style={{ margin: 0 }}>{isTaskRecord(editingNote) ? "Edit Task" : "Edit Note"}</h2>
+                  <p style={{ margin: 0 }}>
+                    {isTaskRecord(editingNote)
+                      ? "Update task title, instructions, category, or Google Drive resource."
+                      : "Update note content, instructions, or Google Drive link."}
+                  </p>
                 </div>
               </div>
               <button type="button" className="quiet-icon" onClick={() => setEditingNote(null)}><X size={18} /></button>
@@ -7450,12 +7505,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     value={editingNote.category || "Class Notes"}
                     onChange={(e) => setEditingNote((prev) => ({ ...prev, category: e.target.value }))}
                   >
-                    <option value="Class Notes">Class Notes</option>
-                    <option value="Task">Task</option>
-                    <option value="Practice Data Sets">Practice Data Sets</option>
-                    <option value="Projects">Projects</option>
-                    <option value="Homework">Homework</option>
-                    <option value="Lab Assignment">Lab Assignment</option>
+                    {NOTE_CATEGORY_OPTIONS.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                    {TASK_CATEGORY_OPTIONS.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
                     <option value="Other">Other</option>
                   </select>
                 </label>

@@ -217,6 +217,7 @@ export default function CreateNoteModal({
         course_id: courseId || null,
         title: cleanTitle,
         body: noteBody,
+        category: category || "Lecture Notes",
         drive_url: cleanDriveUrl || null,
         material_id: createdMaterialId || null,
         created_by: user?.id || null,
@@ -224,10 +225,11 @@ export default function CreateNoteModal({
 
       let { error: insertErr } = await supabase.from("student_notes").insert(notePayloads);
 
-      // Fallback if drive_url or material_id column fails
+      // Fallback if drive_url, category, or material_id column fails
       if (
         insertErr &&
         (insertErr.message?.includes("drive_url") ||
+          insertErr.message?.includes("category") ||
           insertErr.message?.includes("material_id") ||
           insertErr.code === "PGRST204" ||
           insertErr.code === "42703")

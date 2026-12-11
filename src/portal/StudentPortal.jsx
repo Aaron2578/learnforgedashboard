@@ -13,6 +13,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse } from "../lib/courseUtils.js";
+import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
@@ -23,6 +24,7 @@ const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.
 const STUDENT_NAV = [
   { label: "My learning", icon: LayoutDashboard },
   { label: "Notes", icon: FileText },
+  { label: "Tasks", icon: CheckCircle2 },
   { label: "Assignments", icon: BookOpen },
   { label: "Tests", icon: ClipboardList },
   { label: "Attendance", icon: Clock3 },
@@ -2890,18 +2892,28 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     );
   }
 
-  function renderNotes() {
-    const filtered = notes.filter((note) => `${note.title} ${note.body} ${coursesById[note.course_id]?.name ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  function renderNotesOrTasks(mode) {
+    const isNotesMode = mode === "notes";
+    const sessionItems = notes.filter((n) => (isNotesMode ? isNoteRecord(n) : isTaskRecord(n)));
+    const filtered = sessionItems.filter((note) =>
+      `${note.title} ${note.body} ${note.category || ""} ${coursesById[note.course_id]?.name ?? ""}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase())
+    );
 
-    const permittedLectureMaterials = materials.filter((m) => {
-      // Only show course materials explicitly permitted to this student
-      if (!permittedMaterialIds.has(m.id)) return false;
-      // Avoid duplicate display if already present in student_notes
-      const alreadyInNotes = notes.some((n) => n.material_id === m.id || n.title.toLowerCase() === m.title.toLowerCase());
-      if (alreadyInNotes) return false;
-      const matchesSearch = `${m.title} ${m.description || ""}`.toLowerCase().includes(query.trim().toLowerCase());
-      return matchesSearch;
-    });
+    const permittedLectureMaterials = isNotesMode
+      ? materials.filter((m) => {
+          // Only show course materials explicitly permitted to this student
+          if (!permittedMaterialIds.has(m.id)) return false;
+          // Avoid duplicate display if already present in student_notes
+          const alreadyInNotes = sessionItems.some(
+            (n) => n.material_id === m.id || n.title.toLowerCase() === m.title.toLowerCase()
+          );
+          if (alreadyInNotes) return false;
+          const matchesSearch = `${m.title} ${m.description || ""}`.toLowerCase().includes(query.trim().toLowerCase());
+          return matchesSearch;
+        })
+      : [];
 
     return (
       <div className="student-notes-section">
@@ -2911,8 +2923,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             const driveUrl = note.drive_url || extractDriveUrl(note.body);
             const cleanBody = cleanNoteBody(note.body, driveUrl);
             const docType = getDriveDocTypeLabel(driveUrl);
-            const isCompleted = note.status === "completed";
-            const dueFormatted = note.due_at
+            const isCompleted = !isNotesMode && note.status === "completed";
+            const dueFormatted = !isNotesMode && note.due_at
               ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(note.due_at))
               : null;
 
@@ -2929,7 +2941,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       color: isCompleted ? "#059669" : "#4f46e5",
                     }}
                   >
-                    {isCompleted ? <CheckCircle2 size={18} /> : <FileText size={18} />}
+                    {isNotesMode ? <FileText size={18} /> : <CheckCircle2 size={18} />}
                   </span>
 
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -2943,9 +2955,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         </span>
                       )}
                       <span className="badge blue" style={{ fontSize: "11px", fontWeight: 650 }}>
-                        {note.category || "Task"}
+                        {note.category || (isNotesMode ? "Class Notes" : "Task")}
                       </span>
-                      {isCompleted ? (
+                      {!isNotesMode && (isCompleted ? (
                         <span
                           className="badge green"
                           style={{
@@ -2971,11 +2983,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         >
                           <Clock3 size={11} /> To Do
                         </span>
-                      )}
+                      ))}
                     </div>
 
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginTop: "4px", fontSize: "12px", color: "var(--muted)" }}>
-                      <span>{course ? `${course.name} · ` : ""}Assigned {dateLabel(note.created_at)}</span>
+                      <span>{course ? `${course.name} · ` : ""}{isNotesMode ? "Shared" : "Assigned"} {dateLabel(note.created_at)}</span>
                       {dueFormatted && (
                         <span style={{ color: "#d97706", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
                           <CalendarClock size={12} /> Due: {dueFormatted}
@@ -3017,7 +3029,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           onClick={() =>
                             openSecureViewer({
                               title: note.title,
-                              subtitle: course ? `${course.code} · ${course.name}` : (note.category || "Study Note"),
+                              subtitle: course ? `${course.code} · ${course.name}` : (note.category || (isNotesMode ? "Study Note" : "Task Resource")),
                               url: driveUrl || linkedMat?.drive_url || "",
                               filePath: linkedMat?.file_path || "",
                               fileName: linkedMat?.file_name || "",
@@ -3028,7 +3040,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                             })
                           }
                         >
-                          <Eye size={13} /> Preview Note
+                          <Eye size={13} /> {isNotesMode ? "Preview Note" : "Preview Task"}
                         </button>
 
                         {dlApproved ? (
@@ -3045,7 +3057,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                                 const dlUrl = URL.createObjectURL(blob);
                                 const a = document.createElement("a");
                                 a.href = dlUrl;
-                                a.download = `${(note.title || "note").replace(/[^a-zA-Z0-9._-]+/g, "_")}.txt`;
+                                a.download = `${(note.title || (isNotesMode ? "note" : "task")).replace(/[^a-zA-Z0-9._-]+/g, "_")}.txt`;
                                 document.body.appendChild(a);
                                 a.click();
                                 a.remove();
@@ -3053,9 +3065,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                                 setNotice(`Downloaded "${note.title}"!`);
                               }
                             }}
-                            title="Approved by admin — download note"
+                            title={`Approved by admin — download ${isNotesMode ? "note" : "file"}`}
                           >
-                            <Download size={13} /> Download Note
+                            <Download size={13} /> {isNotesMode ? "Download Note" : "Download File"}
                           </button>
                         ) : dlPending ? (
                           <button type="button" className="button compact disabled" disabled title="Waiting for admin approval">
@@ -3067,7 +3079,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                             className="button compact"
                             disabled={busy}
                             onClick={() => submitDownloadRequest(effectiveMatId, null, "", effectiveNoteReqId)}
-                            title="Ask admin permission to download this note"
+                            title={`Ask admin permission to download this ${isNotesMode ? "note" : "task"}`}
                           >
                             <Lock size={13} /> {dlRevoked ? "Request Download Again" : "Request Download"}
                           </button>
@@ -3080,16 +3092,18 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        className={`button compact ${isCompleted ? "" : "primary"}`}
-                        onClick={() => toggleTaskStatus(note.id, note.status || "assigned")}
-                        disabled={busy}
-                        style={{ minHeight: "32px", fontSize: "12px" }}
-                      >
-                        <CheckCircle2 size={13} />
-                        <span>{isCompleted ? "Mark as Incomplete" : "Mark as Completed"}</span>
-                      </button>
+                      {!isNotesMode && (
+                        <button
+                          type="button"
+                          className={`button compact ${isCompleted ? "" : "primary"}`}
+                          onClick={() => toggleTaskStatus(note.id, note.status || "assigned")}
+                          disabled={busy}
+                          style={{ minHeight: "32px", fontSize: "12px" }}
+                        >
+                          <CheckCircle2 size={13} />
+                          <span>{isCompleted ? "Mark as Incomplete" : "Mark as Completed"}</span>
+                        </button>
+                      )}
                     </div>
                   );
                 })()}
@@ -3099,9 +3113,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
           {!filtered.length && !permittedLectureMaterials.length && (
             <div className="card portal-empty">
-              <CheckCircle2 size={24} />
-              <strong>No tasks assigned</strong>
-              <span>Course tasks and practice assignments assigned specifically to your account will appear here.</span>
+              {isNotesMode ? <FileText size={24} /> : <CheckCircle2 size={24} />}
+              <strong>{isNotesMode ? "No notes shared yet" : "No tasks assigned"}</strong>
+              <span>
+                {isNotesMode
+                  ? "Course notes, study guides, and permitted learning documents for your account will appear here."
+                  : "Course tasks and practice assignments assigned specifically to your account will appear here."}
+              </span>
             </div>
           )}
         </section>
@@ -3210,6 +3228,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     );
   }
 
+  function renderNotes() {
+    return renderNotesOrTasks("notes");
+  }
+
+  function renderTasks() {
+    return renderNotesOrTasks("tasks");
+  }
+
   function renderAttendance() {
     const totalDays = attendance.length;
     const presentCount = attendance.filter((r) => normalizeAttendanceStatus(r) === "present").length;
@@ -3310,7 +3336,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const submittedCount = submissions.length;
     const completedTests = attempts.length;
     const upcomingAssignments = allowedAssignments.filter((item) => !isPast(item.due_at) && !submissionByAssignment.has(item.id)).length;
-    const pendingNotesCount = notes.filter((n) => n.status !== "completed").length;
+    const studentOnlyNotes = notes.filter(isNoteRecord);
+    const studentOnlyTasks = notes.filter(isTaskRecord);
+    const pendingTasksCount = studentOnlyTasks.filter((n) => n.status !== "completed").length;
 
     // Overall Attendance Rate %
     const totalDays = attendance.length;
@@ -3406,8 +3434,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Notes")}>
           <div className="metric-top"><span>Learning Notes</span><span className="metric-icon purple"><FileText size={17} /></span></div>
-          <div className="metric-value">{notes.length}</div>
-          <div className="metric-foot">{pendingNotesCount > 0 ? `${pendingNotesCount} pending review` : "All reviewed"}</div>
+          <div className="metric-value">{studentOnlyNotes.length}</div>
+          <div className="metric-foot">{studentOnlyTasks.length} tasks{pendingTasksCount > 0 ? ` (${pendingTasksCount} pending)` : ""}</div>
         </article>
       </section>
       <section className="student-overview-grid">
@@ -4015,7 +4043,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   function renderInternships() {
     const internIds = new Set(enrolledInternCourses.map((c) => c.id));
-    const internTasks = notes.filter((n) => internIds.has(n.course_id));
+    const internTasks = notes.filter((n) => internIds.has(n.course_id) && isTaskRecord(n));
     const internAssignments = allowedAssignments.filter((a) => internIds.has(a.course_id));
     const internMaterials = materials.filter((m) => internIds.has(m.course_id) || permittedMaterialIds.has(m.id));
     const internAtt = attendance.filter((r) => !r.course_id || internIds.has(r.course_id));
@@ -4215,7 +4243,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
     "Code Lab": ["IT & SAP ABAP Practice Environment", "Code Lab & Compiler", "Run SAP ABAP S/4HANA (MARA, ACDOCA, SFLIGHT), Python, Java, C/C++, SQL, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
     Tasks: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
-    Notes: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
+    Notes: ["Academic coursework", "My Notes", "Access class notes, study guides, and permitted learning documents."],
     Attendance: ["My campus", "Attendance", "Your recorded attendance."],
     Updates: ["My campus", "Updates", "Assignment and test notifications from your administrator."],
     Messages: ["Campus community", "Messages", "Send a private message to your institution’s support team."],
@@ -4413,7 +4441,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <div className="portal-alert success" role="status"><CheckCircle2 size={15} />{notice}<button type="button" onClick={() => setNotice("")}>Dismiss</button></div>}
-        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" || activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 
