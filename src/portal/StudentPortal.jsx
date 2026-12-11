@@ -858,17 +858,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const currentAttempt = attemptByTest.get(selectedTest);
 
   async function openSecureViewer({ title, subtitle, url, filePath, fileName, fileType, bodyText = "", materialId, testId, noteId, downloadStatusOverride = null }) {
-    let finalUrl = url;
+    let finalUrl = url || "";
     let directDownload = null;
 
     if (filePath) {
-      finalUrl = await resolveStorageSignedUrl(supabase, filePath, url);
-      if (finalUrl) {
-        directDownload = finalUrl;
-      } else {
-        setError("Could not generate a secure preview URL for this document.");
+      const resolved = await resolveStorageSignedUrl(supabase, filePath, url || "");
+      if (resolved) {
+        finalUrl = resolved;
+        directDownload = resolved;
+      } else if (!url && !bodyText) {
+        setError("This uploaded file could not be found in cloud storage. Please ask your instructor or admin to re-upload it.");
         return;
       }
+    } else if (url) {
+      directDownload = getDriveDownloadExportUrl(url) || url;
     }
 
     const existingRequest = pickPreferredRequest(
@@ -885,7 +888,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       filePath,
       isUploadedFile,
       directDownloadUrl: directDownload,
-      fileName: fileName || filePath || "",
+      fileName: fileName || filePath || title || "",
       fileType: fileType || "",
       bodyText: bodyText || "",
       materialId,
@@ -1070,33 +1073,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       setNotice(`Starting download for “${material.title || "document"}”…`);
 
       if (material.file_path) {
-        try {
-          await triggerDocumentDownload(
-            supabase,
-            material.file_path,
-            material.file_name || `${material.title || "document"}.pdf`,
-            material.drive_url
-          );
-          setNotice(`Download started for “${material.title || "document"}”!`);
-          return;
-        } catch (downloadErr) {
-          console.warn("triggerDocumentDownload fallback:", downloadErr);
-        }
-
-        // Direct fallback: resolve signed url
-        const resolvedUrl = await resolveStorageSignedUrl(supabase, material.file_path, material.drive_url);
-        if (resolvedUrl) {
-          const a = document.createElement("a");
-          a.href = resolvedUrl;
-          a.download = material.file_name || `${material.title || "document"}.pdf`;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setNotice(`Download opened for “${material.title || "document"}”!`);
-          return;
-        }
+        await triggerDocumentDownload(
+          supabase,
+          material.file_path,
+          material.file_name || `${material.title || "document"}.pdf`,
+          material.drive_url ? (getDriveDownloadExportUrl(material.drive_url) || material.drive_url) : ""
+        );
+        setNotice(`Download started for “${material.title || "document"}”!`);
+        return;
       }
 
       if (material.drive_url) {

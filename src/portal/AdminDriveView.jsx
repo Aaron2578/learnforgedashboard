@@ -31,7 +31,7 @@ import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import AssignMaterialModal from "../components/AssignMaterialModal";
-import { getDriveDocTypeLabel, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 
 export default function AdminDriveView({ supabase, user, query = "", onToast = () => {} }) {
@@ -765,8 +765,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
   async function handleOpenViewer(material) {
     try {
-      let previewUrl = material.drive_url;
-      let downloadUrl = material.drive_url;
+      let previewUrl = material.drive_url || "";
+      let downloadUrl = material.drive_url ? (getDriveDownloadExportUrl(material.drive_url) || material.drive_url) : "";
 
       if (material.file_path) {
         const resolved = await resolveMaterialUrl(material.file_path);
@@ -776,8 +776,12 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
         }
       }
 
-      if (!previewUrl) {
-        throw new Error("No preview URL could be generated for this material.");
+      if (!previewUrl && !material.description) {
+        throw new Error(
+          material.file_path
+            ? "The uploaded file could not be found in cloud storage (it may have been cleared). Click Edit to re-upload it or attach a Google Drive link."
+            : "No preview URL could be generated for this material."
+        );
       }
 
       setViewingMaterial({
@@ -785,8 +789,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
         subtitle: material.category + (material.course_id ? ` · ${courses.find((c) => c.id === material.course_id)?.code || ""}` : " · Campus-wide"),
         url: previewUrl,
         directDownloadUrl: downloadUrl,
-        fileName: material.file_name || material.file_path || "",
+        filePath: material.file_path || "",
+        fileName: material.file_name || material.file_path || material.title || "",
         fileType: material.file_type || "",
+        bodyText: material.description || "",
       });
     } catch (err) {
       setError(`Could not open file preview: ${err.message}`);
@@ -1388,6 +1394,25 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                                 >
                                   <Eye size={13} /> Preview
                                 </button>
+
+                                {(item.file_path || item.drive_url) && (
+                                  <button
+                                    className="button compact"
+                                    type="button"
+                                    style={{ flex: 1, minWidth: "85px", justifyContent: "center" }}
+                                    onClick={() =>
+                                      triggerDocumentDownload(
+                                        supabase,
+                                        item.file_path,
+                                        item.file_name || `${item.title || "material"}`,
+                                        item.drive_url || ""
+                                      ).catch((err) => setError(`Download failed: ${err.message}`))
+                                    }
+                                    title="Download material file"
+                                  >
+                                    <Download size={13} /> Download
+                                  </button>
+                                )}
 
                                 {item.drive_url && (
                                   <a
@@ -2179,14 +2204,16 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           directDownloadUrl={viewingMaterial.directDownloadUrl}
           fileName={viewingMaterial.fileName}
           fileType={viewingMaterial.fileType}
+          bodyText={viewingMaterial.bodyText}
           userEmail={user.email}
           isSuperuser={true}
           onDownload={() => {
-            if (viewingMaterial.directDownloadUrl) {
-              window.open(viewingMaterial.directDownloadUrl, "_blank");
-            } else if (viewingMaterial.url) {
-              window.open(viewingMaterial.url, "_blank");
-            }
+            triggerDocumentDownload(
+              supabase,
+              viewingMaterial.filePath,
+              viewingMaterial.fileName || viewingMaterial.title || "material",
+              viewingMaterial.url || ""
+            ).catch((err) => setError(`Download failed: ${err.message}`));
           }}
           onClose={() => setViewingMaterial(null)}
         />

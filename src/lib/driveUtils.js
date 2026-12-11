@@ -54,9 +54,12 @@ export function getDriveDownloadExportUrl(url) {
   const presMatch = trimmed.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/i);
   if (presMatch) return `https://docs.google.com/presentation/d/${presMatch[1]}/export/pdf`;
 
-  // Google Drive File ID -> direct download
+  // Google Drive File preview / open?id= / uc?id= -> direct download
   const fileMatch = trimmed.match(/drive\.google\.com\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/i);
   if (fileMatch) return `https://drive.google.com/uc?export=download&id=${fileMatch[1]}`;
+
+  const queryMatch = trimmed.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+  if (queryMatch) return `https://drive.google.com/uc?export=download&id=${queryMatch[1]}`;
 
   return trimmed;
 }
@@ -183,61 +186,119 @@ export async function uploadDocumentAttachment(supabase, file, prefix = "assignm
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const objectPath = `${prefix}/${Date.now()}_${safeName}`;
 
+  const extMapMime = {
+    pdf: "application/pdf",
+    doc: "application/msword",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xls: "application/vnd.ms-excel",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ppt: "application/vnd.ms-powerpoint",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    zip: "application/zip",
+    txt: "text/plain",
+    csv: "text/csv",
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+  };
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  const contentType = file.type || extMapMime[ext] || "application/pdf";
+
   const { error: primaryErr } = await supabase.storage
     .from("course-materials")
-    .upload(objectPath, file);
+    .upload(objectPath, file, { contentType, upsert: false });
 
   if (!primaryErr) {
     return {
       filePath: `course-materials:${objectPath}`,
       fileName: file.name,
-      fileType: file.type || "",
+      fileType: contentType,
     };
   }
 
   // Fallback to assignment-files bucket if course-materials rejects
   const { error: fallbackErr } = await supabase.storage
     .from("assignment-files")
-    .upload(objectPath, file);
+    .upload(objectPath, file, { contentType, upsert: false });
 
-  if (fallbackErr) {
-    throw new Error(primaryErr.message || fallbackErr.message || "File upload failed.");
+  if (!fallbackErr) {
+    return {
+      filePath: `assignment-files:${objectPath}`,
+      fileName: file.name,
+      fileType: contentType,
+    };
   }
 
-  return {
-    filePath: `assignment-files:${objectPath}`,
-    fileName: file.name,
-    fileType: file.type || "",
-  };
+  // Fallback: if <= 12 MB, store inline data URL so uploads never drop silently
+  if (file.size <= 12 * 1024 * 1024) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Failed to read file into memory."));
+      reader.readAsDataURL(file);
+    });
+    return {
+      filePath: dataUrl,
+      fileName: file.name,
+      fileType: contentType,
+    };
+  }
+
+  throw new Error(primaryErr.message || fallbackErr.message || "File upload failed.");
+}
+
+function saveBlobDownload(blob, downloadName) {
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = downloadName || "document";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
 }
 
 export async function triggerDocumentDownload(supabase, filePath, fileName = "", fallbackUrl = "", defaultBucket = "course-materials") {
-  const url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl, defaultBucket);
-  if (!url && filePath && !filePath.startsWith("http") && !filePath.startsWith("data:")) {
+  const targetName = fileName || getSubmissionFileName(filePath, "document");
+  const isStoragePath = Boolean(filePath && !filePath.startsWith("http") && !filePath.startsWith("data:"));
+
+  let url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl, defaultBucket);
+
+  if (!url && isStoragePath) {
     const { blob, errorMessage } = await downloadStorageBlob(supabase, filePath, defaultBucket);
     if (blob) {
-      const blobUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = fileName || getSubmissionFileName(filePath, "document");
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+      saveBlobDownload(blob, targetName);
       return;
     }
-    throw new Error(errorMessage || "No download link could be generated for this file.");
+    if (fallbackUrl) {
+      url = fallbackUrl;
+    } else {
+      throw new Error(
+        /not found/i.test(errorMessage || "")
+          ? "This uploaded file was not found in cloud storage (it may have been cleared). Please re-upload it or attach a Google Drive link."
+          : (errorMessage || "No download link could be generated for this file.")
+      );
+    }
   }
+
   if (!url) throw new Error("No download link could be generated for this file.");
 
   if (url.startsWith("data:")) {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName || getSubmissionFileName(filePath, "document");
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    return;
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      saveBlobDownload(blob, targetName);
+      return;
+    } catch {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = targetName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return;
+    }
   }
 
   if (/supabase\.co\/storage\/v1\/object\//i.test(url)) {
@@ -245,19 +306,13 @@ export async function triggerDocumentDownload(supabase, filePath, fileName = "",
       const res = await fetch(url);
       if (res.ok) {
         const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = blobUrl;
-        link.download = fileName || "document";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        saveBlobDownload(blob, targetName);
         return;
       }
     } catch {}
   }
 
-  window.open(url, "_blank", "noopener,noreferrer");
+  const finalDownloadUrl = isDriveUrl(url) ? getDriveDownloadExportUrl(url) : url;
+  window.open(finalDownloadUrl || url, "_blank", "noopener,noreferrer");
 }
 

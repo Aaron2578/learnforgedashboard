@@ -1315,19 +1315,34 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     }
   }
 
-  async function openDocumentViewer({ title, subtitle, url, filePath, fileName, fileType }) {
-    const resolvedUrl = await resolveStorageSignedUrl(supabase, filePath, url);
-    if (!resolvedUrl) {
-      setError("Could not generate a preview link for this document.");
+  async function openDocumentViewer({ title, subtitle, url, filePath, fileName, fileType, bodyText = "" }) {
+    const resolvedUrl = filePath
+      ? await resolveStorageSignedUrl(supabase, filePath, url || "")
+      : (url || "");
+    const effectiveUrl = resolvedUrl || url || "";
+
+    if (!effectiveUrl && !bodyText) {
+      setError(
+        filePath
+          ? "The uploaded file could not be found in cloud storage (it may have been cleared). Please re-upload it or attach a Google Drive link."
+          : "Could not generate a preview link for this document."
+      );
       return;
     }
+
     setViewingDoc({
       title,
       subtitle,
-      url: resolvedUrl,
-      directDownloadUrl: resolvedUrl,
-      fileName: fileName || filePath || "",
+      url: effectiveUrl,
+      directDownloadUrl: filePath && resolvedUrl
+        ? resolvedUrl
+        : url
+        ? (getDriveDownloadExportUrl(url) || url)
+        : "",
+      filePath: filePath || "",
+      fileName: fileName || filePath || title || "",
       fileType: fileType || "",
+      bodyText: bodyText || "",
     });
   }
 
@@ -1596,18 +1611,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       let uploadedFilePath = null;
       let originalFileName = null;
       let fileSize = 0;
+      let uploadedFileType = "application/pdf";
 
       if (syllabusFile) {
-        const safeName = syllabusFile.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-        const uniquePath = `syllabus_${Date.now()}_${safeName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("course-materials")
-          .upload(uniquePath, syllabusFile);
-
-        if (uploadError) throw uploadError;
-        uploadedFilePath = uniquePath;
-        originalFileName = syllabusFile.name;
+        const uploaded = await uploadDocumentAttachment(supabase, syllabusFile, "syllabus");
+        uploadedFilePath = uploaded.filePath;
+        originalFileName = uploaded.fileName;
+        uploadedFileType = uploaded.fileType || syllabusFile.type || "application/pdf";
         fileSize = syllabusFile.size;
       }
 
@@ -1619,7 +1629,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         file_path: uploadedFilePath,
         file_name: originalFileName,
         file_size: fileSize,
-        file_type: syllabusFile?.type || "application/pdf",
+        file_type: uploadedFileType,
         drive_url: syllabusDriveUrl.trim() || null,
         created_by: user.id,
       }).select().single();
@@ -1741,6 +1751,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       let uploadedFilePath = null;
       let originalFileName = null;
       let fileSize = 0;
+      let uploadedFileType = "application/pdf";
 
       if (matSource === "upload") {
         if (!matFile) {
@@ -1748,16 +1759,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           setBusy(false);
           return;
         }
-        const safeName = matFile.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-        const uniquePath = `mat_${Date.now()}_${safeName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("course-materials")
-          .upload(uniquePath, matFile);
-
-        if (uploadError) throw uploadError;
-        uploadedFilePath = uniquePath;
-        originalFileName = matFile.name;
+        const uploaded = await uploadDocumentAttachment(supabase, matFile, "materials");
+        uploadedFilePath = uploaded.filePath;
+        originalFileName = uploaded.fileName;
+        uploadedFileType = uploaded.fileType || matFile.type || "application/pdf";
         fileSize = matFile.size;
       } else {
         if (!matDriveUrl.trim()) {
@@ -1775,7 +1780,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         file_path: uploadedFilePath,
         file_name: originalFileName,
         file_size: fileSize,
-        file_type: matFile?.type || "application/pdf",
+        file_type: uploadedFileType,
         drive_url: matDriveUrl.trim() || null,
         created_by: user.id,
       }).select().single();
@@ -4438,24 +4443,42 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   )}
                 </div>
 
-                <div className="trainer-syllabus-actions">
-                  <button
-                    className="button primary compact"
-                    type="button"
-                    onClick={() =>
-                      openDocumentViewer({
-                        title: item.title,
-                        subtitle: course ? `${course.code} · Syllabus` : "Syllabus",
-                        url: item.drive_url,
-                        filePath: item.file_path,
-                        fileName: item.file_name,
-                        fileType: item.file_type,
-                      })
-                    }
-                  >
-                    <Eye size={13} /> View Syllabus
-                  </button>
-                  {item.drive_url && (
+                    <div className="trainer-syllabus-actions">
+                      <button
+                        className="button primary compact"
+                        type="button"
+                        onClick={() =>
+                          openDocumentViewer({
+                            title: item.title,
+                            subtitle: course ? `${course.code} · Syllabus` : "Syllabus",
+                            url: item.drive_url,
+                            filePath: item.file_path,
+                            fileName: item.file_name,
+                            fileType: item.file_type,
+                            bodyText: item.description || "",
+                          })
+                        }
+                      >
+                        <Eye size={13} /> View Syllabus
+                      </button>
+                      {(item.file_path || item.drive_url) && (
+                        <button
+                          className="button compact"
+                          type="button"
+                          onClick={() =>
+                            triggerDocumentDownload(
+                              supabase,
+                              item.file_path,
+                              item.file_name || item.title || "syllabus",
+                              item.drive_url || ""
+                            ).catch((err) => setError(`Download failed: ${err.message}`))
+                          }
+                          title="Download syllabus"
+                        >
+                          <Download size={13} /> Download
+                        </button>
+                      )}
+                      {item.drive_url && (
                     <a
                       className="button compact"
                       href={item.drive_url}
@@ -5002,11 +5025,29 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                             filePath: mat.file_path,
                             fileName: mat.file_name,
                             fileType: mat.file_type,
+                            bodyText: mat.description || "",
                           })
                         }
                       >
                         <Eye size={12} /> View Document
                       </button>
+                      {(mat.file_path || mat.drive_url) && (
+                        <button
+                          className="button compact"
+                          type="button"
+                          onClick={() =>
+                            triggerDocumentDownload(
+                              supabase,
+                              mat.file_path,
+                              mat.file_name || mat.title || "material",
+                              mat.drive_url || ""
+                            ).catch((err) => setError(`Download failed: ${err.message}`))
+                          }
+                          title="Download document"
+                        >
+                          <Download size={12} /> Download
+                        </button>
+                      )}
                       {mat.drive_url && (
                         <a
                           className="button compact"
@@ -8104,17 +8145,19 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           directDownloadUrl={viewingDoc.directDownloadUrl}
           fileName={viewingDoc.fileName}
           fileType={viewingDoc.fileType}
+          bodyText={viewingDoc.bodyText}
           userEmail={user?.email}
           isSuperuser={false}
           isTrainer={true}
           downloadStatus="approved"
           onClose={() => setViewingDoc(null)}
           onDownload={() => {
-            const target = viewingDoc.directDownloadUrl || viewingDoc.url;
-            if (target) {
-              const dl = getDriveDownloadExportUrl(target);
-              window.open(dl, "_blank");
-            }
+            triggerDocumentDownload(
+              supabase,
+              viewingDoc.filePath,
+              viewingDoc.fileName || viewingDoc.title || "document",
+              viewingDoc.url || ""
+            ).catch((err) => setError(`Download failed: ${err.message}`));
           }}
         />
       )}

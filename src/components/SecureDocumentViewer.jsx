@@ -11,7 +11,7 @@ import {
   FileText,
   CheckCircle2,
 } from "lucide-react";
-import { getDriveDownloadExportUrl } from "../lib/driveUtils.js";
+import { getDriveDownloadExportUrl, isDriveUrl } from "../lib/driveUtils.js";
 
 function getFileExtension(text = "") {
   const clean = text.split(/[?#]/)[0].trim().toLowerCase();
@@ -37,6 +37,52 @@ function isPdfFile(nameOrUrl = "", mimeType = "") {
   const ext = getFileExtension(nameOrUrl);
   if (ext === "pdf") return true;
   return /application\/pdf/i.test(mimeType || "");
+}
+
+function isTextOrCsvFile(nameOrUrl = "", mimeType = "") {
+  if (isDriveUrl(nameOrUrl)) return false;
+  const ext = getFileExtension(nameOrUrl);
+  if (["csv", "tsv", "txt", "json", "md", "sql", "py", "js", "jsx", "ts", "tsx", "css", "log", "xml"].includes(ext)) {
+    return true;
+  }
+  return /^text\/(csv|plain|tab-separated-values|markdown)/i.test(mimeType || "") || /application\/json/i.test(mimeType || "");
+}
+
+function parseDelimitedText(text, delimiter = ",") {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  const limit = Math.min(text.length, 300000);
+  for (let i = 0; i < limit; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === "\"") {
+      if (inQuotes && next === "\"") {
+        cell += "\"";
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && ch === delimiter) {
+      row.push(cell);
+      cell = "";
+    } else if (!inQuotes && (ch === "\n" || ch === "\r")) {
+      if (ch === "\r" && next === "\n") i++;
+      row.push(cell);
+      if (row.some((v) => v !== "")) rows.push(row);
+      row = [];
+      cell = "";
+      if (rows.length >= 201) break;
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    if (row.some((v) => v !== "")) rows.push(row);
+  }
+  return rows;
 }
 
 /**
@@ -130,6 +176,7 @@ export default function SecureDocumentViewer({
   // so Chrome/Edge never block framing due to storage CSP/X-Frame headers.
   const [blobUrl, setBlobUrl] = useState(null);
   const [resolvedMime, setResolvedMime] = useState(fileType || "");
+  const [textPreview, setTextPreview] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
   useEffect(() => {
@@ -139,11 +186,12 @@ export default function SecureDocumentViewer({
 
     async function preparePreview() {
       setBlobUrl(null);
+      setTextPreview(null);
       setResolvedMime(fileType || "");
 
       if (!url) return;
 
-      // Case 1: Inline base64 data URL -> convert to Blob URL
+      // Case 1: Inline base64 data URL -> convert to Blob URL (and decode text for CSV/TXT)
       if (url.startsWith("data:")) {
         try {
           const parts = url.split(",");
@@ -157,9 +205,13 @@ export default function SecureDocumentViewer({
           }
           const blob = new Blob([ab], { type: mime });
           createdUrl = URL.createObjectURL(blob);
+          const decodedText = isTextOrCsvFile(fileName || "", mime)
+            ? new TextDecoder("utf-8", { fatal: false }).decode(ia)
+            : null;
           if (active) {
             setResolvedMime(mime);
             setBlobUrl(createdUrl);
+            if (decodedText !== null) setTextPreview(decodedText);
           }
         } catch (err) {
           console.warn("Could not convert data URL to Blob URL:", err);
@@ -188,9 +240,13 @@ export default function SecureDocumentViewer({
 
           const typedBlob = rawBlob.type === effectiveMime ? rawBlob : new Blob([rawBlob], { type: effectiveMime });
           createdUrl = URL.createObjectURL(typedBlob);
+          const decodedText = isTextOrCsvFile(fileName || url, effectiveMime)
+            ? await typedBlob.text()
+            : null;
           if (active) {
             setResolvedMime(effectiveMime);
             setBlobUrl(createdUrl);
+            if (decodedText !== null) setTextPreview(decodedText);
           }
         } catch (err) {
           if (err?.name !== "AbortError") {
@@ -217,9 +273,11 @@ export default function SecureDocumentViewer({
   const isOfficeDoc = isNonInlineOfficeOrArchive(effectiveHintName, resolvedMime);
   const isImage = !isOfficeDoc && isImageFile(effectiveHintName, resolvedMime);
   const isPdf = isPdfFile(effectiveHintName, resolvedMime);
+  const isTextPreview = textPreview !== null;
+  const isCsvPreview = isTextPreview && (getFileExtension(effectiveHintName) === "csv" || getFileExtension(effectiveHintName) === "tsv" || /csv|tab-separated/i.test(resolvedMime || ""));
 
   const activeUrl = blobUrl || url;
-  const embedUrl = isOfficeDoc ? "" : getEmbedUrl(activeUrl, isPdf);
+  const embedUrl = isOfficeDoc || isTextPreview ? "" : getEmbedUrl(activeUrl, isPdf);
   const canDownload = isSuperuser || isTrainer || downloadStatus === "approved";
 
   function handleOpenInNewTab() {
@@ -234,7 +292,12 @@ export default function SecureDocumentViewer({
       onDownload();
       return;
     }
-    const target = blobUrl || directDownloadUrl || (url ? getDriveDownloadExportUrl(url) : "");
+    const driveCandidate = directDownloadUrl && isDriveUrl(directDownloadUrl)
+      ? getDriveDownloadExportUrl(directDownloadUrl)
+      : url && isDriveUrl(url)
+      ? getDriveDownloadExportUrl(url)
+      : "";
+    const target = blobUrl || driveCandidate || directDownloadUrl || url || "";
     if (!target) {
       if (bodyText) {
         const blob = new Blob([`${title || "Note"}\n${subtitle ? `${subtitle}\n` : ""}\n${bodyText}`], {
@@ -248,20 +311,20 @@ export default function SecureDocumentViewer({
         document.body.appendChild(link);
         link.click();
         link.remove();
-        setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+        setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
       }
       return;
     }
     const link = document.createElement("a");
     link.href = target;
-    if (fileName) {
-      link.download = fileName;
-    } else if (blobUrl && title) {
-      const cleanTitle = title.replace(/[^a-zA-Z0-9._-]+/g, "_");
-      link.download = isPdf && !cleanTitle.toLowerCase().endsWith(".pdf") ? `${cleanTitle}.pdf` : cleanTitle;
+    if (target.startsWith("blob:") || target.startsWith("data:")) {
+      const fallbackTitle = (title || "document").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      link.download = fileName || (isPdf && !fallbackTitle.toLowerCase().endsWith(".pdf") ? `${fallbackTitle}.pdf` : fallbackTitle);
+    } else {
+      if (fileName) link.download = fileName;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
     }
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -454,6 +517,53 @@ export default function SecureDocumentViewer({
                 )}
               </div>
             </div>
+          ) : isTextPreview ? (
+            <div style={{ flex: 1, minHeight: 0, width: "100%", display: "flex", flexDirection: "column", overflow: "hidden", background: "#ffffff" }}>
+              {isCsvPreview ? (() => {
+                const delim = getFileExtension(effectiveHintName) === "tsv" ? "\t" : ",";
+                const parsed = parseDelimitedText(textPreview || "", delim);
+                const header = parsed[0] || [];
+                const bodyRows = parsed.slice(1, 201);
+                return (
+                  <>
+                    <div style={{ padding: "8px 16px", background: "#f8fafc", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", fontSize: "12px", color: "var(--muted)" }}>
+                      <span>Dataset Preview: <strong>{fileName || title}</strong> ({header.length} columns · showing {bodyRows.length} rows)</span>
+                      {canDownload && (
+                        <button type="button" className="button primary compact" onClick={handleDownloadAction}>
+                          <Download size={12} /> Download Full File
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ flex: 1, overflow: "auto" }}>
+                      <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+                        <thead style={{ position: "sticky", top: 0, background: "#f1f5f9", zIndex: 2 }}>
+                          <tr>
+                            <th style={{ padding: "8px 10px", textAlign: "right", borderBottom: "1px solid var(--line)", color: "var(--muted)" }}>#</th>
+                            {header.map((col, ci) => (
+                              <th key={ci} style={{ padding: "8px 10px", textAlign: "left", borderBottom: "1px solid var(--line)", whiteSpace: "nowrap" }}>{col}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bodyRows.map((r, ri) => (
+                            <tr key={ri} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                              <td style={{ padding: "6px 10px", textAlign: "right", color: "var(--muted)" }}>{ri + 1}</td>
+                              {header.map((_, ci) => (
+                                <td key={ci} style={{ padding: "6px 10px", whiteSpace: "nowrap" }}>{r[ci] ?? ""}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })() : (
+                <pre style={{ flex: 1, margin: 0, padding: "20px", overflow: "auto", fontSize: "12.5px", lineHeight: 1.55, color: "#0f172a", background: "#f8fafc", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                  {textPreview}
+                </pre>
+              )}
+            </div>
           ) : isImage && activeUrl ? (
             <div style={{ flex: 1, minHeight: 0, width: "100%", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px", overflow: "auto", background: "#0f172a" }}>
               <img
@@ -554,16 +664,22 @@ export default function SecureDocumentViewer({
           ) : (
             <div className="secure-viewer-empty" style={{ flex: 1 }}>
               <AlertCircle size={28} />
-              <strong>No preview URL available</strong>
-              <p>This file or link could not be loaded directly.</p>
-              <button
-                className="button primary compact"
-                type="button"
-                onClick={handleOpenInNewTab}
-                style={{ marginTop: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
-              >
-                <ExternalLink size={13} /> Try opening in new tab
-              </button>
+              <strong>Preview unavailable for this item</strong>
+              <p style={{ maxWidth: "460px" }}>
+                {url
+                  ? "This link or file could not be loaded inside the embedded frame."
+                  : "The attached file is no longer in cloud storage (or has no link). Please re-upload it or add a Google Drive link."}
+              </p>
+              {url && (
+                <button
+                  className="button primary compact"
+                  type="button"
+                  onClick={handleOpenInNewTab}
+                  style={{ marginTop: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                >
+                  <ExternalLink size={13} /> Try opening in new tab
+                </button>
+              )}
             </div>
           )}
         </div>

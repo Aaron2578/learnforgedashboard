@@ -18,7 +18,7 @@ import CreateTrainerModal from "../components/CreateTrainerModal";
 import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
-import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, resolveStorageSignedUrl } from "../lib/driveUtils.js";
+import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
 import { isInternshipCourse, isItCourse, isSapCourse } from "../lib/courseUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
@@ -1464,19 +1464,33 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   }
 
   async function openMaterialDoc(material) {
-    const previewUrl = await resolveStorageSignedUrl(supabase, material.file_path, material.drive_url);
-    if (previewUrl) {
+    const fallbackUrl = material.drive_url || "";
+    const resolvedUrl = material.file_path
+      ? await resolveStorageSignedUrl(supabase, material.file_path, fallbackUrl)
+      : fallbackUrl;
+    const previewUrl = resolvedUrl || fallbackUrl;
+
+    if (previewUrl || material.description) {
       const course = courses.find((c) => c.id === material.course_id);
       setViewingNoteDoc({
         title: material.title,
         subtitle: course ? `${course.code} · Official Course Syllabus` : "Syllabus Document",
         url: previewUrl,
-        directDownloadUrl: previewUrl,
-        fileName: material.file_name || material.file_path || "",
+        directDownloadUrl: material.file_path && resolvedUrl
+          ? resolvedUrl
+          : material.drive_url
+          ? (getDriveDownloadExportUrl(material.drive_url) || material.drive_url)
+          : "",
+        filePath: material.file_path || "",
+        fileName: material.file_name || material.file_path || material.title || "",
         fileType: material.file_type || "",
+        bodyText: material.description || "",
       });
+      if (!previewUrl && material.file_path) {
+        setError("The uploaded file could not be found in cloud storage (showing outline instead). Please re-upload the syllabus PDF if needed.");
+      }
     } else {
-      if (onToast) onToast("Could not generate a preview link for this syllabus.");
+      setError("Could not generate a preview link for this syllabus. Please re-upload or add a Google Drive link.");
     }
   }
 
@@ -1580,25 +1594,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       let uploadedFilePath = null;
       let originalFileName = null;
       let fileSize = 0;
+      let uploadedFileType = "application/pdf";
 
       if (syllabusFile) {
-        const safeName = syllabusFile.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-        const uniquePath = `syllabus_${Date.now()}_${safeName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("course-materials")
-          .upload(uniquePath, syllabusFile);
-
-        if (uploadError) {
-          const { error: fallbackError } = await supabase.storage
-            .from("assignment-files")
-            .upload(uniquePath, syllabusFile);
-          if (fallbackError) throw uploadError;
-          uploadedFilePath = `assignment-files:${uniquePath}`;
-        } else {
-          uploadedFilePath = `course-materials:${uniquePath}`;
-        }
-        originalFileName = syllabusFile.name;
+        const uploaded = await uploadDocumentAttachment(supabase, syllabusFile, "syllabus");
+        uploadedFilePath = uploaded.filePath;
+        originalFileName = uploaded.fileName;
+        uploadedFileType = uploaded.fileType || syllabusFile.type || "application/pdf";
         fileSize = syllabusFile.size;
       }
 
@@ -1612,7 +1614,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           file_path: uploadedFilePath,
           file_name: originalFileName,
           file_size: fileSize,
-          file_type: syllabusFile?.type || "application/pdf",
+          file_type: uploadedFileType,
           drive_url: syllabusDriveUrl.trim() || null,
           created_by: user.id,
         })
@@ -1687,14 +1689,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       if (updates.replacementFile) {
         const file = updates.replacementFile;
-        const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-        const path = `syllabus_${Date.now()}_${cleanName}`;
-        const { error: upErr } = await supabase.storage.from("course-materials").upload(path, file);
-        if (!upErr) {
-          filePath = `course-materials:${path}`;
-          fileSize = file.size;
-          fileName = file.name;
-        }
+        const uploaded = await uploadDocumentAttachment(supabase, file, "syllabus");
+        filePath = uploaded.filePath;
+        fileSize = file.size;
+        fileName = uploaded.fileName;
       }
 
       const patch = {
@@ -5431,8 +5429,17 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         directDownloadUrl={viewingNoteDoc.directDownloadUrl}
         fileName={viewingNoteDoc.fileName}
         fileType={viewingNoteDoc.fileType}
+        bodyText={viewingNoteDoc.bodyText}
         userEmail={user.email}
         isSuperuser={true}
+        onDownload={() => {
+          triggerDocumentDownload(
+            supabase,
+            viewingNoteDoc.filePath,
+            viewingNoteDoc.fileName || viewingNoteDoc.title || "syllabus",
+            viewingNoteDoc.url || ""
+          ).catch((err) => setError(`Download failed: ${err.message}`));
+        }}
         onClose={() => setViewingNoteDoc(null)}
       />
     )}
