@@ -279,14 +279,8 @@ export default function ScoreCardPreviewModal({ summary, onClose, onToast }) {
                   </div>
                 </div>
 
-                {/* Footer Signature & Verification Block */}
+                {/* Footer Verification Block */}
                 <div className="scorecard-footer">
-                  <div className="scorecard-signature-block">
-                    <div className="scorecard-signature-line" />
-                    <strong>Academic Assessment Controller</strong>
-                    <small>LearnForge Central Examination Council</small>
-                  </div>
-
                   <div className="scorecard-stamp-block">
                     <span className="scorecard-stamp-badge">
                       <CheckCircle2 size={14} /> LEARNFORGE SECURE EXAM RECORD

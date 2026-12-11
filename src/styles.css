@@ -11077,11 +11077,11 @@ body,
   font-weight: 600;
 }
 
-/* Footer Signature Block */
+/* Footer Verification Block */
 .scorecard-footer {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding-top: 18px;
   border-top: 1px solid #e2e8f0;
   gap: 16px;
