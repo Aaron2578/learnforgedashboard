@@ -57,7 +57,7 @@ import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
@@ -312,7 +312,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         supabase.from("profiles").select("*").eq("role", "student").eq("is_approved", true).order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
         supabase.from("trainer_students").select("trainer_id, student_id").then((r) => r.error ? { data: [] } : r),
         supabase.from("profiles").select("id, email, full_name, timing, is_approved").eq("role", "trainer").order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("course_enrollments").select("course_id, student_id").then((r) => r.error ? { data: [] } : r),
+        fetchCourseEnrollmentsSafe(supabase).then((r) => (r.error ? { data: [] } : r)),
         supabase.from("student_notes").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("course_materials").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("download_requests").select("*").order("requested_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
@@ -451,6 +451,80 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       setToast("Course removed from student.");
     }
     setEnrollBusy(false);
+  }
+
+  async function handleToggleClassCompletion(student, completed, course = null, explicitCourseIds = null) {
+    if (!student?.id) return;
+    const trainerCourseIdsList = Array.from(myTrainerCourseIds);
+    const matchingStudentEnrollments = getTrainerStudentEnrollments(student.id);
+    const targetCourseIds = course?.id
+      ? [course.id]
+      : (explicitCourseIds?.length
+          ? explicitCourseIds
+          : matchingStudentEnrollments.map((e) => e.course_id));
+
+    if (!targetCourseIds.length && !trainerCourseIdsList.length) {
+      setToast("Enroll this student in a course first.");
+      return;
+    }
+
+    setEnrollBusy(true);
+    setError("");
+    const nextCompleted = Boolean(completed);
+    const completedAt = nextCompleted ? new Date().toISOString() : null;
+    const targetSet = targetCourseIds.length ? new Set(targetCourseIds) : null;
+
+    // Optimistic update
+    setEnrollments((prev) =>
+      prev.map((e) => {
+        if (e.student_id !== student.id) return e;
+        if (targetSet && !targetSet.has(e.course_id)) return e;
+        return { ...e, is_completed: nextCompleted, completed_at: completedAt };
+      })
+    );
+
+    try {
+      const { error: compErr } = await updateEnrollmentClassCompletion({
+        supabase,
+        studentId: student.id,
+        courseIds: targetCourseIds.length ? targetCourseIds : null,
+        completed: nextCompleted,
+      });
+      if (compErr) {
+        if (compErr.message?.includes("is_completed") || compErr.code === "PGRST204" || compErr.code === "42703") {
+          throw new Error("Run migration 20261205000005_course_completion_review_permission.sql in Supabase SQL Editor to enable class completion tracking.");
+        }
+        throw compErr;
+      }
+
+      if (nextCompleted) {
+        try {
+          await supabase.from("student_notifications").insert({
+            student_id: student.id,
+            title: "Classes Marked Completed",
+            body: course?.name
+              ? `Your trainer marked "${course.name}" as completed!`
+              : "Your trainer marked your enrolled classes as completed!",
+          });
+        } catch {}
+      }
+
+      setToast(
+        nextCompleted
+          ? course?.name
+            ? `"${course.name}" marked completed for ${student.full_name || student.email}!`
+            : `Classes marked completed for ${student.full_name || student.email}!`
+          : course?.name
+          ? `"${course.name}" marked active again for ${student.full_name || student.email}.`
+          : `Classes marked active again for ${student.full_name || student.email}.`
+      );
+      loadTrainerData(false);
+    } catch (err) {
+      setError("Could not update class completion: " + err.message);
+      loadTrainerData(false);
+    } finally {
+      setEnrollBusy(false);
+    }
   }
 
   async function handleUpdateMyProfile(trainerId, updates) {
@@ -644,6 +718,24 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     return students.filter((s) => myAssignedStudentIds.has(s.id));
   }, [students, myAssignedStudentIds]);
 
+  const getTrainerStudentEnrollments = useCallback(
+    (studentId) => {
+      const direct = enrollments.filter(
+        (e) => e.student_id === studentId && myTrainerCourseIds.has(e.course_id)
+      );
+      if (direct.length > 0) return direct;
+      if (myAssignedStudentIds.has(studentId)) {
+        return enrollments.filter((e) => {
+          if (e.student_id !== studentId) return false;
+          const c = coursesById[e.course_id];
+          return !c?.trainer_id || c.trainer_id === activeTrainerId;
+        });
+      }
+      return [];
+    },
+    [enrollments, myTrainerCourseIds, myAssignedStudentIds, coursesById, activeTrainerId]
+  );
+
   // Assessments for this trainer's courses, trainer_id, created_by, or targeted to trainer's students
   const myTrainerAssessments = useMemo(() => {
     return assessments.filter(
@@ -734,6 +826,21 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     return pool;
   }, [myAssignedStudents, attendanceCourseId, enrollments]);
 
+  const getAttendanceEnrollmentsForStudent = useCallback(
+    (studentId) => {
+      if (attendanceCourseId !== "all") {
+        return enrollments.filter((e) => e.student_id === studentId && e.course_id === attendanceCourseId);
+      }
+      return getTrainerStudentEnrollments(studentId);
+    },
+    [attendanceCourseId, enrollments, getTrainerStudentEnrollments]
+  );
+
+  const isTrainerAttendanceLocked = useCallback(
+    (studentId) => getStudentCompletionSummary(getAttendanceEnrollmentsForStudent(studentId)).isAllCompleted,
+    [getAttendanceEnrollmentsForStudent]
+  );
+
   // Sync attendance state when date or course changes
   useEffect(() => {
     const existing = attendanceRecords.filter((r) => r.attendance_date === attendanceDate);
@@ -750,6 +857,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Actions: Attendance
   // ----------------------------------------------------
   function setStudentAttendance(studentId, status) {
+    if (isTrainerAttendanceLocked(studentId)) return;
     setAttendanceState((prev) => ({
       ...prev,
       [studentId]: {
@@ -762,6 +870,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   function markAllAttendance(status) {
     const nextState = { ...attendanceState };
     attendanceStudents.forEach((s) => {
+      if (isTrainerAttendanceLocked(s.id)) return;
       nextState[s.id] = {
         ...(nextState[s.id] || {}),
         status,
@@ -777,6 +886,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     try {
       const recordsToUpsert = [];
       attendanceStudents.forEach((student) => {
+        if (isTrainerAttendanceLocked(student.id)) return;
         const entry = attendanceState[student.id];
         if (entry && entry.status) {
           recordsToUpsert.push({
@@ -791,7 +901,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       });
 
       if (recordsToUpsert.length === 0) {
-        setToast("No attendance marks to save.");
+        const allLocked = attendanceStudents.length > 0 && attendanceStudents.every((s) => isTrainerAttendanceLocked(s.id));
+        setToast(
+          allLocked
+            ? "All selected students have completed classes. Attendance marking is locked."
+            : "No attendance marks to save."
+        );
         setSavingAttendance(false);
         return;
       }
@@ -2527,9 +2642,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
           <div className="trainer-overview-students-grid">
             {myAssignedStudents.map((student) => {
-              const studentCourses = enrollments
-                .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
-                .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
+              const studentEnrollments = getTrainerStudentEnrollments(student.id);
+              const classComp = getStudentCompletionSummary(studentEnrollments);
+              const studentCourses = studentEnrollments.map((e) => ({
+                ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+                is_completed: Boolean(e.is_completed),
+              }));
 
               const studentAtt = attendanceRecords.filter((r) => r.student_id === student.id);
               const totalPresent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "present").length;
@@ -2589,14 +2707,30 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     <span className="trainer-att-pill absent" title="Total Absent sessions">
                       Absent: {totalAbsent}
                     </span>
+                    {classComp.isAllCompleted && (
+                      <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                        <CheckCircle2 size={11} /> Classes Completed
+                      </span>
+                    )}
+                    {classComp.isPartialCompleted && (
+                      <span className="badge amber" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                        {classComp.completedCount}/{classComp.totalCount} Done
+                      </span>
+                    )}
                     {studentCourses.slice(0, 3).map((c) => (
                       <span
                         key={c.id}
                         className="course-code-badge"
-                        style={{ fontSize: "10.5px", padding: "2px 7px" }}
-                        title={`${c.code} · ${c.name}`}
+                        style={{
+                          fontSize: "10.5px",
+                          padding: "2px 7px",
+                          background: c.is_completed ? "#dcfce7" : undefined,
+                          color: c.is_completed ? "#166534" : undefined,
+                          borderColor: c.is_completed ? "#86efac" : undefined,
+                        }}
+                        title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
                       >
-                        {c.code}
+                        {c.is_completed ? `✓ ${c.code}` : c.code}
                       </span>
                     ))}
                     {studentCourses.length > 3 && (
@@ -2650,6 +2784,26 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     >
                       <ClipboardList size={13} /> Assign Test
                     </button>
+                    {classComp.hasEnrollments && (
+                      <button
+                        className="button compact"
+                        type="button"
+                        disabled={enrollBusy}
+                        style={{
+                          background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                          color: "#166534",
+                          borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                        }}
+                        onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                        title={
+                          classComp.isAllCompleted
+                            ? "Classes marked completed. Click to mark active again."
+                            : "Mark enrolled classes as completed for this student"
+                        }
+                      >
+                        <CheckCircle2 size={13} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -2672,11 +2826,39 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Tab 2: Attendance Marking
   // ----------------------------------------------------
   function renderAttendance() {
-    const presentCount = attendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "present").length;
-    const lateCount = attendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "late").length;
-    const absentCount = attendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "absent").length;
-    const holidayCount = attendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "holiday").length;
-    const unmarkedCount = attendanceStudents.length - (presentCount + lateCount + absentCount + holidayCount);
+    const activeAttendanceStudents = attendanceStudents.filter((s) => !isTrainerAttendanceLocked(s.id));
+    const completedAttendanceCount = attendanceStudents.length - activeAttendanceStudents.length;
+    const presentCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "present").length;
+    const lateCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "late").length;
+    const absentCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "absent").length;
+    const holidayCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "holiday").length;
+    const unmarkedCount = activeAttendanceStudents.length - (presentCount + lateCount + absentCount + holidayCount);
+
+    const renderLockedAttendancePill = (lastStatus) => (
+      <div
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "7px",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          padding: "6px 12px",
+          borderRadius: "8px",
+          background: "#dcfce7",
+          border: "1px solid #86efac",
+          color: "#166534",
+          fontSize: "12px",
+          fontWeight: 700,
+        }}
+        title="This student's class is marked completed; attendance cannot be modified."
+      >
+        <Lock size={13} />
+        <span>Class Completed</span>
+        {lastStatus && (
+          <span style={{ fontWeight: 500, opacity: 0.85 }}>· {lastStatus}</span>
+        )}
+      </div>
+    );
 
     return (
       <div className="trainer-attendance-view">
@@ -2684,13 +2866,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div>
             <div className="eyebrow">Class Operations</div>
             <h1>Student Attendance</h1>
-            <p>Mark daily attendance check-ins. Updates are recorded and synced directly to student records.</p>
+            <p>Mark daily attendance check-ins. Students with completed classes are automatically locked from attendance marking.</p>
           </div>
           <div className="heading-actions">
             <button
               className="button primary"
               type="button"
-              disabled={savingAttendance}
+              disabled={savingAttendance || activeAttendanceStudents.length === 0}
               onClick={handleSaveAttendance}
             >
               <Check size={15} /> {savingAttendance ? "Saving..." : "Save Attendance"}
@@ -2743,25 +2925,28 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <button
                 className="button compact"
                 type="button"
+                disabled={activeAttendanceStudents.length === 0}
                 onClick={() => markAllAttendance("Present")}
-                title="Mark all students present"
+                title="Mark all active students present"
               >
                 <Check size={13} style={{ color: "#16a34a" }} /> Mark All Present
               </button>
               <button
                 className="button compact"
                 type="button"
+                disabled={activeAttendanceStudents.length === 0}
                 style={{ background: "#ede9fe", color: "#6d28d9", borderColor: "#ddd6fe", fontWeight: 600 }}
                 onClick={() => markAllAttendance("Holiday")}
-                title="Mark all students holiday"
+                title="Mark all active students holiday"
               >
                 <Sparkles size={13} style={{ color: "#7c3aed" }} /> Mark All Holiday
               </button>
               <button
                 className="button compact"
                 type="button"
+                disabled={activeAttendanceStudents.length === 0}
                 onClick={() => markAllAttendance(null)}
-                title="Clear all marks"
+                title="Clear marks for active students"
               >
                 Clear All
               </button>
@@ -2776,6 +2961,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <span className="badge" style={{ padding: "4px 10px", fontSize: "12px", background: "#ede9fe", color: "#6d28d9" }}>Holiday: {holidayCount}</span>
             {unmarkedCount > 0 && (
               <span className="badge blue" style={{ padding: "4px 10px", fontSize: "12px" }}>Unmarked: {unmarkedCount}</span>
+            )}
+            {completedAttendanceCount > 0 && (
+              <span className="badge green" style={{ padding: "4px 10px", fontSize: "12px", background: "#dcfce7", color: "#166534", border: "1px solid #86efac" }}>
+                <CheckCircle2 size={12} /> Class Completed (Locked): {completedAttendanceCount}
+              </span>
             )}
           </div>
         </div>
@@ -2796,27 +2986,34 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 {attendanceStudents.map((student) => {
                   const status = attendanceState[student.id]?.status || null;
                   const note = attendanceState[student.id]?.note || "";
-                  const studentCourses = enrollments
-                    .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
-                    .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
+                  const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
+                  const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments).isAllCompleted;
+                  const studentCourses = relevantEnrollments.map((e) => ({
+                    ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+                    is_completed: Boolean(e.is_completed),
+                  }));
 
                   return (
-                    <tr key={student.id} style={{ borderBottom: "1px solid var(--line)" }}>
+                    <tr key={student.id} style={{ borderBottom: "1px solid var(--line)", background: isLockedCompleted ? "rgba(240, 253, 244, 0.55)" : undefined }}>
                       <td style={{ padding: "12px 16px" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                           <span className="student-avatar" style={{ width: "32px", height: "32px", fontSize: "12px" }}>
                             {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
                           </span>
                           <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                               <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>
                                 {student.full_name || "Student"}
                               </strong>
-                              {myAssignedStudentIds.has(student.id) && (
+                              {isLockedCompleted ? (
+                                <span className="badge green" style={{ fontSize: "10.5px" }}>
+                                  <CheckCircle2 size={10} /> Class Completed
+                                </span>
+                              ) : myAssignedStudentIds.has(student.id) ? (
                                 <span className="badge green" style={{ fontSize: "10.5px" }}>
                                   Assigned to You
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             <small style={{ color: "var(--muted)", fontSize: "12px" }}>{student.email}</small>
                           </div>
@@ -2827,8 +3024,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         <div style={{ fontWeight: 500 }}>{student.timing || "Standard timing"}</div>
                         <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginTop: "4px" }}>
                           {studentCourses.map((c) => (
-                            <span key={c.id} className="badge blue" style={{ fontSize: "10px", padding: "1px 5px" }}>
-                              {c.code}
+                            <span
+                              key={c.id}
+                              className={`badge ${c.is_completed ? "green" : "blue"}`}
+                              style={{ fontSize: "10px", padding: "1px 5px" }}
+                              title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
+                            >
+                              {c.is_completed ? `✓ ${c.code}` : c.code}
                             </span>
                           ))}
                           {!studentCourses.length && (
@@ -2838,7 +3040,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       </td>
 
                       <td style={{ padding: "12px 16px", textAlign: "center" }}>
-                        {(() => {
+                        {isLockedCompleted ? (
+                          renderLockedAttendancePill(status)
+                        ) : (() => {
                           const isPresent = (status || "").toLowerCase() === "present";
                           const isLate = (status || "").toLowerCase() === "late";
                           const isAbsent = (status || "").toLowerCase() === "absent";
@@ -2920,7 +3124,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <td style={{ padding: "12px 16px" }}>
                         <input
                           type="text"
-                          placeholder="e.g. Left 15m early, medical excuse"
+                          disabled={isLockedCompleted}
+                          placeholder={isLockedCompleted ? "Class completed — attendance disabled" : "e.g. Left 15m early, medical excuse"}
                           value={note}
                           onChange={(e) =>
                             setAttendanceState((prev) => ({
@@ -2931,7 +3136,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                               },
                             }))
                           }
-                          style={{ height: "30px", fontSize: "12px", width: "100%", maxWidth: "240px", padding: "0 8px", borderRadius: "6px", border: "1px solid var(--line)" }}
+                          style={{
+                            height: "30px",
+                            fontSize: "12px",
+                            width: "100%",
+                            maxWidth: "240px",
+                            padding: "0 8px",
+                            borderRadius: "6px",
+                            border: "1px solid var(--line)",
+                            background: isLockedCompleted ? "#f8fafc" : "#fff",
+                          }}
                         />
                       </td>
                     </tr>
@@ -2953,9 +3167,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             {attendanceStudents.map((student) => {
               const status = attendanceState[student.id]?.status || null;
               const note = attendanceState[student.id]?.note || "";
-              const studentCourses = enrollments
-                .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
-                .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
+              const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
+              const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments).isAllCompleted;
+              const studentCourses = relevantEnrollments.map((e) => ({
+                ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+                is_completed: Boolean(e.is_completed),
+              }));
               const lowerStatus = (status || "").toLowerCase();
               const isPresent = lowerStatus === "present";
               const isLate = lowerStatus === "late";
@@ -2963,7 +3180,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               const isHoliday = lowerStatus === "holiday";
 
               return (
-                <article key={`mob-att-${student.id}`} className="trainer-mobile-card">
+                <article
+                  key={`mob-att-${student.id}`}
+                  className="trainer-mobile-card"
+                  style={isLockedCompleted ? { background: "#f0fdf4", borderColor: "#86efac" } : undefined}
+                >
                   <div className="trainer-mobile-card-head">
                     <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
                       <span className="student-avatar" style={{ width: "36px", height: "36px", fontSize: "13px", flexShrink: 0 }}>
@@ -2974,9 +3195,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                           <strong style={{ fontSize: "14px", color: "var(--ink)", overflowWrap: "anywhere" }}>
                             {student.full_name || "Student"}
                           </strong>
-                          {myAssignedStudentIds.has(student.id) && (
+                          {isLockedCompleted ? (
+                            <span className="badge green" style={{ fontSize: "10px" }}>
+                              <CheckCircle2 size={10} /> Class Completed
+                            </span>
+                          ) : myAssignedStudentIds.has(student.id) ? (
                             <span className="badge green" style={{ fontSize: "10px" }}>Assigned</span>
-                          )}
+                          ) : null}
                         </div>
                         <small style={{ color: "var(--muted)", fontSize: "12px", display: "block", wordBreak: "break-all" }}>
                           {student.email}
@@ -2990,50 +3215,59 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <Clock3 size={12} /> {student.timing || "Standard timing"}
                     </span>
                     {studentCourses.map((c) => (
-                      <span key={c.id} className="badge blue" style={{ fontSize: "10px", padding: "2px 6px" }}>
-                        {c.code}
+                      <span
+                        key={c.id}
+                        className={`badge ${c.is_completed ? "green" : "blue"}`}
+                        style={{ fontSize: "10px", padding: "2px 6px" }}
+                      >
+                        {c.is_completed ? `✓ ${c.code}` : c.code}
                       </span>
                     ))}
                   </div>
 
-                  <div className="trainer-att-status-grid">
-                    <button
-                      type="button"
-                      className={`button compact ${isPresent ? "primary" : ""}`}
-                      style={isPresent ? { background: "#16a34a", borderColor: "#16a34a", color: "#fff" } : {}}
-                      onClick={() => setStudentAttendance(student.id, "Present")}
-                    >
-                      Present
-                    </button>
-                    <button
-                      type="button"
-                      className={`button compact ${isLate ? "primary" : ""}`}
-                      style={isLate ? { background: "#d97706", borderColor: "#d97706", color: "#fff" } : {}}
-                      onClick={() => setStudentAttendance(student.id, "Late")}
-                    >
-                      Late
-                    </button>
-                    <button
-                      type="button"
-                      className={`button compact ${isAbsent ? "primary" : ""}`}
-                      style={isAbsent ? { background: "#dc2626", borderColor: "#dc2626", color: "#fff" } : {}}
-                      onClick={() => setStudentAttendance(student.id, "Absent")}
-                    >
-                      Absent
-                    </button>
-                    <button
-                      type="button"
-                      className={`button compact ${isHoliday ? "primary" : ""}`}
-                      style={isHoliday ? { background: "#7c3aed", borderColor: "#7c3aed", color: "#fff" } : {}}
-                      onClick={() => setStudentAttendance(student.id, "Holiday")}
-                    >
-                      Holiday
-                    </button>
-                  </div>
+                  {isLockedCompleted ? (
+                    renderLockedAttendancePill(status)
+                  ) : (
+                    <div className="trainer-att-status-grid">
+                      <button
+                        type="button"
+                        className={`button compact ${isPresent ? "primary" : ""}`}
+                        style={isPresent ? { background: "#16a34a", borderColor: "#16a34a", color: "#fff" } : {}}
+                        onClick={() => setStudentAttendance(student.id, "Present")}
+                      >
+                        Present
+                      </button>
+                      <button
+                        type="button"
+                        className={`button compact ${isLate ? "primary" : ""}`}
+                        style={isLate ? { background: "#d97706", borderColor: "#d97706", color: "#fff" } : {}}
+                        onClick={() => setStudentAttendance(student.id, "Late")}
+                      >
+                        Late
+                      </button>
+                      <button
+                        type="button"
+                        className={`button compact ${isAbsent ? "primary" : ""}`}
+                        style={isAbsent ? { background: "#dc2626", borderColor: "#dc2626", color: "#fff" } : {}}
+                        onClick={() => setStudentAttendance(student.id, "Absent")}
+                      >
+                        Absent
+                      </button>
+                      <button
+                        type="button"
+                        className={`button compact ${isHoliday ? "primary" : ""}`}
+                        style={isHoliday ? { background: "#7c3aed", borderColor: "#7c3aed", color: "#fff" } : {}}
+                        onClick={() => setStudentAttendance(student.id, "Holiday")}
+                      >
+                        Holiday
+                      </button>
+                    </div>
+                  )}
 
                   <input
                     type="text"
-                    placeholder="Optional note (e.g. Left 15m early)"
+                    disabled={isLockedCompleted}
+                    placeholder={isLockedCompleted ? "Class completed — attendance disabled" : "Optional note (e.g. Left 15m early)"}
                     value={note}
                     onChange={(e) =>
                       setAttendanceState((prev) => ({
@@ -3044,7 +3278,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         },
                       }))
                     }
-                    style={{ height: "36px", width: "100%", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "#fff" }}
+                    style={{ height: "36px", width: "100%", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: isLockedCompleted ? "#f8fafc" : "#fff" }}
                   />
                 </article>
               );
@@ -5971,9 +6205,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         {trainerStudentViewMode === "cards" ? (
           <div className="trainer-students-card-grid">
             {filteredStudents.map((student) => {
-              const studentCourses = enrollments
-                .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
-                .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
+              const studentEnrollments = getTrainerStudentEnrollments(student.id);
+              const classComp = getStudentCompletionSummary(studentEnrollments);
+              const studentCourses = studentEnrollments.map((e) => ({
+                ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+                is_completed: Boolean(e.is_completed),
+              }));
               const isAssigned = myAssignedStudentIds.has(student.id);
               const todayAtt = attendanceRecords.find(
                 (r) => r.student_id === student.id && r.attendance_date === todayStr
@@ -6006,6 +6243,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                           {isAssigned && (
                             <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
                               Assigned
+                            </span>
+                          )}
+                          {classComp.isAllCompleted && (
+                            <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                              <CheckCircle2 size={10} /> Classes Completed
+                            </span>
+                          )}
+                          {classComp.isPartialCompleted && (
+                            <span className="badge amber" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                              {classComp.completedCount}/{classComp.totalCount} Done
                             </span>
                           )}
                         </div>
@@ -6045,11 +6292,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       {studentCourses.map((c) => (
                         <span
                           key={c.id}
-                          className="badge blue"
+                          className={`badge ${c.is_completed ? "green" : "blue"}`}
                           style={{ fontSize: "11px", padding: "2px 7px" }}
-                          title={`${c.code} · ${c.name}`}
+                          title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
                         >
-                          <strong>{c.code}</strong> · {c.name}
+                          {c.is_completed && "✓ "}<strong>{c.code}</strong> · {c.name}
                         </span>
                       ))}
                       {!studentCourses.length && (
@@ -6125,6 +6372,26 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       >
                         <Mail size={12} /> Message
                       </button>
+                      {classComp.hasEnrollments && (
+                        <button
+                          className="button compact"
+                          type="button"
+                          disabled={enrollBusy}
+                          style={{
+                            background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                            color: "#166534",
+                            borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                          }}
+                          onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                          title={
+                            classComp.isAllCompleted
+                              ? "All enrolled classes marked completed. Click to reopen."
+                              : "Mark enrolled classes as completed"
+                          }
+                        >
+                          <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Classes Completed ✓" : "Complete Classes"}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>
@@ -6154,9 +6421,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </thead>
                 <tbody>
                   {filteredStudents.map((student) => {
-                    const studentCourses = enrollments
-                      .filter((e) => e.student_id === student.id && myTrainerCourseIds.has(e.course_id))
-                      .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" });
+                    const studentEnrollments = getTrainerStudentEnrollments(student.id);
+                    const classComp = getStudentCompletionSummary(studentEnrollments);
+                    const studentCourses = studentEnrollments.map((e) => ({
+                      ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+                      is_completed: Boolean(e.is_completed),
+                    }));
                     const isAssigned = myAssignedStudentIds.has(student.id);
                     const todayAtt = attendanceRecords.find(
                       (r) => r.student_id === student.id && r.attendance_date === todayStr
@@ -6197,11 +6467,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                             {studentCourses.map((c) => (
                               <span
                                 key={c.id}
-                                className="badge blue"
+                                className={`badge ${c.is_completed ? "green" : "blue"}`}
                                 style={{ fontSize: "11px", padding: "2px 6px" }}
-                                title={`${c.code} · ${c.name} (${c.schedule || "Regular"})`}
+                                title={`${c.code} · ${c.name} (${c.schedule || "Regular"})${c.is_completed ? " · Completed" : ""}`}
                               >
-                                <strong>{c.code}</strong> · {c.name}
+                                {c.is_completed && "✓ "}<strong>{c.code}</strong> · {c.name}
                               </span>
                             ))}
                             {!studentCourses.length && <span style={{ color: "var(--muted)", fontSize: "12px" }}>Not enrolled</span>}
@@ -6284,6 +6554,22 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                             >
                               <Mail size={12} /> Message
                             </button>
+                            {classComp.hasEnrollments && (
+                              <button
+                                className="button compact"
+                                type="button"
+                                disabled={enrollBusy}
+                                style={{
+                                  background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                                  color: "#166534",
+                                  borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                                }}
+                                onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                                title={classComp.isAllCompleted ? "Classes completed. Click to mark active." : "Mark classes completed"}
+                              >
+                                <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -6470,8 +6756,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           {myInternStudents.length > 0 ? (
             <div className="trainer-responsive-grid">
               {myInternStudents.map((intern) => {
-                const coursesEnrolled = enrollments
-                  .filter((e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id))
+                const internEnrollments = enrollments.filter(
+                  (e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id)
+                );
+                const internComp = getStudentCompletionSummary(internEnrollments);
+                const coursesEnrolled = internEnrollments
                   .map((e) => coursesById[e.course_id])
                   .filter(Boolean);
                 const att = attendanceRecords.filter((r) => r.student_id === intern.id);
@@ -6496,6 +6785,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     </div>
 
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" }}>
+                      {internComp.isAllCompleted && (
+                        <span className="badge green" style={{ fontSize: "10.5px" }}>
+                          <CheckCircle2 size={10} /> Completed
+                        </span>
+                      )}
                       {coursesEnrolled.map((c) => (
                         <span key={c.id} className="course-code-badge" style={{ fontSize: "10.5px" }}>{c.code}</span>
                       ))}
@@ -6508,6 +6802,26 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <button type="button" className="button compact" onClick={() => setSelectedStudentDetail(intern)}>
                         <Eye size={12} /> View Profile
                       </button>
+                      {internComp.hasEnrollments && (
+                        <button
+                          type="button"
+                          className="button compact"
+                          disabled={enrollBusy}
+                          style={{
+                            background: internComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                            color: "#166534",
+                            borderColor: internComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                          }}
+                          onClick={() => handleToggleClassCompletion(
+                            intern,
+                            !internComp.isAllCompleted,
+                            null,
+                            coursesEnrolled.map((c) => c.id)
+                          )}
+                        >
+                          <CheckCircle2 size={12} /> {internComp.isAllCompleted ? "Completed ✓" : "Mark Completed"}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="button compact"
@@ -7301,24 +7615,67 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </div>
 
               {/* Enrolled Courses */}
+              {(() => {
+                const detailEnrollments = getTrainerStudentEnrollments(selectedStudentDetail.id);
+                const detailComp = getStudentCompletionSummary(detailEnrollments);
+                return (
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
                   <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
-                    Enrolled Courses ({enrollments.filter((e) => e.student_id === selectedStudentDetail.id && myTrainerCourseIds.has(e.course_id)).length})
+                    Enrolled Courses ({detailEnrollments.length})
                   </strong>
+                  {detailComp.hasEnrollments && (
+                    <button
+                      type="button"
+                      className="button compact"
+                      disabled={enrollBusy}
+                      style={{
+                        fontSize: "11.5px",
+                        background: detailComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                        color: "#166534",
+                        borderColor: detailComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                      }}
+                      onClick={() => handleToggleClassCompletion(selectedStudentDetail, !detailComp.isAllCompleted)}
+                    >
+                      <CheckCircle2 size={12} />
+                      <span>{detailComp.isAllCompleted ? "All Classes Completed ✓ (Reopen)" : "Mark All Classes Completed"}</span>
+                    </button>
+                  )}
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                  {enrollments
-                    .filter((e) => e.student_id === selectedStudentDetail.id && myTrainerCourseIds.has(e.course_id))
-                    .map((e) => coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" })
+                  {detailEnrollments
+                    .map((e) => ({
+                      ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+                      is_completed: Boolean(e.is_completed),
+                    }))
                     .map((c) => (
-                      <div key={c.id} className="trainer-enroll-item" style={{ padding: "8px 12px", background: "#f1f5f9", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                        <div style={{ minWidth: 0 }}>
-                          <span className="badge blue" style={{ fontSize: "11px", marginRight: "6px" }}>{c.code}</span>
+                      <div key={c.id} className="trainer-enroll-item" style={{ padding: "8px 12px", background: c.is_completed ? "#f0fdf4" : "#f1f5f9", border: c.is_completed ? "1px solid #bbf7d0" : undefined, borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <span className="badge blue" style={{ fontSize: "11px" }}>{c.code}</span>
                           <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{c.name}</strong>
+                          {c.is_completed && (
+                            <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                              <CheckCircle2 size={10} /> Completed
+                            </span>
+                          )}
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                           <small style={{ color: "var(--muted)" }}>{c.schedule || "Regular"}</small>
+                          <button
+                            type="button"
+                            className="button compact"
+                            style={{
+                              fontSize: "11px",
+                              padding: "2px 8px",
+                              background: c.is_completed ? "#dcfce7" : "#eef2ff",
+                              color: c.is_completed ? "#166534" : "#3730a3",
+                              borderColor: c.is_completed ? "#86efac" : "#c7d2fe",
+                            }}
+                            disabled={enrollBusy}
+                            onClick={() => handleToggleClassCompletion(selectedStudentDetail, !c.is_completed, c)}
+                          >
+                            <CheckCircle2 size={11} /> {c.is_completed ? "Reopen" : "Mark Completed"}
+                          </button>
                           <button
                             type="button"
                             className="button compact ghost"
@@ -7332,10 +7689,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         </div>
                       </div>
                     ))}
-                  {!enrollments.some((e) => e.student_id === selectedStudentDetail.id && myTrainerCourseIds.has(e.course_id)) && (
+                  {!detailEnrollments.length && (
                     <span style={{ fontSize: "13px", color: "var(--muted)" }}>Not enrolled in any of your courses yet.</span>
                   )}
                 </div>
+                </div>
+                );
+              })()}
 
                 {/* Quick Course Enrollment Selector for Trainers */}
                 {myTrainerCourses.filter((c) => !enrollments.some((e) => e.student_id === selectedStudentDetail.id && e.course_id === c.id)).length > 0 && (
@@ -7366,7 +7726,6 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     </button>
                   </div>
                 )}
-              </div>
 
               {/* Attendance Summary */}
               <div>

@@ -10,6 +10,7 @@ export default function EditCourseModal({
   onSave,
   onEnroll,
   onUnenroll,
+  onToggleCompletion,
   onDelete,
 }) {
   const [formData, setFormData] = useState({
@@ -316,10 +317,28 @@ export default function EditCourseModal({
               {courseEnrollments.map((item) => {
                 const student = studentsById[item.student_id];
                 const displayName = student?.full_name || student?.email || "Student";
+                const done = Boolean(item.is_completed);
                 return (
-                  <span key={item.student_id} className="enrolled-student-chip">
+                  <span
+                    key={item.student_id}
+                    className="enrolled-student-chip"
+                    style={done ? { background: "#dcfce7", borderColor: "#86efac", color: "#166534" } : undefined}
+                  >
                     <span className="chip-avatar">{displayName.slice(0, 1).toUpperCase()}</span>
-                    <span className="chip-label" title={student?.email}>{displayName}</span>
+                    <span className="chip-label" title={`${student?.email || ""}${done ? " · Classes Completed" : ""}`}>
+                      {displayName}
+                    </span>
+                    {onToggleCompletion && (
+                      <button
+                        type="button"
+                        className="chip-remove-btn"
+                        style={{ color: done ? "#166534" : "#4f46e5" }}
+                        title={done ? `Marked completed — click to mark active` : `Mark ${displayName}'s classes completed`}
+                        onClick={() => onToggleCompletion(course.id, item.student_id, !done)}
+                      >
+                        <Check size={12} strokeWidth={2.5} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="chip-remove-btn"

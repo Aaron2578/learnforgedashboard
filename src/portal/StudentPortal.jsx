@@ -12,7 +12,7 @@ import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
 import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
@@ -305,20 +305,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.from("download_requests").select("*").eq("student_id", studentId).order("requested_at", { ascending: false }),
       materialRecipientsQuery,
       assessmentRecipientsQuery,
-      supabase
-        .from("course_enrollments")
-        .select("course_id, is_completed, completed_at, review_allowed")
-        .eq("student_id", studentId)
-        .then(async (r) => {
-          if (r.error) {
-            return supabase
-              .from("course_enrollments")
-              .select("course_id")
-              .eq("student_id", studentId)
-              .then((fb) => (fb.error ? { data: [] } : fb));
-          }
-          return r;
-        }),
+      fetchCourseEnrollmentsSafe(supabase, studentId).then((r) => (r.error ? { data: [] } : r)),
       supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => (r.error ? { data: [] } : r)),
       supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
       supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => (r.error ? { data: [] } : r)),
@@ -714,6 +701,17 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const enrolledInternCourses = useMemo(
     () => courses.filter((c) => enrolledCourseIds.has(c.id) && isInternshipCourse(c)),
     [courses, enrolledCourseIds]
+  );
+  const enrollmentByCourseId = useMemo(() => {
+    const map = new Map();
+    for (const row of enrolledCourseRows) {
+      if (row?.course_id) map.set(row.course_id, row);
+    }
+    return map;
+  }, [enrolledCourseRows]);
+  const classCompletionSummary = useMemo(
+    () => getStudentCompletionSummary(enrolledCourseRows),
+    [enrolledCourseRows]
   );
   const hasInternshipAccess = enrolledInternCourses.length > 0;
   const enrolledItCourses = useMemo(
@@ -2327,15 +2325,33 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     );
 
     function renderSingleCourseCard(course) {
+      const enrollmentRow = enrollmentByCourseId.get(course.id);
+      const isCompleted = Boolean(enrollmentRow?.is_completed);
       return (
-        <article className="card interactive-course-card student-course-card" key={course.id}>
+        <article
+          className="card interactive-course-card student-course-card"
+          key={course.id}
+          style={isCompleted ? { borderColor: "#86efac", background: "#f0fdf4" } : undefined}
+        >
           <div className="course-card-top">
             <div className="course-badges-group">
               <span className="course-code-badge">{course.code}</span>
               {course.department && <span className="course-dept-badge">{course.department}</span>}
             </div>
-            <span className="portal-status submitted" style={{ fontSize: "11px", padding: "3px 8px" }}>
-              Enrolled
+            <span
+              className={`portal-status ${isCompleted ? "submitted" : "pending"}`}
+              style={{
+                fontSize: "11px",
+                padding: "3px 8px",
+                background: isCompleted ? "#dcfce7" : "#eef2ff",
+                color: isCompleted ? "#166534" : "#3730a3",
+                border: isCompleted ? "1px solid #86efac" : "1px solid #c7d2fe",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+              }}
+            >
+              {isCompleted ? <><CheckCircle2 size={11} /> Completed</> : "Enrolled"}
             </span>
           </div>
 
@@ -2349,6 +2365,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           </div>
 
           <div className="course-meta-chips">
+            {isCompleted && enrollmentRow?.completed_at && (
+              <span className="course-meta-chip" style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}>
+                <CheckCircle2 size={13} /> Completed {dateLabel(enrollmentRow.completed_at, "")}
+              </span>
+            )}
             {course.instructor && (
               <span className="course-meta-chip" title="Instructor / Faculty">
                 <GraduationCap size={13} /> {course.instructor}
@@ -3286,13 +3307,29 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               <span className="metric-icon purple"><Sparkles size={17} /></span>
             </div>
             <div className="metric-value">{holidayCount}</div>
-            <div className="metric-foot">Campus & official holidays</div>
+            <div className="metric-foot">Campus &amp; official holidays</div>
           </article>
+          {classCompletionSummary.completedCount > 0 && (
+            <article className="card metric-card" style={{ borderColor: "#86efac", background: "#f0fdf4" }}>
+              <div className="metric-top">
+                <span>Class Status</span>
+                <span className="metric-icon green"><CheckCircle2 size={17} /></span>
+              </div>
+              <div className="metric-value" style={{ color: "#166534", fontSize: "20px" }}>
+                {classCompletionSummary.isAllCompleted ? "Completed" : `${classCompletionSummary.completedCount}/${classCompletionSummary.totalCount}`}
+              </div>
+              <div className="metric-foot" style={{ color: "#166534" }}>
+                {classCompletionSummary.isAllCompleted ? "All enrolled classes completed" : "Completed classes locked"}
+              </div>
+            </article>
+          )}
         </section>
 
         <AttendanceCalendar
           records={attendance}
           courses={courses}
+          enrollments={enrolledCourseRows.map((r) => ({ ...r, student_id: activeStudentId }))}
+          studentId={activeStudentId}
           isAdmin={false}
         />
       </div>
@@ -3366,6 +3403,28 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               <div className="student-timing-chip" style={{ width: "fit-content" }}>
                 <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
               </div>
+            )}
+            {classCompletionSummary.completedCount > 0 && (
+              <button
+                type="button"
+                className="student-timing-chip"
+                onClick={() => navigate("Courses")}
+                style={{
+                  cursor: "pointer",
+                  background: "#dcfce7",
+                  color: "#166534",
+                  borderColor: "#86efac",
+                  gap: "6px",
+                }}
+                title="View your completed classes"
+              >
+                <CheckCircle2 size={13} />
+                <span>
+                  {classCompletionSummary.isAllCompleted
+                    ? "All Classes Completed ✓"
+                    : `Classes Completed: ${classCompletionSummary.completedCount}/${classCompletionSummary.totalCount}`}
+                </span>
+              </button>
             )}
             {visiblePortalTrainers.length > 0 && (() => {
               const primaryTrainer = visiblePortalTrainers[0];
@@ -4101,16 +4160,33 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               ) || visiblePortalTrainers[0];
             const canRate = matchedTrainer ? canStudentReviewTrainer(matchedTrainer) : false;
             const alreadyReviewedIntern = matchedTrainer ? hasReviewedTrainer(matchedTrainer) : false;
+            const internEnrRow = enrollmentByCourseId.get(course.id);
+            const internCompleted = Boolean(internEnrRow?.is_completed);
 
             return (
-              <article className="card interactive-course-card student-course-card" key={course.id}>
+              <article
+                className="card interactive-course-card student-course-card"
+                key={course.id}
+                style={internCompleted ? { borderColor: "#86efac", background: "#f0fdf4" } : undefined}
+              >
                 <div className="course-card-top">
                   <div className="course-badges-group">
                     <span className="course-code-badge">{course.code}</span>
                     {course.department && <span className="course-dept-badge">{course.department}</span>}
                   </div>
-                  <span className="portal-status submitted" style={{ fontSize: "11px", padding: "3px 8px" }}>
-                    Active Intern
+                  <span
+                    className="portal-status submitted"
+                    style={{
+                      fontSize: "11px",
+                      padding: "3px 8px",
+                      background: internCompleted ? "#dcfce7" : undefined,
+                      color: internCompleted ? "#166534" : undefined,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                    }}
+                  >
+                    {internCompleted ? <><CheckCircle2 size={11} /> Completed</> : "Active Intern"}
                   </span>
                 </div>
                 <div className="course-card-body">

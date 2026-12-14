@@ -30,6 +30,7 @@ export default function StudentAccessModal({
   onUnenrollStudent,
   onCreateAndEnrollCourse,
   onToggleCourseReview,
+  onToggleCourseCompletion,
   onPreviewDoc,
   onToast = () => {},
 }) {
@@ -575,6 +576,14 @@ export default function StudentAccessModal({
                         <span className="course-code-badge">{course.code}</span>
                         <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 700, color: "var(--ink)" }}>{course.name}</h3>
                         {course.department && <span className="course-dept-badge">{course.department}</span>}
+                        {(() => {
+                          const enr = enrollments.find((e) => e.student_id === student.id && e.course_id === course.id);
+                          return enr?.is_completed ? (
+                            <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                              <CheckCircle2 size={11} /> Classes Completed
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
                       <small style={{ color: "var(--muted)", marginTop: "4px", display: "block", fontSize: "12px" }}>
                         Instructor: {course.instructor || "Faculty TBA"} · Venue: {course.room || "TBA"}
@@ -586,42 +595,82 @@ export default function StudentAccessModal({
                         const enrollmentRec = enrollments.find(
                           (e) => e.student_id === student.id && e.course_id === course.id
                         );
+                        const isCourseCompleted = Boolean(enrollmentRec?.is_completed);
                         const reviewAllowed = Boolean(enrollmentRec?.review_allowed);
-                        return onToggleCourseReview ? (
-                          <button
-                            type="button"
-                            className={`button compact ${reviewAllowed ? "" : "primary"}`}
-                            disabled={togglingId === `review-${course.id}`}
-                            style={{
-                              fontSize: "11.5px",
-                              padding: "4px 10px",
-                              background: reviewAllowed ? "#dcfce7" : undefined,
-                              color: reviewAllowed ? "#166534" : undefined,
-                              borderColor: reviewAllowed ? "#86efac" : undefined,
-                            }}
-                            onClick={async () => {
-                              setTogglingId(`review-${course.id}`);
-                              try {
-                                await onToggleCourseReview(student, course, !reviewAllowed);
-                                setNotice(
-                                  !reviewAllowed
-                                    ? `Course "${course.name}" marked completed! ${student.full_name || "Student"} can now rate their trainer.`
-                                    : `Trainer review permission locked for "${course.name}".`
-                                );
-                              } finally {
-                                setTogglingId(null);
-                              }
-                            }}
-                            title={
-                              reviewAllowed
-                                ? "Course completed & trainer review allowed. Click to lock review."
-                                : "Mark course completed so student can submit a trainer rating & review"
-                            }
-                          >
-                            <Star size={12} fill={reviewAllowed ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
-                            <span>{reviewAllowed ? "Completed · Review Allowed" : "Complete & Allow Review"}</span>
-                          </button>
-                        ) : null;
+                        return (
+                          <>
+                            {onToggleCourseCompletion && (
+                              <button
+                                type="button"
+                                className="button compact"
+                                disabled={togglingId === `complete-${course.id}`}
+                                style={{
+                                  fontSize: "11.5px",
+                                  padding: "4px 10px",
+                                  background: isCourseCompleted ? "#dcfce7" : "#ecfdf5",
+                                  color: "#166534",
+                                  borderColor: isCourseCompleted ? "#86efac" : "#a7f3d0",
+                                }}
+                                onClick={async () => {
+                                  setTogglingId(`complete-${course.id}`);
+                                  try {
+                                    await onToggleCourseCompletion(student, course, !isCourseCompleted);
+                                    setNotice(
+                                      !isCourseCompleted
+                                        ? `Classes marked completed for "${course.name}".`
+                                        : `Classes marked active for "${course.name}".`
+                                    );
+                                  } finally {
+                                    setTogglingId(null);
+                                  }
+                                }}
+                                title={
+                                  isCourseCompleted
+                                    ? "Classes marked completed. Click to mark active again."
+                                    : "Mark this student's classes in this course as completed"
+                                }
+                              >
+                                <CheckCircle2 size={12} />
+                                <span>{isCourseCompleted ? "Classes Completed ✓" : "Mark Classes Completed"}</span>
+                              </button>
+                            )}
+                            {onToggleCourseReview && (
+                              <button
+                                type="button"
+                                className={`button compact ${reviewAllowed ? "" : "primary"}`}
+                                disabled={togglingId === `review-${course.id}`}
+                                style={{
+                                  fontSize: "11.5px",
+                                  padding: "4px 10px",
+                                  background: reviewAllowed ? "#dcfce7" : undefined,
+                                  color: reviewAllowed ? "#166534" : undefined,
+                                  borderColor: reviewAllowed ? "#86efac" : undefined,
+                                }}
+                                onClick={async () => {
+                                  setTogglingId(`review-${course.id}`);
+                                  try {
+                                    await onToggleCourseReview(student, course, !reviewAllowed);
+                                    setNotice(
+                                      !reviewAllowed
+                                        ? `Course "${course.name}" marked completed! ${student.full_name || "Student"} can now rate their trainer.`
+                                        : `Trainer review permission locked for "${course.name}".`
+                                    );
+                                  } finally {
+                                    setTogglingId(null);
+                                  }
+                                }}
+                                title={
+                                  reviewAllowed
+                                    ? "Course completed & trainer review allowed. Click to lock review."
+                                    : "Mark course completed so student can submit a trainer rating & review"
+                                }
+                              >
+                                <Star size={12} fill={reviewAllowed ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
+                                <span>{reviewAllowed ? "Completed · Review Allowed" : "Complete & Allow Review"}</span>
+                              </button>
+                            )}
+                          </>
+                        );
                       })()}
                       <button
                         type="button"

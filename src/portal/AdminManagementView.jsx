@@ -20,7 +20,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
-import { isInternshipCourse, isItCourse, isSapCourse } from "../lib/courseUtils.js";
+import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 
@@ -90,6 +90,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [courseSessionFilter, setCourseSessionFilter] = useState("all");
   const [attendancePrefillDate, setAttendancePrefillDate] = useState("");
   const [attendancePrefillStatus, setAttendancePrefillStatus] = useState("present");
+  const [attendanceFormStudentId, setAttendanceFormStudentId] = useState("");
+  const [attendanceFormCourseId, setAttendanceFormCourseId] = useState("");
   const [recentInvites, setRecentInvites] = useState([]);
 
   // Notes & Access state
@@ -181,15 +183,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
         supabase.from("trainer_students").select("trainer_id, student_id").then((r) => r.error ? { data: [] } : r),
         supabase.from("courses").select("id, name, code, description, department, instructor, trainer_id, schedule, room, created_at").order("created_at", { ascending: false }),
-        supabase
-          .from("course_enrollments")
-          .select("id, course_id, student_id, is_completed, completed_at, review_allowed")
-          .then(async (r) => {
-            if (r.error) {
-              return supabase.from("course_enrollments").select("course_id, student_id");
-            }
-            return r;
-          }),
+        fetchCourseEnrollmentsSafe(supabase).then((r) => (r.error ? { data: [] } : r)),
         supabase.rpc("get_database_storage_stats"),
         supabase.from("student_notes").select("id, student_id"),
         supabase.from("course_materials").select("*").order("created_at", { ascending: false }),
@@ -841,6 +835,72 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     }
   }
 
+  async function toggleStudentClassCompletion(student, completed, course = null, explicitCourseIds = null) {
+    if (!student?.id) return;
+    const studentCourses = enrollments.filter((e) => e.student_id === student.id);
+    if (!course?.id && !(explicitCourseIds && explicitCourseIds.length) && studentCourses.length === 0) {
+      setError(`Enroll ${student.full_name || student.email || "this student"} in at least one class before marking classes completed.`);
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    try {
+      const targetCourseIds = course?.id
+        ? [course.id]
+        : (explicitCourseIds?.length ? explicitCourseIds : null);
+      const { completed: nextCompleted, completedAt, error: compErr } = await updateEnrollmentClassCompletion({
+        supabase,
+        studentId: student.id,
+        courseIds: targetCourseIds,
+        completed,
+      });
+
+      if (compErr) {
+        if (compErr.message?.includes("is_completed") || compErr.code === "PGRST204" || compErr.code === "42703") {
+          throw new Error("Run migration 20261205000005_course_completion_review_permission.sql in Supabase SQL Editor to enable class completion tracking.");
+        }
+        throw compErr;
+      }
+
+      const targetIdSet = targetCourseIds ? new Set(targetCourseIds) : null;
+      setEnrollments((prev) =>
+        prev.map((e) => {
+          if (e.student_id !== student.id) return e;
+          if (targetIdSet && !targetIdSet.has(e.course_id)) return e;
+          return { ...e, is_completed: nextCompleted, completed_at: completedAt };
+        })
+      );
+
+      if (nextCompleted) {
+        try {
+          await supabase.from("student_notifications").insert({
+            student_id: student.id,
+            title: "Classes Marked Completed",
+            body: course?.name
+              ? `Your class "${course.name}" has been marked as completed by your administrator.`
+              : "Your enrolled classes have been marked as completed by your administrator.",
+          });
+        } catch {}
+      }
+
+      onToast(
+        nextCompleted
+          ? course?.name
+            ? `"${course.name}" marked completed for ${student.full_name || student.email}!`
+            : `Classes marked completed for ${student.full_name || student.email}!`
+          : course?.name
+          ? `"${course.name}" marked active for ${student.full_name || student.email}.`
+          : `Classes reopened as active for ${student.full_name || student.email}.`
+      );
+      await loadData();
+    } catch (err) {
+      setError(`Could not update class completion: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function allowAllStudentsReviewForTrainer(targetStudents = []) {
     const toAllow = targetStudents.filter((s) => !s._reviewUnlocked);
     if (!toAllow.length) return;
@@ -1099,12 +1159,21 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       if (selectedStudentId === "ALL") {
         const approvedStudents = students.filter((s) => s.is_approved);
-        if (!approvedStudents.length) {
-          setError("No approved students available to mark attendance.");
+        const activeStudents = approvedStudents.filter(
+          (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId })
+        );
+        const skippedCompletedCount = approvedStudents.length - activeStudents.length;
+
+        if (!activeStudents.length) {
+          setError(
+            approvedStudents.length
+              ? "All approved students in this selection have completed their classes. Attendance cannot be marked."
+              : "No approved students available to mark attendance."
+          );
           setBusy(false);
           return;
         }
-        const studentIds = approvedStudents.map((s) => s.id);
+        const studentIds = activeStudents.map((s) => s.id);
         let delQuery = supabase.from("attendance_records").delete().in("student_id", studentIds).eq("attendance_date", attendanceDate);
         if (courseId) {
           delQuery = delQuery.eq("course_id", courseId);
@@ -1124,11 +1193,21 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           await insertAttendanceWithFallback(supabase, recordsToInsert);
           setShowForm(false);
           form.reset();
-          onToast(`Attendance marked for ${recordsToInsert.length} student(s) (${status.toUpperCase()}).`);
+          setAttendanceFormStudentId("");
+          setAttendanceFormCourseId("");
+          onToast(
+            `Attendance marked for ${recordsToInsert.length} student(s) (${status.toUpperCase()}).${skippedCompletedCount ? ` Skipped ${skippedCompletedCount} completed.` : ""}`
+          );
           await loadData();
         } catch (batchErr) {
           setError(batchErr.message);
         }
+        setBusy(false);
+        return;
+      }
+
+      if (isAttendanceLockedForStudent({ enrollments, studentId: selectedStudentId, courseId })) {
+        setError("This student's class is already marked as Completed. Attendance cannot be marked.");
         setBusy(false);
         return;
       }
@@ -1146,6 +1225,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         await insertAttendanceWithFallback(supabase, payload);
         setShowForm(false);
         form.reset();
+        setAttendanceFormStudentId("");
+        setAttendanceFormCourseId("");
         onToast("Attendance recorded.");
         await loadData();
       } catch (insertError) {
@@ -1779,7 +1860,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   const filteredStudents = students.filter((student) => {
     const matchesQuery = `${student.full_name} ${student.email}`.toLowerCase().includes(`${query} ${studentSearch}`.trim().toLowerCase());
-    const matchesStatus = studentStatus === "all" || (studentStatus === "pending" ? !student.is_approved : student.is_approved);
+    const studentComp = getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id));
+    const matchesStatus =
+      studentStatus === "all" ||
+      (studentStatus === "pending"
+        ? !student.is_approved
+        : studentStatus === "completed"
+        ? studentComp.isAllCompleted
+        : student.is_approved);
     return matchesQuery && matchesStatus;
   });
   const filteredCourses = courses.filter((course) => {
@@ -2603,33 +2691,91 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       <fieldset className="admin-options" style={{ marginTop: "12px" }}><legend>{view === "Internships" ? "Enroll approved interns" : "Enroll approved students"}</legend>{students.filter((student) => student.is_approved).map((student) => <label className="admin-option" key={student.id}><input type="checkbox" name="student_ids" value={student.id} /><span>{student.full_name || student.email}</span><small>{student.email}</small></label>)}{!students.some((student) => student.is_approved) && <p>Approve a student before creating an enrollment.</p>}</fieldset>
       <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Creating…" : view === "Internships" ? "Create internship" : "Create course"}</button></div>
     </form>}
-    {showForm && view === "Attendance" && (
+    {showForm && view === "Attendance" && (() => {
+      const approvedList = students.filter((s) => s.is_approved);
+      const selectedStudentLocked =
+        Boolean(attendanceFormStudentId) &&
+        attendanceFormStudentId !== "ALL" &&
+        isAttendanceLockedForStudent({
+          enrollments,
+          studentId: attendanceFormStudentId,
+          courseId: attendanceFormCourseId || null,
+        });
+      const activeForBatchCount = approvedList.filter(
+        (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId: attendanceFormCourseId || null })
+      ).length;
+      const batchAllLocked = attendanceFormStudentId === "ALL" && activeForBatchCount === 0;
+
+      return (
       <form className="card admin-create-form" onSubmit={createRecord}>
         <div className="panel-heading">
           <div>
             <h2>Record attendance</h2>
-            <p>Attendance is private to the student and administrators.</p>
+            <p>Attendance is private to the student and administrators. Students whose classes are marked Completed are locked.</p>
           </div>
         </div>
         <label className="form-field">
           <span>Student</span>
-          <select name="student_id" required defaultValue={attendancePrefillStatus === "holiday" ? "ALL" : ""}>
+          <select
+            name="student_id"
+            required
+            value={attendanceFormStudentId}
+            onChange={(e) => setAttendanceFormStudentId(e.target.value)}
+          >
             <option value="" disabled>Select a student</option>
-            <option value="ALL">All Enrolled Students (Batch Attendance / Holiday)</option>
-            {students.filter((student) => student.is_approved).map((student) => (
-              <option key={student.id} value={student.id}>{student.full_name || student.email} · {student.email}</option>
-            ))}
+            <option value="ALL">
+              All Active Students ({activeForBatchCount} active · skips completed)
+            </option>
+            {approvedList.map((student) => {
+              const isCompleted = isAttendanceLockedForStudent({
+                enrollments,
+                studentId: student.id,
+                courseId: attendanceFormCourseId || null,
+              });
+              return (
+                <option key={student.id} value={student.id} disabled={isCompleted}>
+                  {student.full_name || student.email} · {isCompleted ? "Class Completed (Locked)" : student.email}
+                </option>
+              );
+            })}
           </select>
         </label>
         <label className="form-field">
           <span>Course (optional)</span>
-          <select name="course_id" defaultValue="">
+          <select
+            name="course_id"
+            value={attendanceFormCourseId}
+            onChange={(e) => setAttendanceFormCourseId(e.target.value)}
+          >
             <option value="">Campus-wide (All Courses)</option>
             {courses.map((course) => (
               <option key={course.id} value={course.id}>{course.code} · {course.name}</option>
             ))}
           </select>
         </label>
+        {(selectedStudentLocked || batchAllLocked) && (
+          <div
+            style={{
+              padding: "10px 14px",
+              background: "#f0fdf4",
+              border: "1px solid #86efac",
+              borderRadius: "8px",
+              color: "#166534",
+              fontSize: "12.5px",
+              fontWeight: 600,
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
+            <CheckCircle2 size={15} />
+            <span>
+              {batchAllLocked
+                ? "All students in this course/selection have already completed their classes. Attendance cannot be marked."
+                : "This student's class is marked as Completed. Attendance cannot be marked."}
+            </span>
+          </div>
+        )}
         <label className="form-field">
           <span>Date</span>
           <input name="attendance_date" type="date" required defaultValue={attendancePrefillDate || new Date().toISOString().slice(0, 10)} />
@@ -2653,11 +2799,24 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           />
         </label>
         <div className="form-actions">
-          <button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button>
-          <button className="button primary" disabled={busy}>{busy ? "Saving…" : "Save attendance"}</button>
+          <button
+            className="button"
+            type="button"
+            onClick={() => {
+              setShowForm(false);
+              setAttendanceFormStudentId("");
+              setAttendanceFormCourseId("");
+            }}
+          >
+            Cancel
+          </button>
+          <button className="button primary" disabled={busy || selectedStudentLocked || batchAllLocked}>
+            {busy ? "Saving…" : "Save attendance"}
+          </button>
         </div>
       </form>
-    )}
+      );
+    })()}
 
     {showForm && (view === "Tasks" || view === "Notes") && (() => {
       const isNotesView = view === "Notes";
@@ -3205,13 +3364,26 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       <section className="card student-admin-directory">
         <div className="student-admin-toolbar">
           <label className="search-box"><Search size={15} /><input type="search" aria-label="Search student accounts" placeholder="Search students by name or email" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} /></label>
-          <div className="form-actions" role="group" aria-label="Filter students by approval status">
-            {[["all", "All"], ["pending", "Pending"], ["approved", "Approved"]].map(([value, label]) => <button key={value} type="button" className={`button ${studentStatus === value ? "primary" : ""}`} onClick={() => setStudentStatus(value)}>{label}{value === "pending" ? ` (${students.filter((student) => !student.is_approved).length})` : ""}</button>)}
+          <div className="form-actions" role="group" aria-label="Filter students by approval or completion status">
+            {[["all", "All"], ["pending", "Pending"], ["approved", "Approved"], ["completed", "Completed"]].map(([value, label]) => {
+              const count =
+                value === "pending"
+                  ? students.filter((student) => !student.is_approved).length
+                  : value === "completed"
+                  ? students.filter((student) => getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id)).isAllCompleted).length
+                  : null;
+              return (
+                <button key={value} type="button" className={`button ${studentStatus === value ? "primary" : ""}`} onClick={() => setStudentStatus(value)}>
+                  {label}{count !== null ? ` (${count})` : ""}
+                </button>
+              );
+            })}
           </div>
         </div>
         <section className="admin-work-list student-cards-grid">
           {filteredStudents.map((student) => {
             const studentEnrollments = enrollments.filter((e) => e.student_id === student.id);
+            const classComp = getStudentCompletionSummary(studentEnrollments);
             const notesCount = notesCountByStudent[student.id] || 0;
 
             return (
@@ -3228,6 +3400,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         <span className={`portal-status ${student.is_approved ? "submitted" : "pending"}`}>
                           {student.is_approved ? "Approved" : "Pending Approval"}
                         </span>
+                        {classComp.isAllCompleted && (
+                          <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                            <CheckCircle2 size={11} /> Classes Completed
+                          </span>
+                        )}
+                        {classComp.isPartialCompleted && (
+                          <span className="badge amber" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                            {classComp.completedCount}/{classComp.totalCount} Completed
+                          </span>
+                        )}
                       </div>
                       <span className="student-item-email">{student.email}</span>
                       <small className="student-item-date" style={{ marginTop: "3px" }}>
@@ -3291,8 +3473,18 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       studentEnrollments.map((e) => {
                         const c = coursesById[e.course_id];
                         return c ? (
-                          <span key={c.id} className="course-code-badge" style={{ fontSize: "11px" }} title={c.name}>
-                            {c.code}
+                          <span
+                            key={c.id}
+                            className="course-code-badge"
+                            style={{
+                              fontSize: "11px",
+                              background: e.is_completed ? "#dcfce7" : undefined,
+                              color: e.is_completed ? "#166534" : undefined,
+                              borderColor: e.is_completed ? "#86efac" : undefined,
+                            }}
+                            title={`${c.name}${e.is_completed ? " · Completed" : ""}`}
+                          >
+                            {e.is_completed ? `✓ ${c.code}` : c.code}
                           </span>
                         ) : null;
                       })
@@ -3384,6 +3576,28 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       <GraduationCap size={13} />
                       <span>Make Trainer</span>
                     </button>
+
+                    {classComp.hasEnrollments && (
+                      <button
+                        className="button compact"
+                        type="button"
+                        disabled={busy}
+                        style={{
+                          background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                          color: "#166534",
+                          borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                        }}
+                        onClick={() => toggleStudentClassCompletion(student, !classComp.isAllCompleted)}
+                        title={
+                          classComp.isAllCompleted
+                            ? "All enrolled classes marked completed. Click to mark active again."
+                            : "Mark all enrolled classes as completed for this student"
+                        }
+                      >
+                        <CheckCircle2 size={13} />
+                        <span>{classComp.isAllCompleted ? "Classes Completed ✓" : "Mark Classes Completed"}</span>
+                      </button>
+                    )}
 
                     {(() => {
                       const reviewUnlocked = isStudentReviewUnlocked(student);
@@ -4459,8 +4673,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             {enrolledInterns.length > 0 ? (
               <section className="admin-work-list student-cards-grid">
                 {enrolledInterns.map((intern) => {
-                  const myInternCourses = internEnrollments
-                    .filter((e) => e.student_id === intern.id)
+                  const myInternEnrollments = internEnrollments.filter((e) => e.student_id === intern.id);
+                  const internComp = getStudentCompletionSummary(myInternEnrollments);
+                  const myInternCourses = myInternEnrollments
                     .map((e) => coursesById[e.course_id])
                     .filter(Boolean);
                   const myAtt = internAttendance.filter(
@@ -4490,6 +4705,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             <div className="student-item-name-row">
                               <strong className="student-item-name">{intern.full_name || "Intern"}</strong>
                               <span className="badge green" style={{ fontSize: "10.5px" }}>Intern</span>
+                              {internComp.isAllCompleted && (
+                                <span className="badge green" style={{ fontSize: "10.5px" }}>
+                                  <CheckCircle2 size={10} /> Completed
+                                </span>
+                              )}
                             </div>
                             <span className="student-item-email">{intern.email}</span>
                           </div>
@@ -4537,6 +4757,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             type="button"
                             className="button compact"
                             style={{
+                              background: internComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                              color: "#166534",
+                              borderColor: internComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                            }}
+                            disabled={busy}
+                            onClick={() => toggleStudentClassCompletion(
+                              intern,
+                              !internComp.isAllCompleted,
+                              null,
+                              myInternCourses.map((c) => c.id)
+                            )}
+                          >
+                            <CheckCircle2 size={13} />
+                            <span>{internComp.isAllCompleted ? "Completed ✓" : "Mark Completed"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="button compact"
+                            style={{
                               background: reviewUnlocked ? "#dcfce7" : "#fefce8",
                               color: reviewUnlocked ? "#166534" : "#92400e",
                               borderColor: reviewUnlocked ? "#86efac" : "#fde68a",
@@ -4577,12 +4816,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         records={records}
         students={students}
         courses={courses}
+        enrollments={enrollments}
         isAdmin={true}
         onEditRecord={(record) => setEditingRecord(record)}
         onDeleteRecord={(record) => deleteRecord(record)}
-        onAddRecord={(selectedDate, defaultStatus = "present") => {
+        onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
           setAttendancePrefillDate(selectedDate);
           setAttendancePrefillStatus(defaultStatus);
+          setAttendanceFormStudentId(defaultStatus === "holiday" ? "ALL" : (prefillStudent || ""));
+          setAttendanceFormCourseId(prefillCourse || "");
           setShowForm(true);
         }}
       />
@@ -5068,6 +5310,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         onSave={updateCourse}
         onEnroll={enrollStudentInCourse}
         onUnenroll={unenrollStudentFromCourse}
+        onToggleCompletion={(courseId, studentId, completed) => {
+          const st = studentsById[studentId] || { id: studentId };
+          const crs = coursesById[courseId] || { id: courseId };
+          return toggleStudentClassCompletion(st, completed, crs);
+        }}
         onDelete={deleteCourse}
       />
     )}
@@ -5337,6 +5584,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         onEnrollStudent={enrollStudentInCourse}
         onUnenrollStudent={unenrollStudentFromCourse}
         onToggleCourseReview={(stu, crs, allowed) => toggleStudentReviewPermission(stu, allowed, crs)}
+        onToggleCourseCompletion={(stu, crs, completed) => toggleStudentClassCompletion(stu, completed, crs)}
         onCreateAndEnrollCourse={async (coursePayload, studentId) => {
           const created = await createCourseInline(coursePayload);
           if (created?.id && studentId) {

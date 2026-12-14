@@ -112,3 +112,108 @@ export function getCourseLabRecommendations(coursesList = []) {
   }
   return Array.from(recommended);
 }
+
+/**
+ * Summarizes class completion counts across a student's enrollments.
+ */
+export function getStudentCompletionSummary(studentEnrollments = []) {
+  const totalCount = studentEnrollments.length;
+  const completedCount = studentEnrollments.filter((e) => Boolean(e?.is_completed)).length;
+  return {
+    totalCount,
+    completedCount,
+    hasEnrollments: totalCount > 0,
+    isAllCompleted: totalCount > 0 && completedCount === totalCount,
+    isPartialCompleted: completedCount > 0 && completedCount < totalCount,
+  };
+}
+
+/**
+ * Returns true if attendance marking should be disabled because the student's
+ * class (or all of their enrolled classes when courseId is unset/'all') is completed.
+ */
+export function isAttendanceLockedForStudent({
+  enrollments = [],
+  studentId,
+  courseId = null,
+}) {
+  if (!studentId) return false;
+  const normalizedCourseId = courseId && courseId !== "all" ? courseId : null;
+  const relevant = normalizedCourseId
+    ? enrollments.filter((e) => e.student_id === studentId && e.course_id === normalizedCourseId)
+    : enrollments.filter((e) => e.student_id === studentId);
+  return getStudentCompletionSummary(relevant).isAllCompleted;
+}
+
+/**
+ * Fetches `course_enrollments` without requesting a non-existent `id` column
+ * (the table uses composite primary key `(course_id, student_id)`), falling back
+ * progressively if optional completion columns have not been migrated yet.
+ */
+export async function fetchCourseEnrollmentsSafe(supabase, studentId = null) {
+  const buildQuery = (columns) => {
+    let q = supabase.from("course_enrollments").select(columns);
+    if (studentId) q = q.eq("student_id", studentId);
+    return q;
+  };
+
+  let res = await buildQuery("course_id, student_id, is_completed, completed_at, review_allowed");
+  if (!res.error) return res;
+
+  res = await buildQuery("course_id, student_id, is_completed");
+  if (!res.error) return res;
+
+  res = await buildQuery("course_id, student_id");
+  return res;
+}
+
+/**
+ * Updates `is_completed` and `completed_at` on `course_enrollments` for a student
+ * (either for specific courseIds or across all of the student's enrollments).
+ */
+export async function updateEnrollmentClassCompletion({
+  supabase,
+  studentId,
+  courseIds = null,
+  completed = true,
+}) {
+  const nextCompleted = Boolean(completed);
+  const completedAt = nextCompleted ? new Date().toISOString() : null;
+
+  const runUpdate = async (payload, selectCols) => {
+    let q = supabase
+      .from("course_enrollments")
+      .update(payload)
+      .eq("student_id", studentId);
+
+    if (Array.isArray(courseIds) && courseIds.length > 0) {
+      q = q.in("course_id", courseIds);
+    }
+
+    return q.select(selectCols);
+  };
+
+  let { data, error } = await runUpdate(
+    { is_completed: nextCompleted, completed_at: completedAt },
+    "course_id, student_id, is_completed, completed_at"
+  );
+
+  if (
+    error &&
+    (error.message?.includes("completed_at") || error.code === "PGRST204" || error.code === "42703") &&
+    !error.message?.includes("is_completed")
+  ) {
+    const retry = await runUpdate(
+      { is_completed: nextCompleted },
+      "course_id, student_id, is_completed"
+    );
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (!error && (!Array.isArray(data) || data.length === 0)) {
+    error = new Error("No matching enrolled course rows were updated. Check course enrollment or permissions.");
+  }
+
+  return { completed: nextCompleted, completedAt, data: data ?? [], error };
+}

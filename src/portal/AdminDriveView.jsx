@@ -119,7 +119,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           .order("full_name"),
         supabase
           .from("course_enrollments")
-          .select("id, course_id, student_id"),
+          .select("course_id, student_id")
+          .then((r) => (r.error ? { data: [] } : r)),
         supabase
           .from("material_recipients")
           .select("material_id, student_id")
