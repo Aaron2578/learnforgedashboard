@@ -464,13 +464,36 @@ export const AARON_BASELINE_REVIEWS = [
 
 export function mergeWithBaselineReviews(dbReviews = []) {
   const list = Array.isArray(dbReviews) ? dbReviews : [];
-  const hasAaronReviewsInDb = list.some(
-    (r) =>
-      r?.source === "imported_feedback" ||
-      (r?.trainer_name || "").trim().toLowerCase().includes("aaron")
-  );
-  if (hasAaronReviewsInDb) {
+  const importedCount = list.filter((r) => r?.source === "imported_feedback").length;
+  if (importedCount >= AARON_BASELINE_REVIEWS.length) {
     return list;
   }
-  return [...list, ...AARON_BASELINE_REVIEWS];
+
+  const existingKeys = new Set(
+    list.map((r) => {
+      const sName = (r?.student_name || "").trim().toLowerCase();
+      const cName = (r?.course_name || "").trim().toLowerCase();
+      const revAt = (r?.reviewed_at || "").slice(0, 10);
+      return `${sName}|${cName}|${revAt}`;
+    })
+  );
+  const existingEmailKeys = new Set(
+    list
+      .filter((r) => (r?.reviewer_email || "").trim())
+      .map((r) => `${(r.reviewer_email || "").trim().toLowerCase()}|${(r?.reviewed_at || "").slice(0, 10)}`)
+  );
+
+  const missingSeeds = AARON_BASELINE_REVIEWS.filter((seed) => {
+    const sName = (seed.student_name || "").trim().toLowerCase();
+    const cName = (seed.course_name || "").trim().toLowerCase();
+    const revAt = (seed.reviewed_at || "").slice(0, 10);
+    const emailKey = seed.reviewer_email
+      ? `${seed.reviewer_email.trim().toLowerCase()}|${revAt}`
+      : "";
+    if (existingKeys.has(`${sName}|${cName}|${revAt}`)) return false;
+    if (emailKey && existingEmailKeys.has(emailKey)) return false;
+    return true;
+  });
+
+  return [...list, ...missingSeeds];
 }
