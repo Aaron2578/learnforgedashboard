@@ -186,6 +186,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [portalStudentsRoster, setPortalStudentsRoster] = useState([]);
   const [portalEnrollmentsRoster, setPortalEnrollmentsRoster] = useState([]);
   const [studentCanReviewGlobal, setStudentCanReviewGlobal] = useState(false);
+  const [studentClassesCompletedGlobal, setStudentClassesCompletedGlobal] = useState(false);
   const [inlineReviewDrafts, setInlineReviewDrafts] = useState({});
   const [inlineReviewSavingId, setInlineReviewSavingId] = useState("");
   const [viewingDocument, setViewingDocument] = useState(null);
@@ -312,10 +313,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       supabase
         .from("profiles")
-        .select("id, trainer_id, can_review_trainer")
+        .select("id, trainer_id, can_review_trainer, classes_completed, classes_completed_at")
         .eq("id", studentId)
         .maybeSingle()
-        .then((r) => (r.error ? { data: null } : r)),
+        .then(async (r) => {
+          if (r.error) {
+            return supabase
+              .from("profiles")
+              .select("id, trainer_id, can_review_trainer")
+              .eq("id", studentId)
+              .maybeSingle()
+              .then((fb) => (fb.error ? { data: null } : fb));
+          }
+          return r;
+        }),
     ]);
     const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult].find((result) => result.error);
     if (failed) {
@@ -384,6 +395,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const selfProf = selfProfileResult?.data || null;
     setStudentDirectTrainerId(selfProf?.trainer_id || rpcStudentMatch?.trainer_id || "");
     setStudentCanReviewGlobal(Boolean(selfProf?.can_review_trainer || rpcStudentMatch?.can_review_trainer));
+    setStudentClassesCompletedGlobal(Boolean(selfProf?.classes_completed || rpcStudentMatch?.classes_completed));
 
     if (reviewsResult?.error) {
       const msg = (reviewsResult.error.message || "").toLowerCase();
@@ -710,8 +722,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     return map;
   }, [enrolledCourseRows]);
   const classCompletionSummary = useMemo(
-    () => getStudentCompletionSummary(enrolledCourseRows),
-    [enrolledCourseRows]
+    () =>
+      getStudentCompletionSummary(enrolledCourseRows, {
+        classes_completed: studentClassesCompletedGlobal || Boolean(activeStudent?.classes_completed),
+      }),
+    [enrolledCourseRows, studentClassesCompletedGlobal, activeStudent?.classes_completed]
   );
   const hasInternshipAccess = enrolledInternCourses.length > 0;
   const enrolledItCourses = useMemo(
@@ -3309,7 +3324,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             <div className="metric-value">{holidayCount}</div>
             <div className="metric-foot">Campus &amp; official holidays</div>
           </article>
-          {classCompletionSummary.completedCount > 0 && (
+          {classCompletionSummary.isAllCompleted || classCompletionSummary.completedCount > 0 ? (
             <article className="card metric-card" style={{ borderColor: "#86efac", background: "#f0fdf4" }}>
               <div className="metric-top">
                 <span>Class Status</span>
@@ -3319,10 +3334,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 {classCompletionSummary.isAllCompleted ? "Completed" : `${classCompletionSummary.completedCount}/${classCompletionSummary.totalCount}`}
               </div>
               <div className="metric-foot" style={{ color: "#166534" }}>
-                {classCompletionSummary.isAllCompleted ? "All enrolled classes completed" : "Completed classes locked"}
+                {classCompletionSummary.isAllCompleted ? "All classes completed · Attendance closed" : "Completed classes locked"}
               </div>
             </article>
-          )}
+          ) : null}
         </section>
 
         <AttendanceCalendar
@@ -3330,6 +3345,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           courses={courses}
           enrollments={enrolledCourseRows.map((r) => ({ ...r, student_id: activeStudentId }))}
           studentId={activeStudentId}
+          students={[
+            {
+              id: activeStudentId,
+              full_name: activeStudent?.full_name || "Student",
+              email: activeStudent?.email || "",
+              classes_completed: studentClassesCompletedGlobal || Boolean(activeStudent?.classes_completed),
+            },
+          ]}
           isAdmin={false}
         />
       </div>

@@ -114,17 +114,25 @@ export function getCourseLabRecommendations(coursesList = []) {
 }
 
 /**
- * Summarizes class completion counts across a student's enrollments.
+ * Summarizes class completion counts across a student's enrollments (and profile-level completion).
  */
-export function getStudentCompletionSummary(studentEnrollments = []) {
+export function getStudentCompletionSummary(studentEnrollments = [], studentProfile = null) {
   const totalCount = studentEnrollments.length;
   const completedCount = studentEnrollments.filter((e) => Boolean(e?.is_completed)).length;
+  const profileCompleted = Boolean(studentProfile?.classes_completed);
+  const isPartialCompleted = completedCount > 0 && completedCount < totalCount;
+  const isAllCompleted =
+    totalCount > 0
+      ? completedCount === totalCount || (!isPartialCompleted && profileCompleted)
+      : profileCompleted;
+
   return {
     totalCount,
     completedCount,
     hasEnrollments: totalCount > 0,
-    isAllCompleted: totalCount > 0 && completedCount === totalCount,
-    isPartialCompleted: completedCount > 0 && completedCount < totalCount,
+    profileCompleted,
+    isAllCompleted,
+    isPartialCompleted,
   };
 }
 
@@ -136,13 +144,53 @@ export function isAttendanceLockedForStudent({
   enrollments = [],
   studentId,
   courseId = null,
+  student = null,
+  students = [],
 }) {
   if (!studentId) return false;
+  const studentProfile = student || students.find((s) => s.id === studentId) || null;
   const normalizedCourseId = courseId && courseId !== "all" ? courseId : null;
-  const relevant = normalizedCourseId
-    ? enrollments.filter((e) => e.student_id === studentId && e.course_id === normalizedCourseId)
-    : enrollments.filter((e) => e.student_id === studentId);
-  return getStudentCompletionSummary(relevant).isAllCompleted;
+
+  if (normalizedCourseId) {
+    const relevant = enrollments.filter(
+      (e) => e.student_id === studentId && e.course_id === normalizedCourseId
+    );
+    if (relevant.length > 0) {
+      return Boolean(relevant.every((e) => e.is_completed) || studentProfile?.classes_completed);
+    }
+    return Boolean(studentProfile?.classes_completed);
+  }
+
+  const relevant = enrollments.filter((e) => e.student_id === studentId);
+  return getStudentCompletionSummary(relevant, studentProfile).isAllCompleted;
+}
+
+/**
+ * Fetches student profiles cleanly with progressive fallback across optional columns
+ * (`classes_completed`, `classes_completed_at`, `can_review_trainer`).
+ */
+export async function fetchStudentProfilesSafe(
+  supabase,
+  { approvedOnly = false, orderBy = "created_at", ascending = false } = {}
+) {
+  const buildQuery = (columns) => {
+    let q = supabase.from("profiles").select(columns).eq("role", "student");
+    if (approvedOnly) q = q.eq("is_approved", true);
+    if (orderBy) q = q.order(orderBy, { ascending });
+    return q;
+  };
+
+  let res = await buildQuery(
+    "id, email, full_name, is_approved, timing, trainer_id, can_review_trainer, classes_completed, classes_completed_at, created_at"
+  );
+  if (!res.error) return res;
+
+  res = await buildQuery(
+    "id, email, full_name, is_approved, timing, trainer_id, can_review_trainer, created_at"
+  );
+  if (!res.error) return res;
+
+  return buildQuery("id, email, full_name, is_approved, timing, trainer_id, created_at");
 }
 
 /**
@@ -168,8 +216,9 @@ export async function fetchCourseEnrollmentsSafe(supabase, studentId = null) {
 }
 
 /**
- * Updates `is_completed` and `completed_at` on `course_enrollments` for a student
- * (either for specific courseIds or across all of the student's enrollments).
+ * Updates class completion across `course_enrollments` and/or `profiles.classes_completed`
+ * via the SECURITY DEFINER RPC first (handling Admins, Trainers, and 0-enrollment students),
+ * falling back cleanly to direct table updates if the RPC migration hasn't been run yet.
  */
 export async function updateEnrollmentClassCompletion({
   supabase,
@@ -179,8 +228,22 @@ export async function updateEnrollmentClassCompletion({
 }) {
   const nextCompleted = Boolean(completed);
   const completedAt = nextCompleted ? new Date().toISOString() : null;
+  const singleOrAll = !Array.isArray(courseIds) || courseIds.length <= 1;
 
-  const runUpdate = async (payload, selectCols) => {
+  if (singleOrAll) {
+    try {
+      const { error: rpcErr } = await supabase.rpc("set_student_classes_completed", {
+        p_student_id: studentId,
+        p_completed: nextCompleted,
+        p_course_id: Array.isArray(courseIds) && courseIds.length === 1 ? courseIds[0] : null,
+      });
+      if (!rpcErr) {
+        return { completed: nextCompleted, completedAt, data: [], error: null };
+      }
+    } catch {}
+  }
+
+  const runEnrollmentUpdate = async (payload, selectCols) => {
     let q = supabase
       .from("course_enrollments")
       .update(payload)
@@ -193,27 +256,53 @@ export async function updateEnrollmentClassCompletion({
     return q.select(selectCols);
   };
 
-  let { data, error } = await runUpdate(
+  let { data, error: enrErr } = await runEnrollmentUpdate(
     { is_completed: nextCompleted, completed_at: completedAt },
     "course_id, student_id, is_completed, completed_at"
   );
 
   if (
-    error &&
-    (error.message?.includes("completed_at") || error.code === "PGRST204" || error.code === "42703") &&
-    !error.message?.includes("is_completed")
+    enrErr &&
+    (enrErr.message?.includes("completed_at") || enrErr.code === "PGRST204" || enrErr.code === "42703") &&
+    !enrErr.message?.includes("is_completed")
   ) {
-    const retry = await runUpdate(
+    const retry = await runEnrollmentUpdate(
       { is_completed: nextCompleted },
       "course_id, student_id, is_completed"
     );
     data = retry.data;
-    error = retry.error;
+    enrErr = retry.error;
   }
 
-  if (!error && (!Array.isArray(data) || data.length === 0)) {
-    error = new Error("No matching enrolled course rows were updated. Check course enrollment or permissions.");
+  // Also sync student profile flag when updating all classes (or when student has 0 enrollments)
+  let profileUpdated = false;
+  let profileErr = null;
+  if (!Array.isArray(courseIds) || courseIds.length === 0) {
+    const profRes = await supabase
+      .from("profiles")
+      .update({
+        classes_completed: nextCompleted,
+        classes_completed_at: completedAt,
+      })
+      .eq("id", studentId)
+      .select("id");
+    profileErr = profRes.error;
+    profileUpdated = !profRes.error && Array.isArray(profRes.data) && profRes.data.length > 0;
   }
 
-  return { completed: nextCompleted, completedAt, data: data ?? [], error };
+  const enrollmentRowsUpdated = !enrErr && Array.isArray(data) && data.length > 0;
+  let finalError = null;
+  if (!enrollmentRowsUpdated && !profileUpdated) {
+    if (enrErr) {
+      finalError = enrErr;
+    } else if (profileErr) {
+      finalError = profileErr;
+    } else {
+      finalError = new Error(
+        "Run migration 20261215000000_student_classes_completed_flag.sql (or enroll the student in a course) to mark classes completed."
+      );
+    }
+  }
+
+  return { completed: nextCompleted, completedAt, data: data ?? [], error: finalError };
 }

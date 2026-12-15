@@ -183,12 +183,28 @@ export default function AttendanceCalendar({
   const selectedDateRecords = recordsByDate.get(selectedDate) || [];
   const todayKey = formatDateString(today.getFullYear(), today.getMonth(), today.getDate());
   const activeFilteredStudentId = studentId || (selectedStudentFilter !== "all" ? selectedStudentFilter : null);
+  const completedStudentsList = useMemo(
+    () =>
+      isAdmin
+        ? students.filter((s) =>
+            isAttendanceLockedForStudent({
+              enrollments,
+              studentId: s.id,
+              courseId: selectedCourseFilter,
+              student: s,
+              students,
+            })
+          )
+        : [],
+    [isAdmin, students, enrollments, selectedCourseFilter]
+  );
   const filteredStudentCompleted = Boolean(
     activeFilteredStudentId &&
     isAttendanceLockedForStudent({
       enrollments,
       studentId: activeFilteredStudentId,
       courseId: selectedCourseFilter,
+      students,
     })
   );
 
@@ -335,6 +351,48 @@ export default function AttendanceCalendar({
         </div>
       </div>
 
+      {completedStudentsList.length > 0 && !filteredStudentCompleted && (
+        <div
+          className="card"
+          style={{
+            padding: "12px 16px",
+            marginBottom: "14px",
+            background: "#f0fdf4",
+            border: "1px solid #86efac",
+            color: "#166534",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "10px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 700 }}>
+            <CheckCircle2 size={16} />
+            <span>Classes Completed (Attendance Locked):</span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            {completedStudentsList.map((stu) => (
+              <button
+                key={stu.id}
+                type="button"
+                className="badge green"
+                style={{
+                  fontSize: "11.5px",
+                  padding: "3px 9px",
+                  cursor: "pointer",
+                  border: "1px solid #86efac",
+                }}
+                onClick={() => setSelectedStudentFilter(stu.id)}
+                title={`Filter attendance records for ${stu.full_name || stu.email} (Class Completed)`}
+              >
+                <CheckCircle2 size={11} /> {stu.full_name || stu.email}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {filteredStudentCompleted && (
         <div
           className="card"
@@ -470,6 +528,8 @@ export default function AttendanceCalendar({
                     enrollments,
                     studentId: record.student_id,
                     courseId: record.course_id,
+                    student,
+                    students,
                   });
 
                   return (
@@ -590,6 +650,8 @@ export default function AttendanceCalendar({
                   enrollments,
                   studentId: record.student_id,
                   courseId: record.course_id,
+                  student,
+                  students,
                 });
 
                 return (

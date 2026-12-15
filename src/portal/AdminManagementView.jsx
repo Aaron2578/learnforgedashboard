@@ -20,7 +20,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
-import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent } from "../lib/courseUtils.js";
+import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchStudentProfilesSafe, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 
@@ -165,21 +165,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         submissionsResult,
         reviewsResult,
       ] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("id, email, full_name, is_approved, timing, trainer_id, can_review_trainer, created_at")
-          .eq("role", "student")
-          .order("created_at", { ascending: false })
-          .then(async (r) => {
-            if (r.error) {
-              return supabase
-                .from("profiles")
-                .select("id, email, full_name, is_approved, timing, trainer_id, created_at")
-                .eq("role", "student")
-                .order("created_at", { ascending: false });
-            }
-            return r;
-          }),
+        fetchStudentProfilesSafe(supabase),
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
         supabase.from("trainer_students").select("trainer_id, student_id").then((r) => r.error ? { data: [] } : r),
         supabase.from("courses").select("id, name, code, description, department, instructor, trainer_id, schedule, room, created_at").order("created_at", { ascending: false }),
@@ -837,11 +823,6 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   async function toggleStudentClassCompletion(student, completed, course = null, explicitCourseIds = null) {
     if (!student?.id) return;
-    const studentCourses = enrollments.filter((e) => e.student_id === student.id);
-    if (!course?.id && !(explicitCourseIds && explicitCourseIds.length) && studentCourses.length === 0) {
-      setError(`Enroll ${student.full_name || student.email || "this student"} in at least one class before marking classes completed.`);
-      return;
-    }
 
     setBusy(true);
     setError("");
@@ -857,9 +838,6 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       });
 
       if (compErr) {
-        if (compErr.message?.includes("is_completed") || compErr.code === "PGRST204" || compErr.code === "42703") {
-          throw new Error("Run migration 20261205000005_course_completion_review_permission.sql in Supabase SQL Editor to enable class completion tracking.");
-        }
         throw compErr;
       }
 
@@ -871,6 +849,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           return { ...e, is_completed: nextCompleted, completed_at: completedAt };
         })
       );
+      if (!targetCourseIds) {
+        setStudents((prev) =>
+          prev.map((s) =>
+            s.id === student.id ? { ...s, classes_completed: nextCompleted, classes_completed_at: completedAt } : s
+          )
+        );
+      }
 
       if (nextCompleted) {
         try {
@@ -879,7 +864,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             title: "Classes Marked Completed",
             body: course?.name
               ? `Your class "${course.name}" has been marked as completed by your administrator.`
-              : "Your enrolled classes have been marked as completed by your administrator.",
+              : "Your classes have been marked as completed by your administrator.",
           });
         } catch {}
       }
@@ -1160,7 +1145,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       if (selectedStudentId === "ALL") {
         const approvedStudents = students.filter((s) => s.is_approved);
         const activeStudents = approvedStudents.filter(
-          (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId })
+          (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId, student: s, students })
         );
         const skippedCompletedCount = approvedStudents.length - activeStudents.length;
 
@@ -1206,7 +1191,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         return;
       }
 
-      if (isAttendanceLockedForStudent({ enrollments, studentId: selectedStudentId, courseId })) {
+      if (isAttendanceLockedForStudent({ enrollments, studentId: selectedStudentId, courseId, students })) {
         setError("This student's class is already marked as Completed. Attendance cannot be marked.");
         setBusy(false);
         return;
@@ -1860,7 +1845,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   const filteredStudents = students.filter((student) => {
     const matchesQuery = `${student.full_name} ${student.email}`.toLowerCase().includes(`${query} ${studentSearch}`.trim().toLowerCase());
-    const studentComp = getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id));
+    const studentComp = getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id), student);
     const matchesStatus =
       studentStatus === "all" ||
       (studentStatus === "pending"
@@ -2700,9 +2685,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           enrollments,
           studentId: attendanceFormStudentId,
           courseId: attendanceFormCourseId || null,
+          students,
         });
       const activeForBatchCount = approvedList.filter(
-        (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId: attendanceFormCourseId || null })
+        (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId: attendanceFormCourseId || null, student: s, students })
       ).length;
       const batchAllLocked = attendanceFormStudentId === "ALL" && activeForBatchCount === 0;
 
@@ -2731,6 +2717,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 enrollments,
                 studentId: student.id,
                 courseId: attendanceFormCourseId || null,
+                student,
+                students,
               });
               return (
                 <option key={student.id} value={student.id} disabled={isCompleted}>
@@ -3370,7 +3358,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 value === "pending"
                   ? students.filter((student) => !student.is_approved).length
                   : value === "completed"
-                  ? students.filter((student) => getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id)).isAllCompleted).length
+                  ? students.filter((student) => getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id), student).isAllCompleted).length
                   : null;
               return (
                 <button key={value} type="button" className={`button ${studentStatus === value ? "primary" : ""}`} onClick={() => setStudentStatus(value)}>
@@ -3383,7 +3371,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         <section className="admin-work-list student-cards-grid">
           {filteredStudents.map((student) => {
             const studentEnrollments = enrollments.filter((e) => e.student_id === student.id);
-            const classComp = getStudentCompletionSummary(studentEnrollments);
+            const classComp = getStudentCompletionSummary(studentEnrollments, student);
             const notesCount = notesCountByStudent[student.id] || 0;
 
             return (
@@ -3577,7 +3565,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       <span>Make Trainer</span>
                     </button>
 
-                    {classComp.hasEnrollments && (
+                    {student.is_approved && (
                       <button
                         className="button compact"
                         type="button"
@@ -3590,8 +3578,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         onClick={() => toggleStudentClassCompletion(student, !classComp.isAllCompleted)}
                         title={
                           classComp.isAllCompleted
-                            ? "All enrolled classes marked completed. Click to mark active again."
-                            : "Mark all enrolled classes as completed for this student"
+                            ? "Classes marked completed. Click to mark active again."
+                            : "Mark classes as completed for this student"
                         }
                       >
                         <CheckCircle2 size={13} />

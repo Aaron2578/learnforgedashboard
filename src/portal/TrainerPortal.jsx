@@ -455,18 +455,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
   async function handleToggleClassCompletion(student, completed, course = null, explicitCourseIds = null) {
     if (!student?.id) return;
-    const trainerCourseIdsList = Array.from(myTrainerCourseIds);
     const matchingStudentEnrollments = getTrainerStudentEnrollments(student.id);
     const targetCourseIds = course?.id
       ? [course.id]
       : (explicitCourseIds?.length
           ? explicitCourseIds
           : matchingStudentEnrollments.map((e) => e.course_id));
-
-    if (!targetCourseIds.length && !trainerCourseIdsList.length) {
-      setToast("Enroll this student in a course first.");
-      return;
-    }
 
     setEnrollBusy(true);
     setError("");
@@ -482,6 +476,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         return { ...e, is_completed: nextCompleted, completed_at: completedAt };
       })
     );
+    if (!course?.id && !explicitCourseIds?.length) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === student.id ? { ...s, classes_completed: nextCompleted, classes_completed_at: completedAt } : s
+        )
+      );
+    }
 
     try {
       const { error: compErr } = await updateEnrollmentClassCompletion({
@@ -491,9 +492,6 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         completed: nextCompleted,
       });
       if (compErr) {
-        if (compErr.message?.includes("is_completed") || compErr.code === "PGRST204" || compErr.code === "42703") {
-          throw new Error("Run migration 20261205000005_course_completion_review_permission.sql in Supabase SQL Editor to enable class completion tracking.");
-        }
         throw compErr;
       }
 
@@ -504,7 +502,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             title: "Classes Marked Completed",
             body: course?.name
               ? `Your trainer marked "${course.name}" as completed!`
-              : "Your trainer marked your enrolled classes as completed!",
+              : "Your trainer marked your classes as completed!",
           });
         } catch {}
       }
@@ -725,15 +723,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       );
       if (direct.length > 0) return direct;
       if (myAssignedStudentIds.has(studentId)) {
-        return enrollments.filter((e) => {
-          if (e.student_id !== studentId) return false;
-          const c = coursesById[e.course_id];
-          return !c?.trainer_id || c.trainer_id === activeTrainerId;
-        });
+        return enrollments.filter((e) => e.student_id === studentId);
       }
       return [];
     },
-    [enrollments, myTrainerCourseIds, myAssignedStudentIds, coursesById, activeTrainerId]
+    [enrollments, myTrainerCourseIds, myAssignedStudentIds]
   );
 
   // Assessments for this trainer's courses, trainer_id, created_by, or targeted to trainer's students
@@ -837,8 +831,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   );
 
   const isTrainerAttendanceLocked = useCallback(
-    (studentId) => getStudentCompletionSummary(getAttendanceEnrollmentsForStudent(studentId)).isAllCompleted,
-    [getAttendanceEnrollmentsForStudent]
+    (studentId) =>
+      getStudentCompletionSummary(
+        getAttendanceEnrollmentsForStudent(studentId),
+        studentsById[studentId] || null
+      ).isAllCompleted,
+    [getAttendanceEnrollmentsForStudent, studentsById]
   );
 
   // Sync attendance state when date or course changes
@@ -2643,7 +2641,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div className="trainer-overview-students-grid">
             {myAssignedStudents.map((student) => {
               const studentEnrollments = getTrainerStudentEnrollments(student.id);
-              const classComp = getStudentCompletionSummary(studentEnrollments);
+              const classComp = getStudentCompletionSummary(studentEnrollments, student);
               const studentCourses = studentEnrollments.map((e) => ({
                 ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                 is_completed: Boolean(e.is_completed),
@@ -2784,26 +2782,24 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     >
                       <ClipboardList size={13} /> Assign Test
                     </button>
-                    {classComp.hasEnrollments && (
-                      <button
-                        className="button compact"
-                        type="button"
-                        disabled={enrollBusy}
-                        style={{
-                          background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
-                          color: "#166534",
-                          borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
-                        }}
-                        onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
-                        title={
-                          classComp.isAllCompleted
-                            ? "Classes marked completed. Click to mark active again."
-                            : "Mark enrolled classes as completed for this student"
-                        }
-                      >
-                        <CheckCircle2 size={13} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
-                      </button>
-                    )}
+                    <button
+                      className="button compact"
+                      type="button"
+                      disabled={enrollBusy}
+                      style={{
+                        background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                        color: "#166534",
+                        borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                      }}
+                      onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                      title={
+                        classComp.isAllCompleted
+                          ? "Classes marked completed. Click to mark active again."
+                          : "Mark classes as completed for this student"
+                      }
+                    >
+                      <CheckCircle2 size={13} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
+                    </button>
                   </div>
                 </article>
               );
@@ -2987,7 +2983,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   const status = attendanceState[student.id]?.status || null;
                   const note = attendanceState[student.id]?.note || "";
                   const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
-                  const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments).isAllCompleted;
+                  const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments, student).isAllCompleted;
                   const studentCourses = relevantEnrollments.map((e) => ({
                     ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                     is_completed: Boolean(e.is_completed),
@@ -3168,7 +3164,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               const status = attendanceState[student.id]?.status || null;
               const note = attendanceState[student.id]?.note || "";
               const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
-              const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments).isAllCompleted;
+              const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments, student).isAllCompleted;
               const studentCourses = relevantEnrollments.map((e) => ({
                 ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                 is_completed: Boolean(e.is_completed),
@@ -6206,7 +6202,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div className="trainer-students-card-grid">
             {filteredStudents.map((student) => {
               const studentEnrollments = getTrainerStudentEnrollments(student.id);
-              const classComp = getStudentCompletionSummary(studentEnrollments);
+              const classComp = getStudentCompletionSummary(studentEnrollments, student);
               const studentCourses = studentEnrollments.map((e) => ({
                 ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                 is_completed: Boolean(e.is_completed),
@@ -6372,26 +6368,24 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       >
                         <Mail size={12} /> Message
                       </button>
-                      {classComp.hasEnrollments && (
-                        <button
-                          className="button compact"
-                          type="button"
-                          disabled={enrollBusy}
-                          style={{
-                            background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
-                            color: "#166534",
-                            borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
-                          }}
-                          onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
-                          title={
-                            classComp.isAllCompleted
-                              ? "All enrolled classes marked completed. Click to reopen."
-                              : "Mark enrolled classes as completed"
-                          }
-                        >
-                          <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Classes Completed ✓" : "Complete Classes"}
-                        </button>
-                      )}
+                      <button
+                        className="button compact"
+                        type="button"
+                        disabled={enrollBusy}
+                        style={{
+                          background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                          color: "#166534",
+                          borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                        }}
+                        onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                        title={
+                          classComp.isAllCompleted
+                            ? "Classes marked completed. Click to reopen."
+                            : "Mark classes as completed"
+                        }
+                      >
+                        <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Classes Completed ✓" : "Complete Classes"}
+                      </button>
                     </div>
                   </div>
                 </article>
@@ -6422,7 +6416,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 <tbody>
                   {filteredStudents.map((student) => {
                     const studentEnrollments = getTrainerStudentEnrollments(student.id);
-                    const classComp = getStudentCompletionSummary(studentEnrollments);
+                    const classComp = getStudentCompletionSummary(studentEnrollments, student);
                     const studentCourses = studentEnrollments.map((e) => ({
                       ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                       is_completed: Boolean(e.is_completed),
@@ -6554,22 +6548,20 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                             >
                               <Mail size={12} /> Message
                             </button>
-                            {classComp.hasEnrollments && (
-                              <button
-                                className="button compact"
-                                type="button"
-                                disabled={enrollBusy}
-                                style={{
-                                  background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
-                                  color: "#166534",
-                                  borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
-                                }}
-                                onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
-                                title={classComp.isAllCompleted ? "Classes completed. Click to mark active." : "Mark classes completed"}
-                              >
-                                <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
-                              </button>
-                            )}
+                            <button
+                              className="button compact"
+                              type="button"
+                              disabled={enrollBusy}
+                              style={{
+                                background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                                color: "#166534",
+                                borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                              }}
+                              onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                              title={classComp.isAllCompleted ? "Classes completed. Click to mark active." : "Mark classes completed"}
+                            >
+                              <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -7616,31 +7608,30 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
               {/* Enrolled Courses */}
               {(() => {
-                const detailEnrollments = getTrainerStudentEnrollments(selectedStudentDetail.id);
-                const detailComp = getStudentCompletionSummary(detailEnrollments);
+                const liveDetailStudent = studentsById[selectedStudentDetail.id] || selectedStudentDetail;
+                const detailEnrollments = getTrainerStudentEnrollments(liveDetailStudent.id);
+                const detailComp = getStudentCompletionSummary(detailEnrollments, liveDetailStudent);
                 return (
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
                   <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
                     Enrolled Courses ({detailEnrollments.length})
                   </strong>
-                  {detailComp.hasEnrollments && (
-                    <button
-                      type="button"
-                      className="button compact"
-                      disabled={enrollBusy}
-                      style={{
-                        fontSize: "11.5px",
-                        background: detailComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
-                        color: "#166534",
-                        borderColor: detailComp.isAllCompleted ? "#86efac" : "#a7f3d0",
-                      }}
-                      onClick={() => handleToggleClassCompletion(selectedStudentDetail, !detailComp.isAllCompleted)}
-                    >
-                      <CheckCircle2 size={12} />
-                      <span>{detailComp.isAllCompleted ? "All Classes Completed ✓ (Reopen)" : "Mark All Classes Completed"}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="button compact"
+                    disabled={enrollBusy}
+                    style={{
+                      fontSize: "11.5px",
+                      background: detailComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                      color: "#166534",
+                      borderColor: detailComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                    }}
+                    onClick={() => handleToggleClassCompletion(liveDetailStudent, !detailComp.isAllCompleted)}
+                  >
+                    <CheckCircle2 size={12} />
+                    <span>{detailComp.isAllCompleted ? "All Classes Completed ✓ (Reopen)" : "Mark All Classes Completed"}</span>
+                  </button>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                   {detailEnrollments
