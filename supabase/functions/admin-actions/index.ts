@@ -312,7 +312,8 @@ Deno.serve(async (request) => {
   }
 
   if (payload.action === "create_trainer") {
-    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    const rawEmail = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    const email = rawEmail.replace(/@learnforge\.com$/i, "@learnforge.edu.in");
     const password = typeof payload.password === "string" ? payload.password : "";
     const fullName = typeof payload.fullName === "string" ? payload.fullName.trim() : "";
     const timing = typeof payload.timing === "string" ? payload.timing.trim() : "";

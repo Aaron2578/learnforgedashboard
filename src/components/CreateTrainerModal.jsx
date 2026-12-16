@@ -30,12 +30,18 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
   async function handleSubmit(event) {
     event.preventDefault();
     const finalTiming = timing === "Custom" ? customTiming.trim() : timing;
+    const rawEmail = email.trim().toLowerCase();
+    const normalizedEmail = rawEmail.includes("@")
+      ? rawEmail.replace(/@learnforge\.com$/i, "@learnforge.edu.in")
+      : rawEmail
+      ? `${rawEmail}@learnforge.edu.in`
+      : "";
 
     if (!fullName.trim()) {
       setError("Please provide the trainer's full name.");
       return;
     }
-    if (!email.trim() || !email.includes("@")) {
+    if (!normalizedEmail || !normalizedEmail.includes("@")) {
       setError("Please provide a valid email address.");
       return;
     }
@@ -51,7 +57,7 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
       const { data, error: invokeError } = await supabase.functions.invoke("admin-actions", {
         body: {
           action: "create_trainer",
-          email: email.trim().toLowerCase(),
+          email: normalizedEmail,
           password,
           fullName: fullName.trim(),
           timing: finalTiming,
@@ -64,7 +70,7 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
 
       const creds = {
         fullName: fullName.trim(),
-        email: email.trim().toLowerCase(),
+        email: normalizedEmail,
         password,
         timing: finalTiming,
         loginUrl: window.location.origin,
@@ -72,7 +78,7 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
 
       setCreatedInfo(creds);
       if (onCreated) onCreated(creds);
-      if (onToast) onToast(`Trainer account created for ${email.trim().toLowerCase()}!`);
+      if (onToast) onToast(`Trainer account created for ${normalizedEmail}!`);
     } catch (err) {
       setError(err.message || "Failed to create trainer account.");
     } finally {
@@ -247,11 +253,14 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
                 <input
                   type="email"
                   required
-                  placeholder="e.g. trainer.alex@learnforge.com"
+                  placeholder="e.g. trainer.alex@learnforge.edu.in"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={saving}
                 />
+                <small style={{ color: "var(--muted)", fontSize: "11.5px", marginTop: "3px", display: "block" }}>
+                  Trainer logins use <strong>@learnforge.edu.in</strong> (e.g. anush@learnforge.edu.in).
+                </small>
               </label>
 
               <label className="form-field">

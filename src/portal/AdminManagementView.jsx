@@ -3933,7 +3933,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               <span className="badge green"><i />Pre-configured</span>
             </div>
             <div style={{ fontSize: "13px", color: "#3b82f6", marginTop: "2px", wordBreak: "break-all" }}>
-              Email: <strong>trainer@learnforge.com</strong> | Password: <strong>Trainer@LearnForge2026!</strong>
+              Email: <strong>trainer@learnforge.edu.in</strong> | Password: <strong>Trainer@LearnForge2026!</strong>
             </div>
           </div>
         </div>
@@ -3942,7 +3942,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             type="button"
             className="button compact"
             onClick={() => {
-              navigator.clipboard.writeText("Email: trainer@learnforge.com\nPassword: Trainer@LearnForge2026!\nURL: " + window.location.origin);
+              navigator.clipboard.writeText("Email: trainer@learnforge.edu.in\nPassword: Trainer@LearnForge2026!\nURL: " + window.location.origin);
               onToast("Lead trainer credentials copied to clipboard!");
             }}
           >
