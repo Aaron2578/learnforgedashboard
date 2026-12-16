@@ -60,7 +60,7 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion } from "../lib/courseUtils.js";
-import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
+import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
@@ -1322,7 +1322,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const targetName = taskSelectedStudents.length === 1 
         ? (studentsById[taskSelectedStudents[0]]?.full_name || "student") 
         : `${taskSelectedStudents.length} students`;
-      setToast(`${isNotesMode ? "Note shared" : "Task assigned"} separately with ${targetName}!`);
+      setToast(`${isNotesMode ? "Note shared with" : "Task assigned to"} ${targetName}!`);
       setShowTaskForm(false);
       setTaskTitle("");
       setTaskInstructions("");
@@ -1340,34 +1340,44 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   async function handleUpdateNote(e) {
     e.preventDefault();
     if (!editingNote || !editingNote.title?.trim()) {
-      setError("Note title is required.");
+      setError("Title is required.");
       return;
     }
     setBusy(true);
     try {
       const dueIso = editingNote.due_at ? new Date(editingNote.due_at).toISOString() : null;
+      const updatePayload = {
+        title: editingNote.title.trim(),
+        body: editingNote.body?.trim() || "",
+        drive_url: editingNote.drive_url?.trim() || null,
+        category: editingNote.category || (isTaskRecord(editingNote) ? "Task" : "Class Notes"),
+        course_id: editingNote.course_id || null,
+        due_at: dueIso,
+        updated_at: new Date().toISOString(),
+      };
+      const targetIds = Array.isArray(editingNote._groupIds) && editingNote._groupIds.length > 0
+        ? editingNote._groupIds
+        : [editingNote.id];
+
       const { error: updateErr } = await supabase
         .from("student_notes")
-        .update({
-          title: editingNote.title.trim(),
-          body: editingNote.body?.trim() || "",
-          drive_url: editingNote.drive_url?.trim() || null,
-          category: editingNote.category || "Class Notes",
-          course_id: editingNote.course_id || null,
-          due_at: dueIso,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", editingNote.id);
+        .update(updatePayload)
+        .in("id", targetIds);
 
       if (updateErr) throw updateErr;
 
+      const targetIdSet = new Set(targetIds);
       setTasks((prev) =>
-        prev.map((t) => (t.id === editingNote.id ? { ...t, ...editingNote, due_at: dueIso } : t))
+        prev.map((t) => (targetIdSet.has(t.id) ? { ...t, ...updatePayload } : t))
       );
-      setToast("Note updated successfully!");
+      setToast(
+        isTaskRecord(editingNote)
+          ? `Task updated for ${targetIds.length} student${targetIds.length === 1 ? "" : "s"}!`
+          : "Note updated successfully!"
+      );
       setEditingNote(null);
     } catch (err) {
-      setError("Failed to update note: " + err.message);
+      setError("Failed to update: " + err.message);
     } finally {
       setBusy(false);
     }
@@ -1384,12 +1394,55 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     }
   }
 
-  async function handleDeleteTask(taskId) {
-    if (!window.confirm("Delete this note / task?")) return;
+  async function handleToggleTaskGroupStatus(group) {
+    if (!group?.ids?.length) return;
+    const nextStatus = group.allCompleted ? "assigned" : "completed";
+    try {
+      const { error: updErr } = await supabase
+        .from("student_notes")
+        .update({ status: nextStatus })
+        .in("id", group.ids);
+      if (updErr) throw updErr;
+      const idSet = new Set(group.ids);
+      setTasks((prev) => prev.map((t) => (idSet.has(t.id) ? { ...t, status: nextStatus } : t)));
+      setToast(
+        nextStatus === "completed"
+          ? `Marked task completed for all ${group.ids.length} student(s)!`
+          : `Reopened task for ${group.ids.length} student(s).`
+      );
+    } catch (err) {
+      setError("Could not update task status: " + err.message);
+    }
+  }
+
+  async function handleDeleteTaskGroup(group, isNotes = false) {
+    if (!group?.ids?.length) return;
+    const noun = isNotes ? "note" : "task";
+    const count = group.ids.length;
+    if (
+      !window.confirm(
+        `Delete ${noun} "${group.primary?.title || (isNotes ? "Note" : "Task")}" for ${count === 1 ? "this student" : `all ${count} assigned students`}?`
+      )
+    ) {
+      return;
+    }
+    try {
+      const { error: delErr } = await supabase.from("student_notes").delete().in("id", group.ids);
+      if (delErr) throw delErr;
+      const idSet = new Set(group.ids);
+      setTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
+      setToast(isNotes ? "Note deleted." : "Task deleted.");
+    } catch (err) {
+      setError(err.message || `Could not delete ${noun}.`);
+    }
+  }
+
+  async function handleDeleteTask(taskId, customPrompt = null) {
+    if (!window.confirm(customPrompt || "Delete this note / task?")) return;
     try {
       await supabase.from("student_notes").delete().eq("id", taskId);
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
-      setToast("Note removed.");
+      setToast(customPrompt ? "Student removed from task." : "Note removed.");
     } catch (err) {
       setError(err.message);
     }
@@ -1592,22 +1645,25 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   }
 
   async function handleShareNoteWithStudents(noteRecord, targetStudentIds) {
-    if (!targetStudentIds || targetStudentIds.length === 0) {
-      setError("Please select at least one student to assign this note.");
+    const isTask = isTaskRecord(noteRecord);
+    const existingIds = new Set(noteRecord?._existingStudentIds || []);
+    const cleanTargetIds = (targetStudentIds || []).filter((sid) => !existingIds.has(sid));
+    if (cleanTargetIds.length === 0) {
+      setError(`Select at least one new student to assign this ${isTask ? "task" : "note"}.`);
       return;
     }
     setBusy(true);
     setError("");
 
     try {
-      const payloads = targetStudentIds.map((sid) => ({
+      const payloads = cleanTargetIds.map((sid) => ({
         student_id: sid,
         course_id: noteRecord.course_id || null,
         title: noteRecord.title,
         body: noteRecord.body,
         drive_url: noteRecord.drive_url || null,
         status: "assigned",
-        category: noteRecord.category || "Class Notes",
+        category: noteRecord.category || (isTask ? "Task" : "Class Notes"),
         due_at: noteRecord.due_at || null,
         material_id: noteRecord.material_id || null,
         created_by: user.id,
@@ -1616,7 +1672,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const { error: insErr } = await supabase.from("student_notes").insert(payloads);
       if (insErr) {
         // Fallback for older schemas
-        const fallback = targetStudentIds.map((sid) => ({
+        const fallback = cleanTargetIds.map((sid) => ({
           student_id: sid,
           course_id: noteRecord.course_id || null,
           title: noteRecord.title,
@@ -1627,13 +1683,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         if (retry.error) throw retry.error;
       }
 
-      setToast(`Note "${noteRecord.title}" successfully assigned to ${targetStudentIds.length} student(s)!`);
+      setToast(`${isTask ? "Task" : "Note"} "${noteRecord.title}" assigned to ${cleanTargetIds.length} additional student(s)!`);
       setShowShareNoteModal(false);
       setSelectedNoteToShare(null);
       setNoteShareTargetStudentIds([]);
       loadTrainerData(false);
     } catch (err) {
-      setError("Failed to assign note: " + err.message);
+      setError(`Failed to assign ${isTask ? "task" : "note"}: ` + err.message);
     } finally {
       setBusy(false);
     }
@@ -3813,17 +3869,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       return isNotesMode ? isNoteRecord(t) : isTaskRecord(t);
     });
 
-    const filteredTasks = sessionTasks.filter((t) => {
-      // Filter by individual student
+    const filteredSessionRows = sessionTasks.filter((t) => {
       if (taskStudentFilter !== "all" && t.student_id !== taskStudentFilter) return false;
-      // Filter by category
       if (taskCategoryFilter !== "all" && t.category !== taskCategoryFilter) return false;
-      // Filter by completion status (tasks mode)
-      if (!isNotesMode) {
-        if (taskStatusFilter === "assigned" && t.status === "completed") return false;
-        if (taskStatusFilter === "completed" && t.status !== "completed") return false;
-      }
-
       if (!query.trim()) return true;
       const q = query.trim().toLowerCase();
       const student = studentsById[t.student_id];
@@ -3838,7 +3886,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       );
     });
 
-    const mySessionCount = sessionTasks.length;
+    // Group identical tasks/notes assigned across multiple students into ONE single card
+    const recordGroups = groupTaskRecords(filteredSessionRows);
+
+    const visibleGroups = !isNotesMode
+      ? recordGroups.filter((g) => {
+          if (taskStatusFilter === "assigned") return !g.allCompleted;
+          if (taskStatusFilter === "completed") return g.allCompleted;
+          return true;
+        })
+      : recordGroups;
+
+    const mySessionCount = recordGroups.length;
 
     return (
       <div className="trainer-tasks-view">
@@ -3910,7 +3969,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 <p>
                   {isNotesMode
                     ? "Create study notes or attach Drive material and share it separately with selected students."
-                    : "Define practical task instructions once and assign separately to each selected student."}
+                    : "Create one task card and assign it to one or multiple selected students at once."}
                 </p>
               </div>
             </div>
@@ -4116,7 +4175,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <button className="button primary" disabled={busy || taskSelectedStudents.length === 0}>
                 <Plus size={14} /> {busy ? "Publishing..." : taskSelectedStudents.length === 1
                   ? `${isNotesMode ? "Share Note with" : "Assign Task to"} ${studentsById[taskSelectedStudents[0]]?.full_name || "Student"}`
-                  : `${isNotesMode ? "Share Note Separately with" : "Assign Task Separately to"} ${taskSelectedStudents.length} Students`}
+                  : `${isNotesMode ? "Share Note with" : "Assign Task to"} ${taskSelectedStudents.length} Students`}
               </button>
             </div>
           </form>
@@ -4130,72 +4189,85 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               type="button"
               onClick={() => setTaskStatusFilter("all")}
             >
-              All Tasks ({sessionTasks.length})
+              All Tasks ({recordGroups.length})
             </button>
             <button
               className={`button compact ${taskStatusFilter === "assigned" ? "primary" : ""}`}
               type="button"
               onClick={() => setTaskStatusFilter("assigned")}
             >
-              <Clock3 size={12} /> Assigned ({sessionTasks.filter((t) => t.status !== "completed").length})
+              <Clock3 size={12} /> In Progress ({recordGroups.filter((g) => !g.allCompleted).length})
             </button>
             <button
               className={`button compact ${taskStatusFilter === "completed" ? "primary" : ""}`}
               type="button"
               onClick={() => setTaskStatusFilter("completed")}
             >
-              <Check size={12} /> Completed ({sessionTasks.filter((t) => t.status === "completed").length})
+              <Check size={12} /> Completed ({recordGroups.filter((g) => g.allCompleted).length})
             </button>
           </div>
         )}
 
-        {/* Note / Task Cards */}
+        {/* Unified Single-Card Grouped Tasks & Notes */}
         <div className="admin-work-list" style={{ display: "grid", gap: "14px" }}>
-          {filteredTasks.map((task) => {
-            const student = studentsById[task.student_id];
-            const course = coursesById[task.course_id];
-            const isCompleted = !isNotesMode && task.status === "completed";
-            const driveUrl = task.drive_url || extractDriveUrl(task.body);
-            const cleanBody = cleanNoteBody(task.body, driveUrl);
+          {visibleGroups.map((group) => {
+            const record = group.primary;
+            const course = coursesById[record.course_id];
+            const isCompleted = !isNotesMode && group.allCompleted;
+            const driveUrl = record.drive_url || extractDriveUrl(record.body);
+            const cleanBody = cleanNoteBody(record.body, driveUrl);
             const docType = getDriveDocTypeLabel(driveUrl);
+            const sortedItems = group.items.slice().sort((a, b) => {
+              const nameA = (studentsById[a.student_id]?.full_name || "").toLowerCase();
+              const nameB = (studentsById[b.student_id]?.full_name || "").toLowerCase();
+              return nameA.localeCompare(nameB);
+            });
 
             return (
-              <article className={`card admin-assignment-card ${isCompleted ? "task-completed-card" : ""}`} key={task.id} style={{ padding: "16px" }}>
+              <article
+                className={`card admin-assignment-card ${isCompleted ? "task-completed-card" : ""}`}
+                key={group.groupKey}
+                style={{ padding: "18px" }}
+              >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
-                  <div className="trainer-note-main" style={{ display: "flex", gap: "12px", alignItems: "flex-start", flex: "1 1 240px", minWidth: 0 }}>
+                  <div className="trainer-note-main" style={{ display: "flex", gap: "12px", alignItems: "flex-start", flex: "1 1 260px", minWidth: 0 }}>
                     <span
                       className="portal-item-icon"
                       style={{
-                        width: "38px",
-                        height: "38px",
+                        width: "40px",
+                        height: "40px",
                         flexShrink: 0,
                         background: isCompleted ? "#ecfdf5" : "#eef2ff",
                         color: isCompleted ? "#059669" : "#4f46e5",
                       }}
                     >
-                      {isNotesMode ? <FileText size={18} /> : <CheckCircle2 size={18} />}
+                      {isNotesMode ? <FileText size={19} /> : <CheckCircle2 size={19} />}
                     </span>
 
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <strong style={{ fontSize: "15px", color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none", overflowWrap: "anywhere" }}>
-                          {task.title}
+                        <strong style={{ fontSize: "15.5px", color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none", overflowWrap: "anywhere" }}>
+                          {record.title}
                         </strong>
                         {course && <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>}
-                        <span className="badge blue" style={{ fontSize: "11px" }}>{task.category || (isNotesMode ? "Class Notes" : "Task")}</span>
-                        {!isNotesMode && (isCompleted ? (
-                          <span className="badge green"><Check size={11} strokeWidth={3} /> Completed</span>
-                        ) : (
-                          <span className="badge amber"><Clock3 size={11} /> Assigned</span>
-                        ))}
+                        <span className="badge blue" style={{ fontSize: "11px" }}>
+                          {record.category || (isNotesMode ? "Class Notes" : "Task")}
+                        </span>
+                        {!isNotesMode && (
+                          <span className={`badge ${isCompleted ? "green" : group.completedCount > 0 ? "blue" : "amber"}`}>
+                            {isCompleted ? <Check size={11} strokeWidth={3} /> : <Clock3 size={11} />}
+                            {group.completedCount}/{group.items.length} Completed
+                          </span>
+                        )}
                       </div>
 
-                      <p style={{ margin: "4px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
-                        Student: <strong>{student?.full_name || student?.email || "Student"}</strong>
+                      <p style={{ margin: "5px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
+                        {isNotesMode ? "Shared with" : "Assigned to"}{" "}
+                        <strong>{group.items.length} student{group.items.length === 1 ? "" : "s"}</strong>
                         {course ? ` · ${course.name}` : ""}
-                        {!isNotesMode && task.due_at && (
+                        {!isNotesMode && record.due_at && (
                           <span style={{ marginLeft: "10px", color: "#d97706", fontWeight: 600 }}>
-                            Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(task.due_at))}
+                            Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(record.due_at))}
                           </span>
                         )}
                       </p>
@@ -4207,10 +4279,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <button
                         className="button compact"
                         type="button"
-                        onClick={() => handleToggleTaskStatus(task)}
-                        title="Toggle completion status"
+                        onClick={() => handleToggleTaskGroupStatus(group)}
+                        title={isCompleted ? "Mark all students assigned" : "Mark all students completed"}
                       >
-                        <CheckCircle2 size={12} /> {isCompleted ? "Mark Assigned" : "Mark Completed"}
+                        <CheckCircle2 size={12} /> {isCompleted ? "Reopen All" : "Complete All"}
                       </button>
                     )}
                     <button
@@ -4218,41 +4290,40 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       type="button"
                       style={{ background: "#e0e7ff", color: "#3730a3", borderColor: "#c7d2fe", fontWeight: 600 }}
                       onClick={() => {
-                        setSelectedNoteToShare(task);
+                        setSelectedNoteToShare({ ...record, _existingStudentIds: group.studentIds });
                         setNoteShareTargetStudentIds([]);
                         setShowShareNoteModal(true);
                       }}
-                      title={isNotesMode ? "Share this note with other students" : "Assign this task to other students"}
+                      title={isNotesMode ? "Share this note with additional students" : "Assign this task to additional students"}
                     >
-                      <Send size={11} /> Assign to Student
+                      <Plus size={12} /> Assign Students
                     </button>
                     <button
                       className="button compact"
                       type="button"
-                      onClick={() => setEditingNote(task)}
-                      title={isNotesMode ? "Edit note" : "Edit task"}
+                      onClick={() => setEditingNote({ ...record, _groupIds: group.ids })}
+                      title={isNotesMode ? "Edit note for all shared students" : "Edit task for all assigned students"}
                     >
                       <Pencil size={12} /> Edit
                     </button>
                     <button
                       className="quiet-icon danger-icon"
                       type="button"
-                      onClick={() => handleDeleteTask(task.id)}
+                      onClick={() => handleDeleteTaskGroup(group, isNotesMode)}
                       aria-label={isNotesMode ? "Delete note" : "Delete task"}
+                      title={isNotesMode ? "Delete note for all shared students" : "Delete task for all assigned students"}
                     >
                       <Trash2 size={15} />
                     </button>
                   </div>
                 </div>
 
-                {/* Formatted Text Description */}
                 {cleanBody && (
                   <p style={{ margin: "12px 0 0", fontSize: "13px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap", background: "#f8fafc", padding: "12px", borderRadius: "8px", border: "1px solid var(--line)" }}>
                     {cleanBody}
                   </p>
                 )}
 
-                {/* Google Drive Resource Link */}
                 {driveUrl && (
                   <div
                     className="trainer-drive-bar"
@@ -4282,7 +4353,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         style={{ fontSize: "11.5px", background: "#ffffff", borderColor: "#bfdbfe" }}
                         onClick={() =>
                           setViewingDoc({
-                            title: task.title,
+                            title: record.title,
                             subtitle: course ? course.name : "Learning Material",
                             url: driveUrl,
                           })
@@ -4302,11 +4373,91 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     </div>
                   </div>
                 )}
+
+                {/* Assigned Students List Inside Single Card */}
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "12px",
+                    background: "#f8fafc",
+                    border: "1px solid var(--line)",
+                    borderRadius: "10px",
+                  }}
+                >
+                  <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--muted)", marginBottom: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--ink)" }}>
+                      <Users size={13} style={{ color: "#4f46e5" }} /> {isNotesMode ? "Shared With Students" : "Assigned Students"} ({sortedItems.length})
+                    </span>
+                    {!isNotesMode && (
+                      <span style={{ fontSize: "11px", fontWeight: 500 }}>Click status pill to mark Completed / Assigned</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                    {sortedItems.map((item) => {
+                      const st = studentsById[item.student_id];
+                      const stName = st?.full_name || st?.email || "Student";
+                      const stDone = !isNotesMode && item.status === "completed";
+                      return (
+                        <div
+                          key={item.id}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            padding: "6px 10px",
+                            background: "#ffffff",
+                            border: `1px solid ${stDone ? "#bbf7d0" : "#e2e8f0"}`,
+                            borderRadius: "8px",
+                            fontSize: "12.5px",
+                            maxWidth: "100%",
+                          }}
+                        >
+                          <span
+                            className="student-avatar"
+                            style={{ width: "22px", height: "22px", fontSize: "10px", flexShrink: 0 }}
+                          >
+                            {stName.slice(0, 1).toUpperCase()}
+                          </span>
+                          <strong style={{ color: "var(--ink)", textDecoration: stDone ? "line-through" : "none" }}>
+                            {stName}
+                          </strong>
+                          {!isNotesMode && (
+                            <button
+                              type="button"
+                              className={`badge ${stDone ? "green" : "amber"}`}
+                              style={{ border: "none", cursor: "pointer", padding: "3px 8px", fontSize: "11px" }}
+                              onClick={() => handleToggleTaskStatus(item)}
+                              title={stDone ? "Click to mark Assigned" : "Click to mark Completed"}
+                            >
+                              {stDone ? <><Check size={10} strokeWidth={3} /> Completed</> : <><Clock3 size={10} /> Assigned</>}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="quiet-icon"
+                            style={{ padding: "2px", color: "var(--muted)" }}
+                            onClick={() =>
+                              handleDeleteTask(
+                                item.id,
+                                `Remove ${stName} from ${isNotesMode ? "note" : "task"} "${record.title}"?`
+                              )
+                            }
+                            title={`Remove ${stName}`}
+                            aria-label={`Remove ${stName}`}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </article>
             );
           })}
 
-          {!filteredTasks.length && (
+          {!visibleGroups.length && (
             <div className="card portal-empty">
               {isNotesMode ? <FileText size={24} /> : <CheckCircle2 size={24} />}
               <strong>{isNotesMode ? "No notes found" : "No tasks found"}</strong>
@@ -8077,8 +8228,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   <FileText size={18} />
                 </span>
                 <div>
-                  <h2 style={{ margin: 0 }}>Assign Note to Students</h2>
-                  <p>Distribute a copy of "{selectedNoteToShare.title}" individually to your assigned students.</p>
+                  <h2 style={{ margin: 0 }}>
+                    {isTaskRecord(selectedNoteToShare) ? "Assign Task to Students" : "Assign Note to Students"}
+                  </h2>
+                  <p>
+                    {isTaskRecord(selectedNoteToShare)
+                      ? `Add more students to the "${selectedNoteToShare.title}" task card.`
+                      : `Distribute a copy of "${selectedNoteToShare.title}" individually to your assigned students.`}
+                  </p>
                 </div>
               </div>
               <button type="button" className="quiet-icon" onClick={() => setShowShareNoteModal(false)}><X size={18} /></button>
@@ -8102,9 +8259,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       type="button"
                       className="button compact"
                       style={{ background: "#e0e7ff", color: "#3730a3", fontWeight: 700 }}
-                      onClick={() => setNoteShareTargetStudentIds(Array.from(myAssignedStudentIds))}
+                      onClick={() => {
+                        const already = new Set(selectedNoteToShare._existingStudentIds || []);
+                        setNoteShareTargetStudentIds(Array.from(myAssignedStudentIds).filter((sid) => !already.has(sid)));
+                      }}
                     >
-                      Select All ({myAssignedStudents.length})
+                      Select Remaining
                     </button>
                     <button
                       type="button"
@@ -8118,7 +8278,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
                 <div style={{ maxHeight: "220px", overflowY: "auto", border: "1px solid var(--line)", borderRadius: "6px", background: "#fff", padding: "4px" }}>
                   {myAssignedStudents.map((student) => {
-                    const isChecked = noteShareTargetStudentIds.includes(student.id);
+                    const alreadyAssigned = (selectedNoteToShare._existingStudentIds || []).includes(student.id);
+                    const isChecked = alreadyAssigned || noteShareTargetStudentIds.includes(student.id);
 
                     return (
                       <label
@@ -8129,7 +8290,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                           justifyContent: "space-between",
                           padding: "8px 10px",
                           borderBottom: "1px solid var(--line)",
-                          cursor: "pointer",
+                          cursor: alreadyAssigned ? "default" : "pointer",
+                          opacity: alreadyAssigned ? 0.65 : 1,
                           background: isChecked ? "rgba(79, 70, 229, 0.05)" : "transparent",
                           borderRadius: "4px",
                         }}
@@ -8137,8 +8299,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                           <input
                             type="checkbox"
+                            disabled={alreadyAssigned}
                             checked={isChecked}
                             onChange={(e) => {
+                              if (alreadyAssigned) return;
                               if (e.target.checked) {
                                 setNoteShareTargetStudentIds((prev) => [...prev, student.id]);
                               } else {
@@ -8151,6 +8315,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                             <small style={{ color: "var(--muted)", fontSize: "11px" }}>{student.email}</small>
                           </div>
                         </div>
+                        {alreadyAssigned && <span className="badge green" style={{ fontSize: "10.5px" }}>Already assigned</span>}
                       </label>
                     );
                   })}
@@ -8164,7 +8329,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   disabled={busy || noteShareTargetStudentIds.length === 0}
                   onClick={() => handleShareNoteWithStudents(selectedNoteToShare, noteShareTargetStudentIds)}
                 >
-                  <Send size={14} /> {busy ? "Assigning..." : `Assign Note to ${noteShareTargetStudentIds.length} Student${noteShareTargetStudentIds.length === 1 ? "" : "s"}`}
+                  <Send size={14} /> {busy ? "Assigning..." : `Assign ${isTaskRecord(selectedNoteToShare) ? "Task" : "Note"} to ${noteShareTargetStudentIds.length} Student${noteShareTargetStudentIds.length === 1 ? "" : "s"}`}
                 </button>
               </div>
             </div>
