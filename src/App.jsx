@@ -19,6 +19,7 @@ import {
   FileText,
   GraduationCap,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   Mail,
   MapPin,
@@ -36,8 +37,13 @@ import {
 import AdminPortalView from "./portal/AdminPortalView.jsx";
 import AdminManagementView from "./portal/AdminManagementView.jsx";
 import AdminDriveView from "./portal/AdminDriveView.jsx";
+import AdminCredentialsView from "./components/AdminCredentialsView.jsx";
+import AdminCalendarView from "./components/AdminCalendarView.jsx";
+import AdminReportsView from "./components/AdminReportsView.jsx";
+import AdminStorageView from "./components/AdminStorageView.jsx";
 import TrainerPortal from "./portal/TrainerPortal.jsx";
 import StudentPortal from "./portal/StudentPortal.jsx";
+import { downloadCsv } from "./lib/exportUtils.js";
 import { lazyWithRetry } from "./lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("./components/OnlineCompiler.jsx"));
@@ -49,11 +55,13 @@ const NAV_ITEMS = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Students", icon: Users },
   { label: "Trainers", icon: GraduationCap },
+  { label: "Credentials", icon: KeyRound, adminOnly: true },
   { label: "Reviews", icon: Star },
   { label: "Courses", icon: BookOpen },
   { label: "Internships", icon: Briefcase },
   { label: "Syllabus", icon: FileText },
   { label: "Drive & Files", icon: HardDrive },
+  { label: "Storage", icon: Database, adminOnly: true },
   { label: "Attendance", icon: ClipboardCheck },
   { label: "Tasks", icon: CheckCircle2 },
   { label: "Notes", icon: FileText },
@@ -121,22 +129,6 @@ function formatDate(date) {
 
 function initials(name) {
   return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-}
-
-function csvCell(value) {
-  return `"${String(value ?? "").replaceAll('"', '""')}"`;
-}
-
-function downloadCsv(filename, rows) {
-  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function Toast({ message, onDismiss }) {
@@ -342,10 +334,16 @@ function getInitialAdminView() {
   try {
     const hash = window.location.hash.replace("#", "").toLowerCase();
     if (hash) {
+      if (hash === "student-credentials" || hash === "trainer-credentials" || hash === "credentials") {
+        return "Credentials";
+      }
       const match = NAV_ITEMS.find((item) => item.label && item.label.toLowerCase().replace(/[^a-z0-9]/g, "-") === hash);
       if (match) return match.label;
     }
     const saved = localStorage.getItem("admin_active_view");
+    if (saved === "Student Credentials" || saved === "Trainer Credentials") {
+      return "Credentials";
+    }
     if (saved && NAV_ITEMS.some((item) => item.label === saved)) {
       return saved;
     }
@@ -353,9 +351,20 @@ function getInitialAdminView() {
   return "Overview";
 }
 
+function getInitialCredentialRole() {
+  try {
+    const hash = window.location.hash.replace("#", "").toLowerCase();
+    if (hash === "trainer-credentials") return "trainer";
+    const saved = localStorage.getItem("admin_active_view");
+    if (saved === "Trainer Credentials") return "trainer";
+  } catch {}
+  return "student";
+}
+
 function App({ user, profile, supabase, onSignOut }) {
   const [data, setData] = useState(readSavedData);
   const [activeView, setActiveView] = useState(getInitialAdminView);
+  const [credentialRole, setCredentialRole] = useState(getInitialCredentialRole);
   const [query, setQuery] = useState("");
   const [addType, setAddType] = useState("Student");
   const [modalOpen, setModalOpen] = useState(false);
@@ -433,9 +442,11 @@ function App({ user, profile, supabase, onSignOut }) {
     Overview: "Search students...",
     Students: "Search students...",
     Trainers: "Search trainers...",
+    Credentials: "Search student or trainer ID, name, course, or timing...",
     Reviews: "Search student reviews, trainer, designation...",
     Courses: "Search courses...",
     Internships: "Search internships or interns...",
+    Storage: "Search storage files, materials, submissions...",
     Attendance: "Search students...",
     Tasks: "Search tasks...",
     Notes: "Search notes...",
@@ -447,10 +458,18 @@ function App({ user, profile, supabase, onSignOut }) {
   }[activeView];
 
   function changeView(view) {
-    setActiveView(view);
+    let nextView = view;
+    if (view === "Student Credentials") {
+      setCredentialRole("student");
+      nextView = "Credentials";
+    } else if (view === "Trainer Credentials") {
+      setCredentialRole("trainer");
+      nextView = "Credentials";
+    }
+    setActiveView(nextView);
     try {
-      localStorage.setItem("admin_active_view", view);
-      window.location.hash = view.toLowerCase().replace(/[^a-z0-9]/g, "-");
+      localStorage.setItem("admin_active_view", nextView);
+      window.location.hash = nextView.toLowerCase().replace(/[^a-z0-9]/g, "-");
     } catch {}
     setQuery("");
     setMobileNavOpen(false);
@@ -598,26 +617,30 @@ function App({ user, profile, supabase, onSignOut }) {
     </>;
   }
 
+  const isAdmin = profile?.role === "superuser" || profile?.role === "admin";
+  const visibleNavItems = useMemo(
+    () => NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin),
+    [isAdmin]
+  );
+
+  function renderCredentials() {
+    return (
+      <AdminCredentialsView
+        initialRole={credentialRole}
+        supabase={supabase}
+        profile={profile}
+        query={query}
+        onToast={setToast}
+      />
+    );
+  }
+
   function renderReports() {
-    const reports = [
-      { title: "Admin-added records", description: "Counts of student, course, and event records added from this dashboard.", icon: BarChart3, tone: "blue", download: exportOverview },
-      { title: "Student directory", description: "Student contact details, program, course, and attendance.", icon: Users, tone: "green", download: exportStudents },
-      { title: "Course catalog", description: "Course codes, departments, instructors, and schedules.", icon: BookOpen, tone: "amber", download: exportCourses },
-    ].filter((report) => `${report.title} ${report.description}`.toLowerCase().includes(query.trim().toLowerCase()));
-    return <>
-      <PageHeading eyebrow="Insights & exports" title="Reports" description="Download up-to-date records for your institution." action={headingAction()} />
-      {reports.length ? <section className="report-grid">{reports.map(({ title, description, icon: Icon, tone, download }) => <article className="card report-card" key={title}><span className={`report-icon ${tone}`}><Icon size={19} /></span><h2>{title}</h2><p>{description}</p><button className="button" onClick={download}><Download size={14} />Download CSV</button></article>)}</section> : <div className="card empty-state"><BarChart3 size={20} /><strong>No reports match your search</strong><span>Try a different search term.</span></div>}
-      <article className="card report-note"><FileSpreadsheet size={19} /><div><strong>Reports are generated from your current dashboard data.</strong><p>New records and attendance updates are included automatically when you export.</p></div></article>
-    </>;
+    return <AdminReportsView supabase={supabase} query={query} onToast={setToast} />;
   }
 
   function renderCalendar() {
-    return <>
-      <PageHeading eyebrow="Campus life" title="Calendar" description={`${filteredEvents.length} campus events and meetings.`} action={headingAction()} />
-      <article className="card data-panel full-panel calendar-panel"><div className="panel-heading"><div><h2>Upcoming events</h2><p>Plan and manage what’s happening on campus.</p></div><span className="day-label">{dateLabel}</span></div>
-        {filteredEvents.length ? <div className="event-list">{filteredEvents.map((event, index) => <div className="event-row" key={event.id}><div className={`event-date event-${index % 4}`}><strong>{new Date(`${event.date || localDate()}T12:00:00`).getDate()}</strong><span>{new Intl.DateTimeFormat("en", { month: "short" }).format(new Date(`${event.date || localDate()}T12:00:00`))}</span></div><div className="event-main"><h3>{event.title}</h3><span>{event.category}</span></div><div className="event-detail"><Clock3 size={14} />{formatTime(event.time)}</div><div className="event-detail"><MapPin size={14} />{event.location}</div><div style={{ display: "flex", gap: "6px", alignItems: "center" }}><button className="quiet-icon" type="button" onClick={() => setEditingEvent(event)} aria-label={`Edit ${event.title}`} title="Edit event"><Pencil size={14} /></button><button className="quiet-icon" type="button" onClick={() => removeEvent(event.id)} aria-label={`Remove ${event.title}`}><X size={15} /></button></div></div>)}</div> : <div className="empty-state"><CalendarDays size={20} /><strong>No events found</strong><span>Try a different search or add an event.</span></div>}
-      </article>
-    </>;
+    return <AdminCalendarView supabase={supabase} user={user} query={query} onToast={setToast} />;
   }
 
   function renderMessages() {
@@ -639,6 +662,9 @@ function App({ user, profile, supabase, onSignOut }) {
   }
   function renderAdminDriveView() {
     return <AdminDriveView key={activeView} supabase={supabase} user={user} query={query} onToast={setToast} />;
+  }
+  function renderStorageView() {
+    return <AdminStorageView key={activeView} supabase={supabase} query={query} onToast={setToast} />;
   }
   function renderCodeLabView() {
     return (
@@ -683,12 +709,14 @@ function App({ user, profile, supabase, onSignOut }) {
     Overview: renderAdminManagementView,
     Students: renderAdminManagementView,
     Trainers: renderAdminManagementView,
+    Credentials: renderCredentials,
     Reviews: renderAdminManagementView,
     Courses: renderAdminManagementView,
     Internships: renderAdminManagementView,
     Syllabus: renderAdminManagementView,
     "Code Lab": renderCodeLabView,
     "Drive & Files": renderAdminDriveView,
+    Storage: renderStorageView,
     Attendance: renderAdminManagementView,
     Tasks: renderAdminManagementView,
     Notes: renderAdminManagementView,
@@ -717,13 +745,13 @@ function App({ user, profile, supabase, onSignOut }) {
           <span className="brand-mark"><Sparkles size={21} /></span><span className="brand-copy"><strong>LearnForge</strong><small>Learning together</small></span>
         </button>
         <nav className="side-nav">
-          {NAV_ITEMS.map((item) => item.group ? <div className="nav-label" key={item.group}>{item.group}</div> : <button className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" key={item.label} onClick={() => changeView(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}>
+          {visibleNavItems.map((item) => item.group ? <div className="nav-label" key={item.group}>{item.group}</div> : <button className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" key={item.label} onClick={() => changeView(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}>
             <item.icon className="nav-icon" size={18} /><span>{item.label}</span>
             {item.label === "Drive & Files" && pendingDownloadsCount > 0 && <span className="nav-count">{pendingDownloadsCount}</span>}
           </button>)}
         </nav>
         <div className="sidebar-spacer" />
-        {storageStats && <div className="sidebar-storage-badge" title={`Database: ${storageStats.db_used_pretty} used of ${storageStats.db_quota_pretty}`}>
+        {storageStats && <div className="sidebar-storage-badge" onClick={() => changeView("Storage")} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") changeView("Storage"); }} style={{ cursor: "pointer" }} title={`Database: ${storageStats.db_used_pretty} used of ${storageStats.db_quota_pretty} — Click to manage Storage`}>
           <div className="storage-badge-top">
             <span><Database size={13} /> Available space</span>
             <strong>{storageStats.db_available_pretty}</strong>
@@ -754,7 +782,7 @@ function App({ user, profile, supabase, onSignOut }) {
         </header>
 
         <nav className="admin-mobile-quicknav" aria-label="Quick section navigation">
-          {NAV_ITEMS.filter((item) => !item.group).map((item) => {
+          {visibleNavItems.filter((item) => !item.group).map((item) => {
             const badgeCount = item.label === "Drive & Files" ? pendingDownloadsCount : 0;
             return (
               <button

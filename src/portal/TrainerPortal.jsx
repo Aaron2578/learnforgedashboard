@@ -16,11 +16,13 @@ import {
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   Filter,
   GraduationCap,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   Link2,
   Lock,
@@ -63,6 +65,19 @@ import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validat
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
+import { formatDurationSeconds } from "../lib/exportUtils.js";
+import {
+  TRAINER_LEAVE_TYPES,
+  computeTrainerSessionSeconds,
+  formatClockTime,
+  formatDurationHms,
+  formatReadableDay,
+  getSessionDayIso,
+  getTrainerSessionStatusMeta,
+  hasLoggedInOnDate,
+  isSessionRunning,
+  msUntilNextMidnight,
+} from "../lib/trainerSessionUtils.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
@@ -126,6 +141,75 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState("");
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [newTrainerPassword, setNewTrainerPassword] = useState("");
+  const [confirmTrainerPassword, setConfirmTrainerPassword] = useState("");
+  const [showTrainerPasswordInput, setShowTrainerPasswordInput] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [trainerSessions, setTrainerSessions] = useState([]);
+  const [punchingSession, setPunchingSession] = useState(false);
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [editingLeaveId, setEditingLeaveId] = useState("");
+  const [leaveDate, setLeaveDate] = useState(() => localDate());
+  const [leaveType, setLeaveType] = useState("week_off");
+  const [leaveNote, setLeaveNote] = useState("");
+  const [savingLeave, setSavingLeave] = useState(false);
+  const [sessionHistoryFilter, setSessionHistoryFilter] = useState("all");
+  const [showAllSessions, setShowAllSessions] = useState(false);
+
+  async function handleTrainerPasswordSubmit(event) {
+    event.preventDefault();
+    setPasswordError("");
+    if (!newTrainerPassword || newTrainerPassword.length < 6) {
+      setPasswordError("Password must be at least 6 characters long.");
+      return;
+    }
+    if (newTrainerPassword !== confirmTrainerPassword) {
+      setPasswordError("Passwords do not match.");
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      if (isAdminPreview) {
+        if (!activeTrainerId) throw new Error("No trainer selected.");
+        const { data, error: fnErr } = await supabase.functions.invoke("student-credentials", {
+          body: {
+            action: "set_user_password",
+            targetRole: "trainer",
+            userId: activeTrainerId,
+            password: newTrainerPassword,
+          },
+        });
+        if (fnErr || data?.error) {
+          throw new Error(data?.error || fnErr?.message || "Could not update trainer password.");
+        }
+        setToast(`Password updated for ${activeTrainer?.full_name || activeTrainer?.email || "Trainer"}.`);
+      } else {
+        const { error: authErr } = await supabase.auth.updateUser({
+          password: newTrainerPassword,
+        });
+        if (authErr) throw authErr;
+        try {
+          await supabase.functions.invoke("student-credentials", {
+            body: {
+              action: "store_user_password",
+              email: activeTrainer?.email || user?.email || "",
+              password: newTrainerPassword,
+            },
+          });
+        } catch {}
+        setToast("Your login password has been updated!");
+      }
+      setPasswordModalOpen(false);
+      setNewTrainerPassword("");
+      setConfirmTrainerPassword("");
+    } catch (err) {
+      setPasswordError(err?.message || "Failed to update password.");
+    } finally {
+      setSavingPassword(false);
+    }
+  }
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -307,6 +391,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         assignmentSubmissionsRes,
         assignmentRecipientsRes,
         reviewsRes,
+        trainerSessionsRes,
       ] = await Promise.all([
         supabase.from("courses").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("profiles").select("*").eq("role", "student").eq("is_approved", true).order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
@@ -326,6 +411,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         supabase.from("assignment_submissions").select("*").order("submitted_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
         supabase.from("assignment_recipients").select("*").then((r) => r.error ? { data: [] } : r),
         supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
+        supabase
+          .from("trainer_sessions")
+          .select("id, trainer_id, attendance_date, session_status, note, login_at, logout_at, duration_seconds, marked_by")
+          .order("attendance_date", { ascending: false })
+          .order("login_at", { ascending: false, nullsFirst: false })
+          .limit(90)
+          .then((r) => (r.error ? { data: [] } : r)),
       ]);
 
       if (coursesRes.error) console.warn("TrainerPortal courses query warning:", coursesRes.error);
@@ -350,6 +442,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       setAssignments(assignmentsRes.data || []);
       setAssignmentSubmissions(assignmentSubmissionsRes.data || []);
       setAssignmentRecipients(assignmentRecipientsRes.data || []);
+      setTrainerSessions(trainerSessionsRes?.data || []);
       if (reviewsRes?.error) {
         const msg = (reviewsRes.error.message || "").toLowerCase();
         if (msg.includes("trainer_reviews") || reviewsRes.error.code === "42P01") {
@@ -403,6 +496,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       .on("postgres_changes", { event: "*", schema: "public", table: "download_requests" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_reviews" }, debouncedTrainerReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "trainer_sessions" }, debouncedTrainerReload)
       .subscribe();
 
     return () => {
@@ -577,6 +671,218 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     }
     return user ? { id: user.id, email: user.email, full_name: user.user_metadata?.full_name } : null;
   }, [isAdminPreview, trainersList, activeTrainerId, profile, user]);
+
+  // Daily Login / Logout Sessions & Leaves for this trainer (1 login per local day, unlocks 12:00 AM next day)
+  const [todayLocalDayStr, setTodayLocalDayStr] = useState(() => localDate());
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTodayLocalDayStr(localDate());
+    }, msUntilNextMidnight());
+    return () => clearTimeout(timer);
+  }, [todayLocalDayStr]);
+
+  const mySessions = useMemo(
+    () =>
+      trainerSessions
+        .filter((s) => s.trainer_id === activeTrainerId)
+        .slice()
+        .sort((a, b) => {
+          const dayCmp = getSessionDayIso(b).localeCompare(getSessionDayIso(a));
+          if (dayCmp !== 0) return dayCmp;
+          return String(b.login_at || "").localeCompare(String(a.login_at || ""));
+        }),
+    [trainerSessions, activeTrainerId]
+  );
+  const todaySessions = useMemo(
+    () => mySessions.filter((s) => getSessionDayIso(s) === todayLocalDayStr),
+    [mySessions, todayLocalDayStr]
+  );
+  const activeTodaySession = useMemo(
+    () => mySessions.find((s) => isSessionRunning(s)) || null,
+    [mySessions]
+  );
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!activeTodaySession) return undefined;
+    setNowTickMs(Date.now());
+    const timer = setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeTodaySession]);
+  const todayWorkSessions = useMemo(
+    () => todaySessions.filter((s) => Boolean(s.login_at)),
+    [todaySessions]
+  );
+  const loggedInToday = useMemo(
+    () => hasLoggedInOnDate(trainerSessions, activeTrainerId, todayLocalDayStr),
+    [trainerSessions, activeTrainerId, todayLocalDayStr]
+  );
+  const todayLeaveSession = useMemo(
+    () => todaySessions.find((s) => getTrainerSessionStatusMeta(s).isLeave) || null,
+    [todaySessions]
+  );
+  const latestTodaySession = todayWorkSessions[0] || todayLeaveSession || null;
+  const todayTotalDurationSeconds = useMemo(() => {
+    if (!todayWorkSessions.length) return 0;
+    return todayWorkSessions.reduce((sum, s) => sum + (computeTrainerSessionSeconds(s, nowTickMs) || 0), 0);
+  }, [todayWorkSessions, nowTickMs]);
+
+  async function handleMarkTrainerLogin() {
+    if (!activeTrainerId || punchingSession) return;
+    if (activeTodaySession) {
+      setToast("Already logged in. Click Logout when finished.");
+      return;
+    }
+    if (loggedInToday) {
+      setToast("One login per day only. You can log in again tomorrow from 12:00 AM.");
+      return;
+    }
+    setPunchingSession(true);
+    try {
+      const { data: existingToday } = await supabase
+        .from("trainer_sessions")
+        .select("id, login_at, logout_at")
+        .eq("trainer_id", activeTrainerId)
+        .eq("attendance_date", todayLocalDayStr)
+        .not("login_at", "is", null)
+        .limit(1);
+
+      if (Array.isArray(existingToday) && existingToday.length > 0) {
+        await loadTrainerData(false);
+        setToast("One login per day only. You can log in again tomorrow from 12:00 AM.");
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data, error: insErr } = await supabase
+        .from("trainer_sessions")
+        .insert({
+          trainer_id: activeTrainerId,
+          attendance_date: todayLocalDayStr,
+          session_status: "present",
+          note: "",
+          login_at: nowIso,
+          marked_by: user?.id || activeTrainerId,
+          user_agent: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 220) : "",
+        })
+        .select("id, trainer_id, attendance_date, session_status, note, login_at, logout_at, duration_seconds, marked_by")
+        .single();
+      if (insErr) throw insErr;
+      setTrainerSessions((prev) => [data, ...prev]);
+      setToast(`Login recorded at ${formatClockTime(data.login_at)}`);
+    } catch (err) {
+      setToast(err?.message || "Could not record login.");
+    } finally {
+      setPunchingSession(false);
+    }
+  }
+
+  async function handleMarkTrainerLogout() {
+    if (!activeTrainerId || punchingSession) return;
+    const openRows = mySessions.filter((s) => isSessionRunning(s));
+    if (!openRows.length) {
+      setToast("No active running session to logout.");
+      return;
+    }
+    setPunchingSession(true);
+    try {
+      const logoutDate = new Date();
+      const logoutIso = logoutDate.toISOString();
+      const updatedIds = new Map();
+      for (const row of openRows) {
+        const startMs = row.login_at ? new Date(row.login_at).getTime() : logoutDate.getTime();
+        const durationSeconds = Math.max(0, Math.round((logoutDate.getTime() - startMs) / 1000));
+        const { error: upErr } = await supabase
+          .from("trainer_sessions")
+          .update({ logout_at: logoutIso, duration_seconds: durationSeconds })
+          .eq("id", row.id)
+          .eq("trainer_id", activeTrainerId);
+        if (upErr) throw upErr;
+        updatedIds.set(row.id, { logout_at: logoutIso, duration_seconds: durationSeconds });
+      }
+      setTrainerSessions((prev) =>
+        prev.map((row) =>
+          updatedIds.has(row.id) ? { ...row, ...updatedIds.get(row.id) } : row
+        )
+      );
+      setToast(`Session logged out at ${formatClockTime(logoutIso)}`);
+    } catch (err) {
+      setToast(err?.message || "Could not logout session.");
+    } finally {
+      setPunchingSession(false);
+    }
+  }
+
+  function openLeaveModal(existingRow = null) {
+    if (existingRow) {
+      setEditingLeaveId(existingRow.id);
+      setLeaveDate(getSessionDayIso(existingRow) || todayLocalDayStr);
+      setLeaveType(existingRow.session_status || "week_off");
+      setLeaveNote(existingRow.note || "");
+    } else {
+      setEditingLeaveId("");
+      setLeaveDate(todayLocalDayStr);
+      setLeaveType("week_off");
+      setLeaveNote("");
+    }
+    setLeaveModalOpen(true);
+  }
+
+  async function handleMarkTrainerLeave(e) {
+    e.preventDefault();
+    if (!activeTrainerId || !leaveDate || savingLeave) return;
+    setSavingLeave(true);
+    try {
+      const selectedCfg = TRAINER_LEAVE_TYPES.find((t) => t.id === leaveType);
+      const isLeaveOnly = Boolean(selectedCfg?.isLeave);
+      const cols = "id, trainer_id, attendance_date, session_status, note, login_at, logout_at, duration_seconds, marked_by";
+      let savedRow = null;
+      if (editingLeaveId) {
+        const { data, error: updErr } = await supabase
+          .from("trainer_sessions")
+          .update({
+            attendance_date: leaveDate,
+            session_status: leaveType,
+            note: leaveNote.trim(),
+            ...(isLeaveOnly ? { login_at: null, logout_at: null, duration_seconds: null } : {}),
+          })
+          .eq("id", editingLeaveId)
+          .eq("trainer_id", activeTrainerId)
+          .select(cols)
+          .single();
+        if (updErr) throw updErr;
+        savedRow = data;
+        setTrainerSessions((prev) => prev.map((r) => (r.id === savedRow.id ? savedRow : r)));
+      } else {
+        const { data, error: insErr } = await supabase
+          .from("trainer_sessions")
+          .insert({
+            trainer_id: activeTrainerId,
+            attendance_date: leaveDate,
+            session_status: leaveType,
+            note: leaveNote.trim(),
+            login_at: isLeaveOnly ? null : new Date().toISOString(),
+            logout_at: null,
+            duration_seconds: null,
+            marked_by: user?.id || activeTrainerId,
+          })
+          .select(cols)
+          .single();
+        if (insErr) throw insErr;
+        savedRow = data;
+        setTrainerSessions((prev) => [savedRow, ...prev]);
+      }
+      setLeaveModalOpen(false);
+      setEditingLeaveId("");
+      setLeaveNote("");
+      setToast(`${selectedCfg?.label || "Attendance"} ${editingLeaveId ? "updated" : "recorded"} for ${formatReadableDay(leaveDate)}.`);
+    } catch (err) {
+      setToast(err?.message || "Could not save leave / week off entry.");
+    } finally {
+      setSavingLeave(false);
+    }
+  }
 
   // Courses strictly taught by this trainer
   const myTrainerCourses = useMemo(() => {
@@ -2170,6 +2476,208 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </button>
             </div>
           </div>
+        </section>
+
+        {/* Daily Trainer Login, Logout & Leave Attendance Card */}
+        <section className="card data-panel full-panel" style={{ marginBottom: "24px" }}>
+          <div className="panel-heading report-panel-header">
+            <div>
+              <h2 style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <Clock3 size={18} style={{ color: "var(--blue)" }} /> Daily Login &amp; Logout
+              </h2>
+              <p>
+                Click <strong>Login</strong> to clock in and <strong>Logout</strong> to clock out ({new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}), or record Week Off / Leave.
+                {loggedInToday && !activeTodaySession ? " One login per day completed — next login opens tomorrow from 12:00 AM." : ""}
+              </p>
+            </div>
+            {(activeTrainer?.id || !isAdminPreview) && (
+              <div className="heading-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={punchingSession || Boolean(activeTodaySession) || loggedInToday}
+                  onClick={handleMarkTrainerLogin}
+                  title={
+                    activeTodaySession
+                      ? "Already logged in — click Logout when done"
+                      : loggedInToday
+                      ? "One login per day only — next login opens tomorrow from 12:00 AM"
+                      : `Mark Login for ${activeTrainer?.full_name || "trainer"}`
+                  }
+                >
+                  <Play size={14} />
+                  {punchingSession && !activeTodaySession ? "Saving…" : "Login"}
+                </button>
+                <button
+                  type="button"
+                  className="button danger"
+                  disabled={punchingSession || !activeTodaySession}
+                  onClick={handleMarkTrainerLogout}
+                  title={activeTodaySession ? `Logged in at ${formatClockTime(activeTodaySession.login_at)} — Click to mark Logout` : "No active login running"}
+                >
+                  <LogOut size={14} />
+                  {punchingSession && activeTodaySession ? "Saving…" : "Logout"}
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={savingLeave}
+                  onClick={() => openLeaveModal(null)}
+                >
+                  <CalendarClock size={14} /> Week Off / Leave
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="admin-mini-stats-row" style={{ marginBottom: "14px" }}>
+            <div className="card admin-mini-stat">
+              <span>Today&apos;s Status</span>
+              <strong>
+                {(() => {
+                  const statusMeta = activeTodaySession
+                    ? getTrainerSessionStatusMeta(activeTodaySession)
+                    : latestTodaySession
+                    ? getTrainerSessionStatusMeta(latestTodaySession)
+                    : null;
+                  if (statusMeta) {
+                    return <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>;
+                  }
+                  return <span className="badge amber">Not Marked Yet</span>;
+                })()}
+              </strong>
+            </div>
+            <div className="card admin-mini-stat">
+              <span>Today Login Time</span>
+              <strong>
+                {todayWorkSessions[0]?.login_at ? formatClockTime(todayWorkSessions[0].login_at) : "—"}
+              </strong>
+            </div>
+            <div className="card admin-mini-stat">
+              <span>Today Logout Time</span>
+              <strong>
+                {todayWorkSessions[0]?.logout_at
+                  ? formatClockTime(todayWorkSessions[0].logout_at)
+                  : activeTodaySession
+                  ? "Active now"
+                  : "—"}
+              </strong>
+            </div>
+            <div className="card admin-mini-stat">
+              <span>Today Total Duration</span>
+              <strong>
+                {todayWorkSessions.length ? formatDurationSeconds(todayTotalDurationSeconds) : "—"}
+              </strong>
+            </div>
+          </div>
+
+          {mySessions.length > 0 && (() => {
+            const filteredMySessions = mySessions.filter((s) => {
+              if (sessionHistoryFilter === "all") return true;
+              return getTrainerSessionStatusMeta(s).id === sessionHistoryFilter;
+            });
+            const visibleMySessions = showAllSessions ? filteredMySessions : filteredMySessions.slice(0, 14);
+            return (
+              <div>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                    <span className="badge green">Present: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "present").length}</span>
+                    <span className="badge blue">Week Off: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "week_off").length}</span>
+                    <span className="badge rose">Sick Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "sick_leave").length}</span>
+                    <span className="badge amber">Other Leaves: {mySessions.filter((s) => ["casual_leave", "half_day", "permission"].includes(getTrainerSessionStatusMeta(s).id)).length}</span>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                    <select
+                      className="admin-filter-select"
+                      value={sessionHistoryFilter}
+                      onChange={(e) => setSessionHistoryFilter(e.target.value)}
+                      aria-label="Filter my session history"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="present">Present</option>
+                      {TRAINER_LEAVE_TYPES.map((st) => (
+                        <option key={st.id} value={st.id}>{st.label}</option>
+                      ))}
+                    </select>
+                    {filteredMySessions.length > 14 && (
+                      <button
+                        type="button"
+                        className="button compact"
+                        onClick={() => setShowAllSessions((prev) => !prev)}
+                      >
+                        {showAllSessions ? "Show Latest 14" : `Show All (${filteredMySessions.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Status</th>
+                        <th>Login Time</th>
+                        <th>Logout Time</th>
+                        <th>Duration</th>
+                        <th>Note</th>
+                        <th>Edit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleMySessions.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} style={{ textAlign: "center", padding: "18px" }}>
+                            No attendance records match this filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        visibleMySessions.map((s) => {
+                          const meta = getTrainerSessionStatusMeta(s);
+                          const secs = computeTrainerSessionSeconds(s, nowTickMs);
+                          return (
+                            <tr key={s.id}>
+                              <td><strong>{formatReadableDay(getSessionDayIso(s))}</strong></td>
+                              <td><span className={`badge ${meta.badge}`}>{meta.label}</span></td>
+                              <td>{s.login_at ? formatClockTime(s.login_at) : "—"}</td>
+                              <td>
+                                {s.logout_at
+                                  ? formatClockTime(s.logout_at)
+                                  : meta.isActive
+                                  ? "Active session"
+                                  : "—"}
+                              </td>
+                              <td>
+                                {secs !== null ? (
+                                  <span className="report-duration-chip"><Clock3 size={12} /> {formatDurationSeconds(secs)}</span>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td>{s.note || "—"}</td>
+                              <td>
+                                {meta.id !== "present" ? (
+                                  <button
+                                    type="button"
+                                    className="button compact"
+                                    onClick={() => openLeaveModal(s)}
+                                    title="Edit leave / week off note or date"
+                                  >
+                                    <Pencil size={12} />
+                                  </button>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         {/* Metric Cards - Role Specific Summary */}
@@ -6959,10 +7467,27 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <span>Back to Admin</span>
           </button>
         ) : onSignOut ? (
-          <button className="signout-button" type="button" onClick={onSignOut} title="Sign out">
-            <LogOut size={15} />
-            <span>Sign out</span>
-          </button>
+          <div style={{ display: "grid", gap: "8px" }}>
+            <button
+              className="signout-button"
+              type="button"
+              onClick={() => {
+                setPasswordError("");
+                setNewTrainerPassword("");
+                setConfirmTrainerPassword("");
+                setPasswordModalOpen(true);
+              }}
+              title="Set or change your login password"
+              style={{ color: "#4338ca", background: "#eef2ff", borderColor: "#c7d2fe" }}
+            >
+              <KeyRound size={15} />
+              <span>Set Password</span>
+            </button>
+            <button className="signout-button" type="button" onClick={onSignOut} title="Sign out">
+              <LogOut size={15} />
+              <span>Sign out</span>
+            </button>
+          </div>
         ) : null}
       </aside>
 
@@ -7031,6 +7556,85 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <span className="top-avatar" title={activeTrainer?.email || user?.email}>
               {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}
             </span>
+
+            {(activeTrainer?.id || !isAdminPreview) && (
+              <>
+                <span
+                  className={`badge ${activeTodaySession ? "green" : todayWorkSessions.length ? "blue" : "amber"}`}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                    padding: "5px 10px",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                  }}
+                  title={
+                    activeTodaySession
+                      ? `Active session since ${formatClockTime(activeTodaySession.login_at)}`
+                      : todayWorkSessions.length
+                      ? "Today's completed session duration"
+                      : "Today's session timer (click Login to start)"
+                  }
+                >
+                  <Clock3 size={13} />
+                  <span>
+                    {formatDurationHms(
+                      activeTodaySession
+                        ? computeTrainerSessionSeconds(activeTodaySession, nowTickMs)
+                        : todayTotalDurationSeconds
+                    )}
+                  </span>
+                </span>
+                <button
+                  className="button compact primary"
+                  type="button"
+                  disabled={punchingSession || Boolean(activeTodaySession) || loggedInToday}
+                  onClick={handleMarkTrainerLogin}
+                  title={
+                    activeTodaySession
+                      ? "Already logged in"
+                      : loggedInToday
+                      ? "One login per day only — next login opens tomorrow from 12:00 AM"
+                      : `Mark Login for ${activeTrainer?.full_name || "trainer"}`
+                  }
+                >
+                  <Play size={13} />
+                  <span>{punchingSession && !activeTodaySession ? "Saving…" : "Login"}</span>
+                </button>
+                <button
+                  className="button compact danger-outline"
+                  type="button"
+                  disabled={punchingSession || !activeTodaySession}
+                  onClick={handleMarkTrainerLogout}
+                  title={
+                    activeTodaySession
+                      ? `Logged in at ${formatClockTime(activeTodaySession.login_at)} — Click to mark Logout`
+                      : "No active login running"
+                  }
+                >
+                  <LogOut size={13} />
+                  <span>{punchingSession && activeTodaySession ? "Saving…" : "Logout"}</span>
+                </button>
+              </>
+            )}
+
+            <button
+              className="button compact"
+              type="button"
+              onClick={() => {
+                setPasswordError("");
+                setNewTrainerPassword("");
+                setConfirmTrainerPassword("");
+                setPasswordModalOpen(true);
+              }}
+              title="Set or change password"
+            >
+              <KeyRound size={13} />
+              <span>Set Password</span>
+            </button>
 
             {isAdminPreview ? (
               <button
@@ -8624,6 +9228,188 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           onEditProfile={() => setEditingMyProfile(true)}
           onClose={() => setViewingMyProfileModal(false)}
         />
+      )}
+
+      {passwordModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingPassword) setPasswordModalOpen(false);
+          }}
+        >
+          <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "440px" }}>
+            <div className="modal-heading">
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px" }}>
+                  <KeyRound size={18} />
+                </span>
+                <div>
+                  <h2>{isAdminPreview ? "Set Trainer Password" : "Set / Change Password"}</h2>
+                  <p>{activeTrainer?.full_name || activeTrainer?.email || "Trainer account"}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="quiet-icon"
+                onClick={() => !savingPassword && setPasswordModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form className="modal-form" onSubmit={handleTrainerPasswordSubmit}>
+              <label className="form-field">
+                <span>New Password (at least 6 characters)</span>
+                <div className="cred-modal-input-row">
+                  <input
+                    type={showTrainerPasswordInput ? "text" : "password"}
+                    minLength={6}
+                    required
+                    value={newTrainerPassword}
+                    onChange={(e) => setNewTrainerPassword(e.target.value)}
+                    placeholder="Enter new password"
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    className="button compact"
+                    onClick={() => setShowTrainerPasswordInput((prev) => !prev)}
+                  >
+                    {showTrainerPasswordInput ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </div>
+              </label>
+
+              <label className="form-field">
+                <span>Confirm Password</span>
+                <input
+                  type={showTrainerPasswordInput ? "text" : "password"}
+                  minLength={6}
+                  required
+                  value={confirmTrainerPassword}
+                  onChange={(e) => setConfirmTrainerPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  autoComplete="new-password"
+                />
+              </label>
+
+              {passwordError && (
+                <div className="form-error" role="alert">
+                  {passwordError}
+                </div>
+              )}
+
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  disabled={savingPassword}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="button primary" disabled={savingPassword}>
+                  <KeyRound size={14} /> {savingPassword ? "Saving…" : "Save Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {leaveModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingLeave) setLeaveModalOpen(false);
+          }}
+        >
+          <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "480px" }}>
+            <div className="modal-heading">
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <span
+                  className="portal-item-icon assignment"
+                  style={{
+                    width: "38px",
+                    height: "38px",
+                    background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
+                    color: "#ffffff",
+                    borderRadius: "10px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <CalendarClock size={18} />
+                </span>
+                <div>
+                  <h2>{editingLeaveId ? "Edit Week Off / Leave" : "Mark Week Off / Leave"}</h2>
+                  <p>Record your daily leave, week off, half day, or permission for Admin Reports.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="quiet-icon"
+                onClick={() => !savingLeave && setLeaveModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form className="modal-form" onSubmit={handleMarkTrainerLeave}>
+              <label className="form-field">
+                <span>Date *</span>
+                <input
+                  type="date"
+                  required
+                  value={leaveDate}
+                  onChange={(e) => setLeaveDate(e.target.value)}
+                />
+              </label>
+
+              <label className="form-field">
+                <span>Status / Leave Type *</span>
+                <select
+                  required
+                  value={leaveType}
+                  onChange={(e) => setLeaveType(e.target.value)}
+                >
+                  {TRAINER_LEAVE_TYPES.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="form-field">
+                <span>Reason / Note (optional)</span>
+                <textarea
+                  rows={3}
+                  value={leaveNote}
+                  onChange={(e) => setLeaveNote(e.target.value)}
+                  placeholder="e.g. Scheduled Sunday week off, fever / sick leave, morning permission…"
+                />
+              </label>
+
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setLeaveModalOpen(false)}
+                  disabled={savingLeave}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="button primary" disabled={savingLeave}>
+                  {savingLeave ? "Saving…" : "Save Entry"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

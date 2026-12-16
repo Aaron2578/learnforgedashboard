@@ -6,6 +6,25 @@ import StudentPortal from "./StudentPortal.jsx";
 import TrainerPortal from "./TrainerPortal.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 
+const pendingStudentPasswords = new Map();
+
+async function syncEncryptedStudentCredential(client, { accessToken = "", email = "", password = "" }) {
+  if (!client || !password) return false;
+  try {
+    const { data, error } = await client.functions.invoke("student-credentials", {
+      body: {
+        action: "store_student_password",
+        email: email.trim().toLowerCase(),
+        password,
+      },
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+    });
+    return !error && Boolean(data?.stored || data?.success);
+  } catch {
+    return false;
+  }
+}
+
 function AuthScreen() {
   const [mode, setMode] = useState("sign-in");
   const [email, setEmail] = useState("");
@@ -21,9 +40,25 @@ function AuthScreen() {
     setError("");
     setNotice("");
     try {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (password) {
+        pendingStudentPasswords.set(normalizedEmail, password);
+      }
+
       if (mode === "sign-in") {
-        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { data, error: authError } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
         if (authError) throw authError;
+        if (password) {
+          const synced = await syncEncryptedStudentCredential(supabase, {
+            accessToken: data?.session?.access_token || "",
+            email: normalizedEmail,
+            password,
+          });
+          if (synced) pendingStudentPasswords.delete(normalizedEmail);
+        }
       } else {
         const { data, error: authError } = await supabase.auth.signUp({
           email: email.trim(),
@@ -31,11 +66,20 @@ function AuthScreen() {
           options: { data: { full_name: fullName.trim() } },
         });
         if (authError) throw authError;
+        if (password) {
+          const synced = await syncEncryptedStudentCredential(supabase, {
+            accessToken: data?.session?.access_token || "",
+            email: normalizedEmail,
+            password,
+          });
+          if (synced) pendingStudentPasswords.delete(normalizedEmail);
+        }
         if (!data.session) {
           setNotice("Your student account was created! An administrator will review and approve your account shortly.");
         }
       }
     } catch (requestError) {
+      pendingStudentPasswords.delete(email.trim().toLowerCase());
       setError(requestError.message || "Authentication failed. Please try again.");
     } finally {
       setBusy(false);
@@ -217,6 +261,21 @@ export default function AuthGate() {
 
     return () => { active = false; };
   }, [userId]);
+
+  useEffect(() => {
+    if (!supabase || !profile || (profile.role !== "student" && profile.role !== "trainer")) return undefined;
+    const key = String(profile.email || "").trim().toLowerCase();
+    const entered = pendingStudentPasswords.get(key);
+    if (!entered) return undefined;
+
+    pendingStudentPasswords.delete(key);
+    syncEncryptedStudentCredential(supabase, {
+      accessToken: session?.access_token || "",
+      email: key,
+      password: entered,
+    });
+    return undefined;
+  }, [profile, session]);
 
   if (!supabase) return <SetupScreen />;
   if (loading) return <main className="auth-loading" role="status">Loading your secure campus portal…</main>;

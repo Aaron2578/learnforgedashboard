@@ -24,6 +24,26 @@ function escapeHtml(value: string) {
   })[character] ?? character);
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+async function encryptPasswordIfConfigured(plaintext: string): Promise<string | null> {
+  const rawSecret = Deno.env.get("PASSWORD_ENCRYPTION_KEY");
+  if (!rawSecret || !rawSecret.trim()) return null;
+  const secretBytes = new TextEncoder().encode(rawSecret.trim());
+  const keyDigest = await crypto.subtle.digest("SHA-256", secretBytes);
+  const key = await crypto.subtle.importKey("raw", keyDigest, { name: "AES-GCM" }, false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encoded = new TextEncoder().encode(plaintext);
+  const cipherBuffer = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
+  return `v1:${bytesToBase64(iv)}:${bytesToBase64(new Uint8Array(cipherBuffer))}`;
+}
+
 async function sendEmail(to: string, subject: string, text: string, html: string) {
   const apiKey = Deno.env.get("SENDGRID_API_KEY");
   const from = Deno.env.get("SENDGRID_FROM_EMAIL");
@@ -77,7 +97,7 @@ Deno.serve(async (request) => {
     .eq("id", userData.user.id)
     .single();
   if (profileError) return response({ error: `Could not verify administrator access: ${profileError.message}` }, 500);
-  if (adminProfile.role !== "superuser") return response({ error: "Administrator access is required." }, 403);
+  if (adminProfile.role !== "superuser" && adminProfile.role !== "admin") return response({ error: "Administrator access is required." }, 403);
 
   let payload: Record<string, unknown>;
   try {
@@ -352,6 +372,24 @@ Deno.serve(async (request) => {
       return response({ error: `User created, but profile update failed: ${profileUpsertError.message}` }, 500);
     }
 
+    try {
+      const encrypted = await encryptPasswordIfConfigured(password);
+      if (encrypted) {
+        await adminClient.from("trainer_credentials").upsert(
+          {
+            trainer_id: userId,
+            email,
+            encrypted_password: encrypted,
+            updated_by: userData.user.id,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "trainer_id" }
+        );
+      }
+    } catch {
+      // Non-fatal if vault table isn't migrated yet
+    }
+
     return response({
       success: true,
       trainer: {
@@ -361,6 +399,42 @@ Deno.serve(async (request) => {
         role: "trainer",
         is_approved: true,
       },
+    });
+  }
+
+  if (payload.action === "set_student_password") {
+    const studentId = typeof payload.studentId === "string" ? payload.studentId.trim() : "";
+    const password = typeof payload.password === "string" ? payload.password : "";
+    const studentCode = typeof payload.studentCode === "string" ? payload.studentCode.trim() : null;
+
+    if (!studentId) return response({ error: "A student ID is required." }, 400);
+    if (!password || password.length < 6) {
+      return response({ error: "Password must be at least 6 characters long." }, 400);
+    }
+
+    const { data: student, error: studentError } = await adminClient
+      .from("profiles")
+      .select("id, role")
+      .eq("id", studentId)
+      .single();
+    if (studentError || !student) {
+      return response({ error: `Could not find student account: ${studentError?.message || "Not found"}` }, 404);
+    }
+    if (student.role !== "student") {
+      return response({ error: "Password management here is restricted to student accounts." }, 403);
+    }
+
+    const { error: updateAuthError } = await adminClient.auth.admin.updateUserById(studentId, {
+      password,
+      email_confirm: true,
+    });
+    if (updateAuthError) {
+      return response({ error: `Could not update student login password: ${updateAuthError.message}` }, 400);
+    }
+
+    return response({
+      success: true,
+      studentId,
     });
   }
 

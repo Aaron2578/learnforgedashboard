@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, BookOpen, Briefcase, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
-  FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, Mail, MapPin,
-  Pencil, Plus, RefreshCw, Search, ShieldCheck, Star, Trash2, Upload, Users, X
+  ArrowRight, BarChart3, BookOpen, Briefcase, CalendarClock, CalendarPlus, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
+  FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, LogOut, Mail, MapPin,
+  Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Star, Trash2, Upload, Users, X
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
 import EditCourseModal from "../components/EditCourseModal";
@@ -23,6 +23,19 @@ import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insert
 import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchStudentProfilesSafe, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
+import { formatDurationSeconds } from "../lib/exportUtils.js";
+import {
+  TRAINER_SESSION_STATUSES,
+  computeTrainerSessionSeconds,
+  formatClockTime,
+  formatReadableDay,
+  getSessionDayIso,
+  getTrainerSessionStatusMeta,
+  hasLoggedInOnDate,
+  isSessionRunning,
+  msUntilNextMidnight,
+  toLocalDateIso,
+} from "../lib/trainerSessionUtils.js";
 
 const headings = {
   Overview: ["Workspace", "Admin overview", "Manage students, course access, and learning records in one place."],
@@ -51,6 +64,27 @@ function formatCourseDate(value) {
 function AdminManagementView({ view, supabase, user, query, onToast = () => {}, onNavigate }) {
   const [students, setStudents] = useState([]);
   const [trainers, setTrainers] = useState([]);
+  const [trainerSessions, setTrainerSessions] = useState([]);
+  const [trainerSessionTrainerFilter, setTrainerSessionTrainerFilter] = useState("all");
+  const [trainerSessionStatusFilter, setTrainerSessionStatusFilter] = useState("all");
+  const [trainerSessionModalOpen, setTrainerSessionModalOpen] = useState(false);
+  const [trainerSessionEditId, setTrainerSessionEditId] = useState("");
+  const [trainerSessionFormTrainerId, setTrainerSessionFormTrainerId] = useState("");
+  const [trainerSessionFormDate, setTrainerSessionFormDate] = useState(() => toLocalDateIso());
+  const [trainerSessionFormStatus, setTrainerSessionFormStatus] = useState("week_off");
+  const [trainerSessionFormLoginTime, setTrainerSessionFormLoginTime] = useState("");
+  const [trainerSessionFormLogoutTime, setTrainerSessionFormLogoutTime] = useState("");
+  const [trainerSessionFormNote, setTrainerSessionFormNote] = useState("");
+  const [savingTrainerSession, setSavingTrainerSession] = useState(false);
+  const [deletingTrainerSessionId, setDeletingTrainerSessionId] = useState("");
+  const [punchingTrainerSessionId, setPunchingTrainerSessionId] = useState("");
+  const [todayDayIso, setTodayDayIso] = useState(() => toLocalDateIso());
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTodayDayIso(toLocalDateIso());
+    }, msUntilNextMidnight());
+    return () => clearTimeout(timer);
+  }, [todayDayIso]);
   const [trainerStudents, setTrainerStudents] = useState([]);
   const [assigningTrainer, setAssigningTrainer] = useState(null);
   const [showTrainerModal, setShowTrainerModal] = useState(false);
@@ -164,6 +198,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         allNotesResult,
         submissionsResult,
         reviewsResult,
+        trainerSessionsResult,
       ] = await Promise.all([
         fetchStudentProfilesSafe(supabase),
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
@@ -189,6 +224,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         }),
         supabase.from("assignment_submissions").select("id, file_path").not("file_path", "is", null).then((r) => r.error ? { data: [] } : r),
         supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
+        supabase
+          .from("trainer_sessions")
+          .select("id, trainer_id, attendance_date, session_status, note, login_at, logout_at, duration_seconds, marked_by")
+          .order("attendance_date", { ascending: false })
+          .order("login_at", { ascending: false, nullsFirst: false })
+          .limit(300)
+          .then((r) => (r.error ? { data: [] } : r)),
       ]);
       const failure = [studentResult, trainerResult, courseResult, enrollmentResult].find((result) => result?.error);
       let resolvedStudents = studentResult?.data ?? [];
@@ -216,6 +258,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       setStudents(resolvedStudents);
       setTrainers(resolvedTrainers);
+      setTrainerSessions(trainerSessionsResult?.data ?? []);
       setTrainerStudents(trainerStudentsResult?.data ?? []);
       setCourses(courseResult?.data ?? []);
       setEnrollments(resolvedEnrollments);
@@ -312,12 +355,188 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       .on("postgres_changes", { event: "*", schema: "public", table: "course_enrollments" }, () => loadData())
       .on("postgres_changes", { event: "*", schema: "public", table: "attendance_records" }, () => loadData())
       .on("postgres_changes", { event: "*", schema: "public", table: "student_notes" }, () => loadData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "trainer_sessions" }, () => loadData())
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
   }, [supabase, view, loadData]);
+
+  function openTrainerSessionModal(existingRow = null, defaultTrainerId = "") {
+    const toTimeInput = (isoVal) => {
+      if (!isoVal) return "";
+      const dt = new Date(isoVal);
+      if (Number.isNaN(dt.getTime())) return "";
+      return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+    };
+    if (existingRow) {
+      setTrainerSessionEditId(existingRow.id);
+      setTrainerSessionFormTrainerId(existingRow.trainer_id || "");
+      setTrainerSessionFormDate(getSessionDayIso(existingRow) || toLocalDateIso());
+      setTrainerSessionFormStatus(existingRow.session_status || "present");
+      setTrainerSessionFormLoginTime(toTimeInput(existingRow.login_at));
+      setTrainerSessionFormLogoutTime(toTimeInput(existingRow.logout_at));
+      setTrainerSessionFormNote(existingRow.note || "");
+    } else {
+      setTrainerSessionEditId("");
+      setTrainerSessionFormTrainerId(defaultTrainerId || trainers[0]?.id || "");
+      setTrainerSessionFormDate(toLocalDateIso());
+      setTrainerSessionFormStatus("week_off");
+      setTrainerSessionFormLoginTime("");
+      setTrainerSessionFormLogoutTime("");
+      setTrainerSessionFormNote("");
+    }
+    setTrainerSessionModalOpen(true);
+  }
+
+  async function handleSaveTrainerSession(e) {
+    e.preventDefault();
+    if (!trainerSessionFormTrainerId || !trainerSessionFormDate || savingTrainerSession) return;
+    setSavingTrainerSession(true);
+    try {
+      const cfg = TRAINER_SESSION_STATUSES.find((s) => s.id === trainerSessionFormStatus);
+      const isLeaveOnly = Boolean(cfg?.isLeave);
+      const loginIso =
+        !isLeaveOnly && trainerSessionFormLoginTime
+          ? new Date(`${trainerSessionFormDate}T${trainerSessionFormLoginTime}`).toISOString()
+          : null;
+      const logoutIso =
+        !isLeaveOnly && trainerSessionFormLogoutTime
+          ? new Date(`${trainerSessionFormDate}T${trainerSessionFormLogoutTime}`).toISOString()
+          : null;
+      const durationSeconds =
+        loginIso && logoutIso
+          ? Math.max(0, Math.round((new Date(logoutIso).getTime() - new Date(loginIso).getTime()) / 1000))
+          : null;
+
+      const payload = {
+        trainer_id: trainerSessionFormTrainerId,
+        attendance_date: trainerSessionFormDate,
+        session_status: trainerSessionFormStatus,
+        note: trainerSessionFormNote.trim(),
+        login_at: loginIso,
+        logout_at: logoutIso,
+        duration_seconds: durationSeconds,
+        marked_by: user?.id || null,
+      };
+      if (trainerSessionEditId) {
+        const { error: updErr } = await supabase
+          .from("trainer_sessions")
+          .update(payload)
+          .eq("id", trainerSessionEditId);
+        if (updErr) throw updErr;
+      } else {
+        const { error: insErr } = await supabase.from("trainer_sessions").insert(payload);
+        if (insErr) throw insErr;
+      }
+      setTrainerSessionModalOpen(false);
+      setTrainerSessionEditId("");
+      setTrainerSessionFormNote("");
+      onToast(
+        `${cfg?.label || "Attendance"} ${trainerSessionEditId ? "updated" : "recorded"} for ${formatReadableDay(trainerSessionFormDate)}.`
+      );
+      await loadData(false);
+    } catch (err) {
+      setError(err?.message || "Could not save trainer session / leave entry.");
+    } finally {
+      setSavingTrainerSession(false);
+    }
+  }
+
+  async function handleDeleteTrainerSession(rowId) {
+    if (!rowId || deletingTrainerSessionId) return;
+    setDeletingTrainerSessionId(rowId);
+    try {
+      const { error: delErr } = await supabase.from("trainer_sessions").delete().eq("id", rowId);
+      if (delErr) throw delErr;
+      setTrainerSessions((prev) => prev.filter((item) => item.id !== rowId));
+      onToast("Trainer attendance / session log removed.");
+    } catch (err) {
+      setError(err?.message || "Could not delete trainer log.");
+    } finally {
+      setDeletingTrainerSessionId("");
+    }
+  }
+
+  async function handleQuickTrainerLogin(trainer) {
+    if (!trainer?.id || punchingTrainerSessionId) return;
+    const todayIso = toLocalDateIso();
+    if (hasLoggedInOnDate(trainerSessions, trainer.id, todayIso)) {
+      onToast(`One login per day only for ${trainer.full_name || trainer.email}. Next login opens tomorrow from 12:00 AM.`);
+      return;
+    }
+    setPunchingTrainerSessionId(trainer.id);
+    try {
+      const { data: existingToday } = await supabase
+        .from("trainer_sessions")
+        .select("id")
+        .eq("trainer_id", trainer.id)
+        .eq("attendance_date", todayIso)
+        .not("login_at", "is", null)
+        .limit(1);
+
+      if (Array.isArray(existingToday) && existingToday.length > 0) {
+        await loadData(false);
+        onToast(`One login per day only for ${trainer.full_name || trainer.email}. Next login opens tomorrow from 12:00 AM.`);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data, error: insErr } = await supabase
+        .from("trainer_sessions")
+        .insert({
+          trainer_id: trainer.id,
+          attendance_date: todayIso,
+          session_status: "present",
+          note: "",
+          login_at: nowIso,
+          marked_by: user?.id || null,
+        })
+        .select("id, trainer_id, attendance_date, session_status, note, login_at, logout_at, duration_seconds, marked_by")
+        .single();
+      if (insErr) throw insErr;
+      setTrainerSessions((prev) => [data, ...prev]);
+      onToast(`Login marked for ${trainer.full_name || trainer.email} at ${formatClockTime(nowIso)}.`);
+    } catch (err) {
+      setError(err?.message || "Could not mark trainer login.");
+    } finally {
+      setPunchingTrainerSessionId("");
+    }
+  }
+
+  async function handleQuickTrainerLogout(trainer) {
+    if (!trainer?.id || punchingTrainerSessionId) return;
+    const openRows = trainerSessions.filter((s) => s.trainer_id === trainer.id && isSessionRunning(s));
+    if (!openRows.length) {
+      onToast("No active Login found for this trainer.");
+      return;
+    }
+    setPunchingTrainerSessionId(trainer.id);
+    try {
+      const logoutDate = new Date();
+      const logoutIso = logoutDate.toISOString();
+      const updated = new Map();
+      for (const row of openRows) {
+        const startMs = row.login_at ? new Date(row.login_at).getTime() : logoutDate.getTime();
+        const durationSeconds = Math.max(0, Math.round((logoutDate.getTime() - startMs) / 1000));
+        const { error: upErr } = await supabase
+          .from("trainer_sessions")
+          .update({ logout_at: logoutIso, duration_seconds: durationSeconds })
+          .eq("id", row.id);
+        if (upErr) throw upErr;
+        updated.set(row.id, { logout_at: logoutIso, duration_seconds: durationSeconds });
+      }
+      setTrainerSessions((prev) =>
+        prev.map((row) => (updated.has(row.id) ? { ...row, ...updated.get(row.id) } : row))
+      );
+      onToast(`Logout marked for ${trainer.full_name || trainer.email} at ${formatClockTime(logoutIso)}.`);
+    } catch (err) {
+      setError(err?.message || "Could not mark trainer logout.");
+    } finally {
+      setPunchingTrainerSessionId("");
+    }
+  }
 
   async function createCourseInline({ name, code, department = "", instructor = "", trainer_id = null }) {
     const { data: created, error: createError } = await supabase
@@ -945,6 +1164,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(event.currentTarget);
+    const initialPassword =
+      inviteMode === "single"
+        ? String(values.get("initial_password") || "").trim() || "LearnForge@123"
+        : "LearnForge@123";
+    if (initialPassword.length < 6) {
+      setError("Initial password must be at least 6 characters.");
+      return;
+    }
     const invitees = inviteMode === "single"
       ? [{ fullName: String(values.get("full_name")).trim(), email: String(values.get("email")).trim().toLowerCase() }]
       : String(values.get("invite_list"))
@@ -983,6 +1210,26 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         if (data.failed?.length) setError(`${data.sent} invitation(s) sent. ${data.failed.map((item) => `${item.email}: ${item.error}`).join(" ")}`);
         if (data.inviteLinks?.length) {
           setRecentInvites(data.inviteLinks);
+        }
+        if (initialPassword && invitees.length > 0) {
+          try {
+            const targetEmails = invitees.map((i) => i.email);
+            const { data: createdProfs } = await supabase
+              .from("profiles")
+              .select("id, email")
+              .in("email", targetEmails);
+            if (Array.isArray(createdProfs) && createdProfs.length > 0) {
+              await supabase.functions.invoke("student-credentials", {
+                body: {
+                  action: "bulk_set_passwords",
+                  entries: createdProfs.map((p) => ({
+                    studentId: p.id,
+                    password: initialPassword,
+                  })),
+                },
+              });
+            }
+          } catch {}
         }
         await loadData();
       }
@@ -2523,6 +2770,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       {inviteMode === "single" ? <>
         <label className="form-field"><span>Full name</span><input name="full_name" required maxLength="100" autoComplete="name" placeholder="Student name" /></label>
         <label className="form-field"><span>Email address</span><input name="email" type="email" required maxLength="254" autoComplete="email" placeholder="student@example.com" /></label>
+        <label className="form-field"><span>Default / initial password</span><input name="initial_password" type="text" defaultValue="LearnForge@123" minLength={6} maxLength={72} autoComplete="new-password" placeholder="Default: LearnForge@123" /></label>
       </> : <label className="form-field"><span>Student list</span><textarea name="invite_list" required rows="7" placeholder={"One student per line:\nstudent@example.com\nFull Name, another@example.com"} /><small>Enter up to 25 students, one per line. Use “Full Name, email” or just an email address.</small></label>}
       <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}><Mail size={14} />{busy ? "Adding students…" : inviteMode === "single" ? "Add student & generate invite" : "Add students & generate invites"}</button></div>
     </form>}
@@ -3833,6 +4081,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       const avg = tRevs.length
                         ? (tRevs.reduce((acc, r) => acc + Number(r.rating || 0), 0) / tRevs.length).toFixed(1)
                         : "0.0";
+                      const trainerTodayRows = trainerSessions
+                        .filter((s) => s.trainer_id === trainer.id && getSessionDayIso(s) === todayDayIso)
+                        .sort((a, b) => String(b.login_at || "").localeCompare(String(a.login_at || "")));
+                      const todayLatest = trainerTodayRows[0] || null;
+                      const todayMeta = todayLatest ? getTrainerSessionStatusMeta(todayLatest) : null;
                       return (
                         <>
                           <span
@@ -3852,6 +4105,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             <StarRow rating={Math.round(Number(avg))} size={12} />
                             <strong>{tRevs.length ? `${avg}★` : "0.0★"}</strong>
                             <span>({tRevs.length} review{tRevs.length === 1 ? "" : "s"})</span>
+                          </span>
+                          <span
+                            className={`badge ${todayMeta ? todayMeta.badge : "amber"}`}
+                            style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                            onClick={() => openTrainerSessionModal(todayLatest, trainer.id)}
+                            title="Click to mark or update today's attendance, Week Off, or Leave"
+                          >
+                            <Clock3 size={11} />
+                            Today: {todayMeta ? todayMeta.label : "Not Marked"}
+                            {todayLatest?.login_at ? ` · ${formatClockTime(todayLatest.login_at)}` : ""}
                           </span>
                         </>
                       );
@@ -3943,6 +4206,54 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                   {/* Actions Bar */}
                   <div className="student-item-actions">
                     <div className="student-actions-row-primary">
+                      {(() => {
+                        const runningRow = trainerSessions.find(
+                          (s) => s.trainer_id === trainer.id && isSessionRunning(s)
+                        );
+                        const loggedToday = hasLoggedInOnDate(trainerSessions, trainer.id, todayDayIso);
+                        const isPunching = punchingTrainerSessionId === trainer.id;
+                        return (
+                          <>
+                            <button
+                              className="button compact"
+                              type="button"
+                              disabled={busy || isPunching || Boolean(runningRow) || loggedToday}
+                              onClick={() => handleQuickTrainerLogin(trainer)}
+                              style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}
+                              title={
+                                runningRow
+                                  ? "Already logged in"
+                                  : loggedToday
+                                  ? "One login per day only — next login opens tomorrow from 12:00 AM"
+                                  : `Mark Login for ${trainer.full_name || trainer.email}`
+                              }
+                            >
+                              <Play size={12} />
+                              <span>{isPunching && !runningRow ? "Saving…" : "Login"}</span>
+                            </button>
+                            <button
+                              className="button compact danger-outline"
+                              type="button"
+                              disabled={busy || isPunching || !runningRow}
+                              onClick={() => handleQuickTrainerLogout(trainer)}
+                              title={runningRow ? `Logged in at ${formatClockTime(runningRow.login_at)} — Click to mark Logout` : "No active login"}
+                            >
+                              <LogOut size={12} />
+                              <span>{isPunching && runningRow ? "Saving…" : "Logout"}</span>
+                            </button>
+                            <button
+                              className="button compact"
+                              type="button"
+                              disabled={busy || isPunching}
+                              onClick={() => openTrainerSessionModal(null, trainer.id)}
+                              title={`Mark Week Off / Leave for ${trainer.full_name || trainer.email}`}
+                            >
+                              <CalendarClock size={12} />
+                              <span>Week Off / Leave</span>
+                            </button>
+                          </>
+                        );
+                      })()}
                       <button
                         className="button primary compact"
                         type="button"
@@ -4035,6 +4346,180 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </div>
           )}
         </section>
+
+        {/* Daily Trainer Attendance, Login/Logout & Leaves Directory */}
+        {(() => {
+          const trainerMap = Object.fromEntries(trainers.map((t) => [t.id, t]));
+          const orderedSessions = trainerSessions
+            .map((s) => {
+              const t = trainerMap[s.trainer_id];
+              const meta = getTrainerSessionStatusMeta(s);
+              const dayIso = getSessionDayIso(s);
+              const secs = computeTrainerSessionSeconds(s);
+              return {
+                ...s,
+                trainerName: t?.full_name || "Trainer",
+                trainerEmail: t?.email || "—",
+                meta,
+                dayIso,
+                secs,
+              };
+            })
+            .sort((a, b) => {
+              const dCmp = String(b.dayIso || "").localeCompare(String(a.dayIso || ""));
+              if (dCmp !== 0) return dCmp;
+              return String(b.login_at || "").localeCompare(String(a.login_at || ""));
+            })
+            .filter((row) => {
+              if (trainerSessionTrainerFilter !== "all" && row.trainer_id !== trainerSessionTrainerFilter) return false;
+              if (trainerSessionStatusFilter === "active") {
+                if (!row.meta.isActive) return false;
+              } else if (trainerSessionStatusFilter !== "all" && row.meta.id !== trainerSessionStatusFilter) {
+                return false;
+              }
+              return true;
+            });
+
+          return (
+            <section className="card panel" style={{ marginTop: "20px" }}>
+              <div className="panel-heading report-panel-header">
+                <div>
+                  <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <CalendarClock size={18} style={{ color: "var(--blue)" }} />
+                    <span>Trainer Daily Login, Logout &amp; Leave Logs ({orderedSessions.length})</span>
+                  </h2>
+                  <p>Ordered daily trainer login/logout times, active sessions, Week Off, Sick Leave, Casual Leave, and Half Day logs.</p>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  <button
+                    type="button"
+                    className="button compact primary"
+                    onClick={() => openTrainerSessionModal(null)}
+                  >
+                    <CalendarPlus size={13} /> Mark Week Off / Leave
+                  </button>
+                  {typeof onNavigate === "function" && (
+                    <button
+                      type="button"
+                      className="button compact"
+                      onClick={() => onNavigate("Reports")}
+                    >
+                      <BarChart3 size={13} /> Export in Reports
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="admin-filter-bar" style={{ marginBottom: "14px" }}>
+                <select
+                  className="admin-filter-select"
+                  value={trainerSessionTrainerFilter}
+                  onChange={(e) => setTrainerSessionTrainerFilter(e.target.value)}
+                  aria-label="Filter logs by trainer"
+                >
+                  <option value="all">All Trainers</option>
+                  {trainers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.full_name || t.email}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="admin-filter-select"
+                  value={trainerSessionStatusFilter}
+                  onChange={(e) => setTrainerSessionStatusFilter(e.target.value)}
+                  aria-label="Filter logs by attendance status"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active Now</option>
+                  {TRAINER_SESSION_STATUSES.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Trainer</th>
+                      <th>Status</th>
+                      <th>Login Time</th>
+                      <th>Logout Time</th>
+                      <th>Duration</th>
+                      <th>Note</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orderedSessions.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} style={{ textAlign: "center", padding: "24px" }}>
+                          No trainer login/logout or leave logs recorded yet for this filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      orderedSessions.slice(0, 60).map((row) => (
+                        <tr key={row.id}>
+                          <td><strong>{formatReadableDay(row.dayIso)}</strong></td>
+                          <td>
+                            <div className="cred-student-cell">
+                              <strong>{row.trainerName}</strong>
+                              <small>{row.trainerEmail}</small>
+                            </div>
+                          </td>
+                          <td><span className={`badge ${row.meta.badge}`}>{row.meta.label}</span></td>
+                          <td>{row.login_at ? formatClockTime(row.login_at) : "—"}</td>
+                          <td>
+                            {row.logout_at
+                              ? formatClockTime(row.logout_at)
+                              : row.meta.isActive
+                              ? "Still signed in"
+                              : "—"}
+                          </td>
+                          <td>
+                            {row.secs !== null ? (
+                              <span className="report-duration-chip">
+                                <Clock3 size={12} /> {formatDurationSeconds(row.secs)}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td>{row.note || "—"}</td>
+                          <td>
+                            <div style={{ display: "inline-flex", gap: "6px" }}>
+                              <button
+                                type="button"
+                                className="button compact"
+                                onClick={() => openTrainerSessionModal(row)}
+                                title="Edit entry"
+                              >
+                                <Pencil size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="button compact danger-outline"
+                                disabled={deletingTrainerSessionId === row.id}
+                                onClick={() => handleDeleteTrainerSession(row.id)}
+                                title="Delete entry"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        })()}
 
         {/* All Trainer Reviews Directory */}
         {trainerReviews.length > 0 && (
@@ -5742,6 +6227,138 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         }}
         onClose={() => setViewingNoteDoc(null)}
       />
+    )}
+
+    {trainerSessionModalOpen && (
+      <div
+        className="modal-backdrop"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !savingTrainerSession) setTrainerSessionModalOpen(false);
+        }}
+      >
+        <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "500px" }}>
+          <div className="modal-heading">
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <span
+                className="portal-item-icon assignment"
+                style={{
+                  width: "38px",
+                  height: "38px",
+                  background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
+                  color: "#ffffff",
+                  borderRadius: "10px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <CalendarPlus size={18} />
+              </span>
+              <div>
+                <h2>{trainerSessionEditId ? "Edit Trainer Attendance / Leave" : "Mark Trainer Week Off / Leave"}</h2>
+                <p>Record or update Week Off, Sick Leave, Casual Leave, Half Day, Permission, or Present entry.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="quiet-icon"
+              onClick={() => !savingTrainerSession && setTrainerSessionModalOpen(false)}
+              aria-label="Close modal"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <form className="modal-form" onSubmit={handleSaveTrainerSession}>
+            <label className="form-field">
+              <span>Trainer *</span>
+              <select
+                required
+                value={trainerSessionFormTrainerId}
+                onChange={(e) => setTrainerSessionFormTrainerId(e.target.value)}
+              >
+                <option value="">Select Trainer…</option>
+                {trainers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.full_name || t.email}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="form-field">
+              <span>Date *</span>
+              <input
+                type="date"
+                required
+                value={trainerSessionFormDate}
+                onChange={(e) => setTrainerSessionFormDate(e.target.value)}
+              />
+            </label>
+
+            <label className="form-field">
+              <span>Status / Type *</span>
+              <select
+                required
+                value={trainerSessionFormStatus}
+                onChange={(e) => setTrainerSessionFormStatus(e.target.value)}
+              >
+                {TRAINER_SESSION_STATUSES.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {!TRAINER_SESSION_STATUSES.find((s) => s.id === trainerSessionFormStatus)?.isLeave && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "12px" }}>
+                <label className="form-field">
+                  <span>Login Time (optional)</span>
+                  <input
+                    type="time"
+                    value={trainerSessionFormLoginTime}
+                    onChange={(e) => setTrainerSessionFormLoginTime(e.target.value)}
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Logout Time (optional)</span>
+                  <input
+                    type="time"
+                    value={trainerSessionFormLogoutTime}
+                    onChange={(e) => setTrainerSessionFormLogoutTime(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+
+            <label className="form-field">
+              <span>Note / Reason (optional)</span>
+              <textarea
+                rows={2}
+                value={trainerSessionFormNote}
+                onChange={(e) => setTrainerSessionFormNote(e.target.value)}
+                placeholder="e.g. Scheduled Week Off, Sick Leave medical note…"
+              />
+            </label>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button"
+                onClick={() => setTrainerSessionModalOpen(false)}
+                disabled={savingTrainerSession}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="button primary" disabled={savingTrainerSession}>
+                {savingTrainerSession ? "Saving…" : "Save Entry"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
     )}
   </div>;
 }

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, Award, BookOpen, Briefcase, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
-  Copy, Download, ExternalLink, Eye, FileSpreadsheet, FileText, GraduationCap, HardDrive, LayoutDashboard, Link2,
+  Copy, Download, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
   Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Paperclip, Plus, Send,
   Shield, ShieldCheck, Sparkles, Star, Trash2, Unlock, Upload, Users, X,
 } from "lucide-react";
@@ -224,6 +224,64 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
   const [viewingTrainerProfile, setViewingTrainerProfile] = useState(null);
   const [showAllOverviewReviews, setShowAllOverviewReviews] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [newStudentPassword, setNewStudentPassword] = useState("");
+  const [confirmStudentPassword, setConfirmStudentPassword] = useState("");
+  const [showStudentPasswordInput, setShowStudentPasswordInput] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+
+  async function handleStudentPasswordSubmit(event) {
+    event.preventDefault();
+    setPasswordError("");
+    if (!newStudentPassword || newStudentPassword.length < 6) {
+      setPasswordError("Password must be at least 6 characters long.");
+      return;
+    }
+    if (newStudentPassword !== confirmStudentPassword) {
+      setPasswordError("Passwords do not match.");
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      if (isAdminPreview) {
+        if (!activeStudent?.id) throw new Error("No student selected.");
+        const { data, error: fnErr } = await supabase.functions.invoke("student-credentials", {
+          body: {
+            action: "set_student_password",
+            studentId: activeStudent.id,
+            password: newStudentPassword,
+          },
+        });
+        if (fnErr || data?.error) {
+          throw new Error(data?.error || fnErr?.message || "Could not set student password.");
+        }
+        setNotice(`Password updated for ${activeStudent.full_name || activeStudent.email}.`);
+      } else {
+        const { error: authErr } = await supabase.auth.updateUser({
+          password: newStudentPassword,
+        });
+        if (authErr) throw authErr;
+        try {
+          await supabase.functions.invoke("student-credentials", {
+            body: {
+              action: "store_student_password",
+              email: activeStudent?.email || user?.email || "",
+              password: newStudentPassword,
+            },
+          });
+        } catch {}
+        setNotice("Your password has been updated!");
+      }
+      setPasswordModalOpen(false);
+      setNewStudentPassword("");
+      setConfirmStudentPassword("");
+    } catch (err) {
+      setPasswordError(err?.message || "Failed to update password.");
+    } finally {
+      setSavingPassword(false);
+    }
+  }
 
   const loadPortal = useCallback(async (forceLoading = false) => {
     const studentId = effectiveUser?.id;
@@ -4379,10 +4437,28 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           <span>Back to Admin</span>
         </button>
       ) : onSignOut ? (
-        <button className="signout-button" type="button" onClick={onSignOut} title="Sign out" aria-label="Sign out">
-          <LogOut size={15} />
-          <span>Sign out</span>
-        </button>
+        <div style={{ display: "grid", gap: "8px" }}>
+          <button
+            className="signout-button"
+            type="button"
+            onClick={() => {
+              setPasswordError("");
+              setNewStudentPassword("");
+              setConfirmStudentPassword("");
+              setPasswordModalOpen(true);
+            }}
+            title="Set or change your login password"
+            aria-label="Set password"
+            style={{ color: "#4338ca", background: "#eef2ff", borderColor: "#c7d2fe" }}
+          >
+            <KeyRound size={15} />
+            <span>Set Password</span>
+          </button>
+          <button className="signout-button" type="button" onClick={onSignOut} title="Sign out" aria-label="Sign out">
+            <LogOut size={15} />
+            <span>Sign out</span>
+          </button>
+        </div>
       ) : null}
     </aside>
     <main className="main-content">
@@ -4440,6 +4516,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          <button
+            className="button compact"
+            type="button"
+            onClick={() => {
+              setPasswordError("");
+              setNewStudentPassword("");
+              setConfirmStudentPassword("");
+              setPasswordModalOpen(true);
+            }}
+            title="Set or change password"
+          >
+            <KeyRound size={14} />
+            <span>Set Password</span>
+          </button>
           <span className="top-avatar" title={activeStudent?.full_name || "Student"}>
             {(activeStudent?.full_name || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "ST"}
           </span>
@@ -4631,6 +4721,95 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         hideTrainerContact={true}
         onClose={() => setViewingTrainerProfile(null)}
       />
+    )}
+
+    {passwordModalOpen && (
+      <div
+        className="modal-backdrop"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !savingPassword) setPasswordModalOpen(false);
+        }}
+      >
+        <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "440px" }}>
+          <div className="modal-heading">
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px" }}>
+                <KeyRound size={18} />
+              </span>
+              <div>
+                <h2>{isAdminPreview ? "Set Student Password" : "Set / Change Password"}</h2>
+                <p>{activeStudent?.full_name || activeStudent?.email || "Student account"}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="quiet-icon"
+              onClick={() => !savingPassword && setPasswordModalOpen(false)}
+              aria-label="Close modal"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <form className="modal-form" onSubmit={handleStudentPasswordSubmit}>
+            <label className="form-field">
+              <span>New Password (at least 6 characters)</span>
+              <div className="cred-modal-input-row">
+                <input
+                  type={showStudentPasswordInput ? "text" : "password"}
+                  minLength={6}
+                  required
+                  value={newStudentPassword}
+                  onChange={(e) => setNewStudentPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => setShowStudentPasswordInput((prev) => !prev)}
+                  aria-label={showStudentPasswordInput ? "Hide password" : "Show password"}
+                >
+                  {showStudentPasswordInput ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+            </label>
+
+            <label className="form-field">
+              <span>Confirm Password</span>
+              <input
+                type={showStudentPasswordInput ? "text" : "password"}
+                minLength={6}
+                required
+                value={confirmStudentPassword}
+                onChange={(e) => setConfirmStudentPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                autoComplete="new-password"
+              />
+            </label>
+
+            {passwordError && (
+              <div className="form-error" role="alert">
+                {passwordError}
+              </div>
+            )}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button"
+                onClick={() => setPasswordModalOpen(false)}
+                disabled={savingPassword}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="button primary" disabled={savingPassword}>
+                <KeyRound size={14} /> {savingPassword ? "Saving…" : "Save Password"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
     )}
   </div>;
 }
