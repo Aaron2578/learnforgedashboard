@@ -7408,9 +7408,6 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             >
               <item.icon className="nav-icon" size={18} />
               <span>{item.label}</span>
-              {item.label === "Internships" && myTrainerInternships.length > 0 && (
-                <span className="nav-count">{myTrainerInternships.length}</span>
-              )}
               {item.label === "Materials & Drive" && downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length > 0 && (
                 <span className="nav-count">{downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length}</span>
               )}
