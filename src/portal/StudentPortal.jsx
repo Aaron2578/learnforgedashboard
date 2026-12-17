@@ -17,6 +17,7 @@ import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
+import { getTrainerAvailabilitySummary, msUntilNextMidnight, toLocalDateIso } from "../lib/trainerSessionUtils.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
@@ -218,6 +219,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [expandedCourseSyllabus, setExpandedCourseSyllabus] = useState(() => new Set());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [trainersList, setTrainersList] = useState([]);
+  const [trainerSessions, setTrainerSessions] = useState([]);
+  const [studentTodayIso, setStudentTodayIso] = useState(() => toLocalDateIso());
   const [trainerStudents, setTrainerStudents] = useState([]);
   const [studentDirectTrainerId, setStudentDirectTrainerId] = useState("");
   const [trainerReviews, setTrainerReviews] = useState([]);
@@ -350,6 +353,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       trainerProfilesResult,
       reviewsResult,
       selfProfileResult,
+      trainerSessionsResult,
     ] = await Promise.all([
       supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
       supabase.from("assignment_submissions").select("id, assignment_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").eq("student_id", studentId),
@@ -385,6 +389,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           }
           return r;
         }),
+      supabase
+        .from("trainer_sessions")
+        .select("id, trainer_id, attendance_date, session_status, note, login_at, logout_at, duration_seconds")
+        .order("attendance_date", { ascending: false })
+        .order("login_at", { ascending: false, nullsFirst: false })
+        .limit(90)
+        .then((r) => (r.error ? { data: [] } : r)),
     ]);
     const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult].find((result) => result.error);
     if (failed) {
@@ -444,6 +455,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       if (t?.id) trainerMap.set(t.id, t);
     }
     setTrainersList(Array.from(trainerMap.values()));
+    setTrainerSessions(trainerSessionsResult?.data ?? []);
     setTrainerStudents(Array.isArray(rpcData.assignments) ? rpcData.assignments : []);
     setPortalStudentsRoster(Array.isArray(rpcData.students) ? rpcData.students : []);
     setPortalEnrollmentsRoster(Array.isArray(rpcData.enrollments) ? rpcData.enrollments : []);
@@ -570,6 +582,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_reviews" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_students" }, debouncedReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "trainer_sessions" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, debouncedReload)
       .subscribe();
 
@@ -578,6 +591,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.removeChannel(channel);
     };
   }, [supabase, effectiveUser?.id, debouncedReload]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setStudentTodayIso(toLocalDateIso());
+    }, msUntilNextMidnight());
+    return () => clearTimeout(timer);
+  }, [studentTodayIso]);
 
   // Gentle background synchronization and focus/visibility refresh so downloads and approvals are always current
   useEffect(() => {
@@ -3513,23 +3533,40 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               const pAvg = pRevs.length
                 ? (pRevs.reduce((sum, r) => sum + Number(r.rating || 0), 0) / pRevs.length).toFixed(1)
                 : "0.0";
+              const availability = getTrainerAvailabilitySummary(
+                trainerSessions,
+                primaryTrainer.id,
+                studentTodayIso
+              );
               return (
-                <button
-                  type="button"
-                  className="student-timing-chip student-trainer-pill"
-                  onClick={() => setViewingTrainerProfile(primaryTrainer)}
-                  style={{ cursor: "pointer", background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe", gap: "6px" }}
-                  title="View your trainer's profile and ratings"
-                >
-                  <GraduationCap size={13} />
-                  <span>
-                    Trainer: <strong>{primaryTrainer.full_name || "Instructor"}</strong>
-                  </span>
-                  <span>·</span>
-                  <StarRow rating={Math.round(Number(pAvg))} size={12} />
-                  <strong>{pAvg}★</strong>
-                  <span>({pRevs.length})</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="student-timing-chip student-trainer-pill"
+                    onClick={() => setViewingTrainerProfile(primaryTrainer)}
+                    style={{ cursor: "pointer", background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe", gap: "6px" }}
+                    title="View your trainer's profile and ratings"
+                  >
+                    <GraduationCap size={13} />
+                    <span>
+                      Trainer: <strong>{primaryTrainer.full_name || "Instructor"}</strong>
+                    </span>
+                    <span>·</span>
+                    <StarRow rating={Math.round(Number(pAvg))} size={12} />
+                    <strong>{pAvg}★</strong>
+                    <span>({pRevs.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`badge ${availability.isOnline ? "green" : "gray"}`}
+                    onClick={() => navigate("My Trainer")}
+                    style={{ border: "none", cursor: "pointer", padding: "6px 10px", fontSize: "12px", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "6px" }}
+                    title="View trainer online/offline status"
+                  >
+                    <span className={availability.isOnline ? "online-pulse-dot" : "offline-dot"} />
+                    <span>{availability.isOnline ? "Trainer Online" : "Trainer Offline"}</span>
+                  </button>
+                </>
               );
             })()}
           </div>
@@ -3785,6 +3822,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         {trainer.full_name || "Instructor"}
                       </strong>
                       <span className="badge blue">Trainer / Instructor</span>
+                      {(() => {
+                        const av = getTrainerAvailabilitySummary(trainerSessions, trainer.id, studentTodayIso);
+                        return (
+                          <span className={`badge ${av.isOnline ? "green" : "gray"}`} style={{ fontSize: "11px", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                            <span className={av.isOnline ? "online-pulse-dot" : "offline-dot"} />
+                            {av.isOnline ? "Online" : "Offline"}
+                          </span>
+                        );
+                      })()}
                       {reviewAllowed ? (
                         <span className="badge green" style={{ fontSize: "11px" }}>
                           <CheckCircle2 size={11} /> Rating &amp; Feedback Enabled by Admin

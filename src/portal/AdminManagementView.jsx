@@ -28,8 +28,10 @@ import {
   TRAINER_SESSION_STATUSES,
   computeTrainerSessionSeconds,
   formatClockTime,
+  formatDurationHms,
   formatReadableDay,
   getSessionDayIso,
+  getTrainerAvailabilitySummary,
   getTrainerSessionStatusMeta,
   hasLoggedInOnDate,
   isSessionRunning,
@@ -79,12 +81,27 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [deletingTrainerSessionId, setDeletingTrainerSessionId] = useState("");
   const [punchingTrainerSessionId, setPunchingTrainerSessionId] = useState("");
   const [todayDayIso, setTodayDayIso] = useState(() => toLocalDateIso());
+  const [adminNowTickMs, setAdminNowTickMs] = useState(() => Date.now());
   useEffect(() => {
     const timer = setTimeout(() => {
       setTodayDayIso(toLocalDateIso());
     }, msUntilNextMidnight());
     return () => clearTimeout(timer);
   }, [todayDayIso]);
+
+  const anyTrainerSessionRunning = useMemo(
+    () => trainerSessions.some((s) => isSessionRunning(s)),
+    [trainerSessions]
+  );
+
+  useEffect(() => {
+    if (!anyTrainerSessionRunning) return undefined;
+    setAdminNowTickMs(Date.now());
+    const timer = setInterval(() => {
+      setAdminNowTickMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [anyTrainerSessionRunning]);
   const [trainerStudents, setTrainerStudents] = useState([]);
   const [assigningTrainer, setAssigningTrainer] = useState(null);
   const [showTrainerModal, setShowTrainerModal] = useState(false);
@@ -3401,6 +3418,136 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
         </article>
       </section>
+      {/* Live Trainer Login, Logout & Presence Summary on Admin Overview */}
+      <section className="card data-panel full-panel" style={{ marginBottom: "20px" }}>
+        <div className="panel-heading report-panel-header">
+          <div>
+            <h2 style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <Clock3 size={18} style={{ color: "var(--blue)" }} /> Today&apos;s Trainer Login &amp; Attendance Status
+            </h2>
+            <p>Live overview of all trainers — who is currently logged in (In), logged out (Out), or on leave/week off.</p>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            <button type="button" className="button compact" onClick={() => onNavigate("Trainers")}>
+              <GraduationCap size={13} /> Manage Trainers
+            </button>
+            <button type="button" className="button compact primary" onClick={() => onNavigate("Reports")}>
+              <BarChart3 size={13} /> Full History &amp; Export
+            </button>
+          </div>
+        </div>
+
+        {(() => {
+          const trainerSummaries = trainers.map((tr) => ({
+            trainer: tr,
+            av: getTrainerAvailabilitySummary(trainerSessions, tr.id, todayDayIso, adminNowTickMs),
+            loggedToday: hasLoggedInOnDate(trainerSessions, tr.id, todayDayIso),
+          }));
+          const inCount = trainerSummaries.filter((x) => x.av.isIn).length;
+          const outCount = trainerSummaries.filter((x) => x.av.isOut).length;
+          const otherCount = trainerSummaries.length - inCount - outCount;
+
+          return (
+            <>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+                <span className="badge green">In (Logged In): {inCount}</span>
+                <span className="badge blue">Out (Logged Out): {outCount}</span>
+                <span className="badge amber">Leave / Not Logged In: {otherCount}</span>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Trainer</th>
+                      <th>Presence / Status</th>
+                      <th>Login Time (In)</th>
+                      <th>Logout Time (Out)</th>
+                      <th>Duration</th>
+                      <th>Quick Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trainerSummaries.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ textAlign: "center", padding: "20px" }}>
+                          No trainers found.
+                        </td>
+                      </tr>
+                    ) : (
+                      trainerSummaries.map(({ trainer: tr, av, loggedToday }) => {
+                        const isPunching = punchingTrainerSessionId === tr.id;
+                        return (
+                          <tr key={`ov-tr-${tr.id}`}>
+                            <td>
+                              <div className="cred-student-cell">
+                                <strong>{tr.full_name || "Trainer"}</strong>
+                                <small>{tr.email}</small>
+                              </div>
+                            </td>
+                            <td>
+                              <span className={`badge ${av.badge}`} style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                                <span className={av.isOnline ? "online-pulse-dot" : "offline-dot"} />
+                                {av.inOutLabel}
+                              </span>
+                              {av.note ? <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>{av.note}</div> : null}
+                            </td>
+                            <td style={{ fontVariantNumeric: "tabular-nums" }}>{av.loginTime || "—"}</td>
+                            <td style={{ fontVariantNumeric: "tabular-nums" }}>{av.logoutTime || "—"}</td>
+                            <td>
+                              {av.durationSec !== null ? (
+                                <span className="report-duration-chip" style={{ fontVariantNumeric: "tabular-nums" }}>
+                                  <Clock3 size={12} /> {formatDurationHms(av.durationSec)}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="button compact"
+                                  disabled={busy || isPunching || av.isIn || loggedToday}
+                                  onClick={() => handleQuickTrainerLogin(tr)}
+                                  style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}
+                                  title={av.isIn ? "Already logged in" : loggedToday ? "One login per day completed" : "Mark Login"}
+                                >
+                                  {isPunching && !av.isIn ? <RefreshCw size={11} className="spin-icon" /> : <Play size={11} />}
+                                  <span>{isPunching && !av.isIn ? "Logging in…" : "Login"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button compact danger-outline"
+                                  disabled={busy || isPunching || !av.isIn}
+                                  onClick={() => handleQuickTrainerLogout(tr)}
+                                  title={av.isIn ? "Mark Logout" : "No active login"}
+                                >
+                                  {isPunching && av.isIn ? <RefreshCw size={11} className="spin-icon" /> : <LogOut size={11} />}
+                                  <span>{isPunching && av.isIn ? "Logging out…" : "Logout"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button compact"
+                                  disabled={busy || isPunching}
+                                  onClick={() => openTrainerSessionModal(av.row, tr.id)}
+                                  title="Mark Week Off / Leave or Edit"
+                                >
+                                  <CalendarClock size={11} /> Leave
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          );
+        })()}
+      </section>
+
       <section className="card storage-overview-card">
         <div className="panel-heading">
           <div>

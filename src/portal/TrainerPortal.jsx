@@ -2561,8 +2561,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       : `Mark Login for ${activeTrainer?.full_name || "trainer"}`
                   }
                 >
-                  <Play size={14} />
-                  {punchingSession && !activeTodaySession ? "Saving…" : "Login"}
+                  {punchingSession && !activeTodaySession ? (
+                    <>
+                      <RefreshCw size={14} className="spin-icon" />
+                      <span>Logging in…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play size={14} />
+                      <span>Login</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -2571,8 +2580,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   onClick={handleMarkTrainerLogout}
                   title={activeTodaySession ? `Logged in at ${formatClockTime(activeTodaySession.login_at)} — Click to mark Logout` : "No active login running"}
                 >
-                  <LogOut size={14} />
-                  {punchingSession && activeTodaySession ? "Saving…" : "Logout"}
+                  {punchingSession && activeTodaySession ? (
+                    <>
+                      <RefreshCw size={14} className="spin-icon" />
+                      <span>Logging out…</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogOut size={14} />
+                      <span>Logout</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -7749,8 +7767,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       : `Mark Login for ${activeTrainer?.full_name || "trainer"}`
                   }
                 >
-                  <Play size={13} />
-                  <span>{punchingSession && !activeTodaySession ? "Saving…" : "Login"}</span>
+                  {punchingSession && !activeTodaySession ? (
+                    <>
+                      <RefreshCw size={13} className="spin-icon" />
+                      <span>Logging in…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play size={13} />
+                      <span>Login</span>
+                    </>
+                  )}
                 </button>
                 <button
                   className="button compact danger-outline"
@@ -7759,12 +7786,21 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   onClick={handleMarkTrainerLogout}
                   title={
                     activeTodaySession
-                      ? `Logged in at ${formatClockTime(activeTodaySession.login_at)} — Click to mark Logout`
+                      ? `Started at ${formatClockTime(activeTodaySession.login_at)} — Click to logout session`
                       : "No active login running"
                   }
                 >
-                  <LogOut size={13} />
-                  <span>{punchingSession && activeTodaySession ? "Saving…" : "Logout"}</span>
+                  {punchingSession && activeTodaySession ? (
+                    <>
+                      <RefreshCw size={13} className="spin-icon" />
+                      <span>Logging out…</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogOut size={13} />
+                      <span>Logout</span>
+                    </>
+                  )}
                 </button>
               </>
             )}

@@ -103,3 +103,104 @@ export function formatDurationHms(totalSeconds) {
   const remSecs = secs % 60;
   return `${String(hours).padStart(2, "0")}h ${String(mins).padStart(2, "0")}m ${String(remSecs).padStart(2, "0")}s`;
 }
+
+export function getTrainerAvailabilitySummary(sessions = [], trainerId, dayIso = toLocalDateIso(), nowMs = Date.now()) {
+  if (!trainerId) {
+    return {
+      isPresent: false,
+      isOnline: false,
+      isIn: false,
+      isOut: false,
+      badge: "gray",
+      inOutLabel: "Offline · Not Logged In",
+      statusLabel: "Offline",
+      loginTime: "",
+      logoutTime: "",
+      durationSec: null,
+      note: "",
+      row: null,
+    };
+  }
+  const trainerRows = sessions
+    .filter((s) => s.trainer_id === trainerId)
+    .slice()
+    .sort((a, b) => {
+      const dayCmp = getSessionDayIso(b).localeCompare(getSessionDayIso(a));
+      if (dayCmp !== 0) return dayCmp;
+      return String(b.login_at || "").localeCompare(String(a.login_at || ""));
+    });
+
+  const runningRow = trainerRows.find((s) => isSessionRunning(s)) || null;
+  const todayRows = trainerRows.filter((s) => getSessionDayIso(s) === dayIso);
+  const todayWorkRow = todayRows.find((s) => Boolean(s.login_at)) || null;
+  const latestToday = runningRow || todayWorkRow || todayRows[0] || null;
+
+  if (!latestToday) {
+    return {
+      isPresent: false,
+      isOnline: false,
+      isIn: false,
+      isOut: false,
+      badge: "gray",
+      inOutLabel: "Offline · Not Logged In",
+      statusLabel: "Offline",
+      loginTime: "",
+      logoutTime: "",
+      durationSec: null,
+      note: "",
+      row: null,
+    };
+  }
+
+  const meta = getTrainerSessionStatusMeta(latestToday);
+  const durationSec = computeTrainerSessionSeconds(latestToday, nowMs);
+
+  if (runningRow) {
+    return {
+      isPresent: true,
+      isOnline: true,
+      isIn: true,
+      isOut: false,
+      badge: "green",
+      inOutLabel: "Online · Logged In",
+      statusLabel: meta.label,
+      loginTime: formatClockTime(runningRow.login_at),
+      logoutTime: "Active now",
+      durationSec,
+      note: runningRow.note || "",
+      row: runningRow,
+    };
+  }
+
+  if (todayWorkRow) {
+    return {
+      isPresent: true,
+      isOnline: false,
+      isIn: false,
+      isOut: true,
+      badge: "gray",
+      inOutLabel: "Offline · Logged Out",
+      statusLabel: `Offline (${meta.label})`,
+      loginTime: formatClockTime(todayWorkRow.login_at),
+      logoutTime: todayWorkRow.logout_at ? formatClockTime(todayWorkRow.logout_at) : "—",
+      durationSec,
+      note: todayWorkRow.note || "",
+      row: todayWorkRow,
+    };
+  }
+
+  return {
+    isPresent: false,
+    isOnline: false,
+    isIn: false,
+    isOut: false,
+    badge: meta.badge,
+    inOutLabel: `Offline · ${meta.label}`,
+    statusLabel: meta.label,
+    loginTime: "",
+    logoutTime: "",
+    durationSec: null,
+    note: latestToday.note || "",
+    row: latestToday,
+  };
+}

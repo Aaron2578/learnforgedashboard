@@ -118,9 +118,24 @@ function AuthScreen() {
             {error && <div className="form-error" role="alert">{error}</div>}
             {notice && <div className="form-notice" role="status">{notice}</div>}
             <button className="button primary auth-submit" disabled={busy}>
-              {busy ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create student account"}
-              <ArrowRight size={15} />
+              {busy ? (
+                <>
+                  <RefreshCw size={15} className="spin-icon" />
+                  <span>{mode === "sign-in" ? "Signing in…" : "Creating account…"}</span>
+                </>
+              ) : (
+                <>
+                  <span>{mode === "sign-in" ? "Sign in" : "Create student account"}</span>
+                  <ArrowRight size={15} />
+                </>
+              )}
             </button>
+            {busy && (
+              <div className="form-notice" role="status" style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "4px" }}>
+                <RefreshCw size={14} className="spin-icon" />
+                <span>{mode === "sign-in" ? "Verifying credentials & loading your dashboard…" : "Creating your LearnForge account…"}</span>
+              </div>
+            )}
           </form>
           <p className="auth-switch">
             {mode === "sign-in" ? "New student?" : "Already have an account?"}{" "}
@@ -278,7 +293,17 @@ export default function AuthGate() {
   }, [profile, session]);
 
   if (!supabase) return <SetupScreen />;
-  if (loading) return <main className="auth-loading" role="status">Loading your secure campus portal…</main>;
+  if (loading) {
+    return (
+      <main className="auth-loading" role="status" aria-live="polite">
+        <div className="auth-loading-card">
+          <div className="auth-spinner-ring" aria-hidden="true" />
+          <strong>LearnForge Campus Portal</strong>
+          <span>Signing you in &amp; loading your workspace…</span>
+        </div>
+      </main>
+    );
+  }
   if (!session) return <AuthScreen />;
   if (profileError || !profile) {
     return <main className="auth-page"><section className="auth-card"><div className="eyebrow">Account setup</div><h1>We couldn’t load your campus profile</h1><p className="form-error" role="alert">{profileError || "Your profile is missing. Apply the Supabase database migration and sign in again."}</p><button className="button" onClick={() => supabase.auth.signOut()}>Sign out</button></section></main>;
