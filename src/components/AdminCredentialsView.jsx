@@ -673,7 +673,10 @@ export default function AdminCredentialsView({
               {loading ? (
                 <tr>
                   <td colSpan={6} style={{ textAlign: "center", padding: "32px" }}>
-                    Loading {targetRole} credentials…
+                    <span className="loading-inline">
+                      <span className="loading-spinner sm" aria-hidden="true" />
+                      Loading {targetRole} credentials…
+                    </span>
                   </td>
                 </tr>
               ) : filteredRows.length === 0 ? (

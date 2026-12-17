@@ -819,7 +819,10 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
                 {loading ? (
                   <tr>
                     <td colSpan={8} style={{ textAlign: "center", padding: "28px" }}>
-                      Loading trainer session logs…
+                      <span className="loading-inline">
+                        <span className="loading-spinner sm" aria-hidden="true" />
+                        Loading trainer session logs…
+                      </span>
                     </td>
                   </tr>
                 ) : filteredSessions.length === 0 ? (
@@ -994,7 +997,10 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
                 {loading ? (
                   <tr>
                     <td colSpan={6} style={{ textAlign: "center", padding: "28px" }}>
-                      Loading attendance logs…
+                      <span className="loading-inline">
+                        <span className="loading-spinner sm" aria-hidden="true" />
+                        Loading attendance logs…
+                      </span>
                     </td>
                   </tr>
                 ) : filteredAttendance.length === 0 ? (
@@ -1141,7 +1147,10 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
                 {loading ? (
                   <tr>
                     <td colSpan={6} style={{ textAlign: "center", padding: "28px" }}>
-                      Calculating batch progress…
+                      <span className="loading-inline">
+                        <span className="loading-spinner sm" aria-hidden="true" />
+                        Calculating batch progress…
+                      </span>
                     </td>
                   </tr>
                 ) : filteredBatchProgress.length === 0 ? (

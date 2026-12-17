@@ -652,8 +652,8 @@ export default function AdminCalendarView({
         </div>
 
         {loading ? (
-          <div className="empty-state" style={{ padding: "40px 20px" }}>
-            <p>Loading schedule…</p>
+          <div className="portal-loading">
+            Loading schedule…
           </div>
         ) : viewMode === "month" ? (
           <div className="cal-month-wrap">

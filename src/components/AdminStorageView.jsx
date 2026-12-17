@@ -838,7 +838,10 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
                   {loading ? (
                     <tr>
                       <td colSpan={7} style={{ textAlign: "center", padding: "32px" }}>
-                        Scanning PostgreSQL catalog…
+                        <span className="loading-inline">
+                          <span className="loading-spinner sm" aria-hidden="true" />
+                          Scanning PostgreSQL catalog…
+                        </span>
                       </td>
                     </tr>
                   ) : filteredDbTables.length === 0 ? (
@@ -1065,7 +1068,10 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
                 {loadingTable ? (
                   <tr>
                     <td colSpan={4} style={{ textAlign: "center", padding: "32px" }}>
-                      Loading records from <code>{selectedTable}</code>…
+                      <span className="loading-inline">
+                        <span className="loading-spinner sm" aria-hidden="true" />
+                        Loading records from <code>{selectedTable}</code>…
+                      </span>
                     </td>
                   </tr>
                 ) : filteredExplorerRows.length === 0 ? (
