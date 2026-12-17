@@ -256,14 +256,21 @@ export async function updateEnrollmentClassCompletion({
     return q.select(selectCols);
   };
 
+  const enrollmentPayload = nextCompleted
+    ? { is_completed: true, completed_at: completedAt, review_allowed: true }
+    : { is_completed: false, completed_at: null };
+
   let { data, error: enrErr } = await runEnrollmentUpdate(
-    { is_completed: nextCompleted, completed_at: completedAt },
-    "course_id, student_id, is_completed, completed_at"
+    enrollmentPayload,
+    "course_id, student_id, is_completed, completed_at, review_allowed"
   );
 
   if (
     enrErr &&
-    (enrErr.message?.includes("completed_at") || enrErr.code === "PGRST204" || enrErr.code === "42703") &&
+    (enrErr.message?.includes("completed_at") ||
+      enrErr.message?.includes("review_allowed") ||
+      enrErr.code === "PGRST204" ||
+      enrErr.code === "42703") &&
     !enrErr.message?.includes("is_completed")
   ) {
     const retry = await runEnrollmentUpdate(
@@ -278,12 +285,19 @@ export async function updateEnrollmentClassCompletion({
   let profileUpdated = false;
   let profileErr = null;
   if (!Array.isArray(courseIds) || courseIds.length === 0) {
+    const profilePayload = nextCompleted
+      ? {
+          classes_completed: true,
+          classes_completed_at: completedAt,
+          can_review_trainer: true,
+        }
+      : {
+          classes_completed: false,
+          classes_completed_at: null,
+        };
     const profRes = await supabase
       .from("profiles")
-      .update({
-        classes_completed: nextCompleted,
-        classes_completed_at: completedAt,
-      })
+      .update(profilePayload)
       .eq("id", studentId)
       .select("id");
     profileErr = profRes.error;

@@ -652,8 +652,8 @@ export default function StudentAccessModal({
                                     await onToggleCourseReview(student, course, !reviewAllowed);
                                     setNotice(
                                       !reviewAllowed
-                                        ? `Course "${course.name}" marked completed! ${student.full_name || "Student"} can now rate their trainer.`
-                                        : `Trainer review permission locked for "${course.name}".`
+                                        ? `Trainer rating turned ON for "${course.name}". ${student.full_name || "Student"} can now rate their trainer.`
+                                        : `Trainer rating turned OFF for "${course.name}".`
                                     );
                                   } finally {
                                     setTogglingId(null);
@@ -661,12 +661,12 @@ export default function StudentAccessModal({
                                 }}
                                 title={
                                   reviewAllowed
-                                    ? "Course completed & trainer review allowed. Click to lock review."
-                                    : "Mark course completed so student can submit a trainer rating & review"
+                                    ? "Trainer rating is ON for this course. Click to turn OFF."
+                                    : "Trainer rating is OFF for this course. Click to turn ON anytime."
                                 }
                               >
                                 <Star size={12} fill={reviewAllowed ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
-                                <span>{reviewAllowed ? "Completed · Review Allowed" : "Complete & Allow Review"}</span>
+                                <span>{reviewAllowed ? "Rating: ON ✓" : "Rating: OFF"}</span>
                               </button>
                             )}
                           </>

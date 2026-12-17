@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight, BarChart3, BookOpen, Briefcase, CalendarClock, CalendarPlus, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
-  FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, LogOut, Mail, MapPin,
+  FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, Lock, LogOut, Mail, MapPin,
   Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Star, Trash2, Upload, Users, X
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
@@ -135,6 +135,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [deletingReviewId, setDeletingReviewId] = useState("");
   const [reviewTrainerFilter, setReviewTrainerFilter] = useState("all");
   const [reviewStatusFilter, setReviewStatusFilter] = useState("all");
+  const [ratingAccessSearch, setRatingAccessSearch] = useState("");
+  const [ratingAccessFilter, setRatingAccessFilter] = useState("all");
   const [inviteMode, setInviteMode] = useState("single");
   const [studentStatus, setStudentStatus] = useState("all");
   const [studentSearch, setStudentSearch] = useState("");
@@ -993,22 +995,22 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             .from("course_enrollments")
             .update({
               review_allowed: Boolean(allowed),
-              ...(allowed ? { is_completed: true, completed_at: new Date().toISOString() } : {}),
             })
             .eq("student_id", student.id)
             .eq("course_id", course.id);
-          if (ceErr) throw new Error("Run migration 20261208000000_fix_trainer_review_permission_toggle.sql in Supabase SQL Editor to enable trainer review permissions.");
+          if (ceErr) throw new Error("Run migration 20261217010000_admin_rating_on_off_anytime.sql in Supabase SQL Editor to enable trainer review permissions.");
         } else {
           const { error: profErr } = await supabase
             .from("profiles")
             .update({ can_review_trainer: Boolean(allowed) })
             .eq("id", student.id);
-          if (profErr) throw new Error("Run migration 20261208000000_fix_trainer_review_permission_toggle.sql in Supabase SQL Editor to enable review permissions.");
-          await supabase
-            .from("course_enrollments")
-            .update({ review_allowed: Boolean(allowed) })
-            .eq("student_id", student.id)
-            .catch(() => {});
+          if (profErr) throw new Error("Run migration 20261217010000_admin_rating_on_off_anytime.sql in Supabase SQL Editor to enable review permissions.");
+          try {
+            await supabase
+              .from("course_enrollments")
+              .update({ review_allowed: Boolean(allowed) })
+              .eq("student_id", student.id);
+          } catch {}
         }
       }
 
@@ -1016,7 +1018,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         setEnrollments((prev) =>
           prev.map((e) =>
             e.student_id === student.id && e.course_id === course.id
-              ? { ...e, review_allowed: Boolean(allowed), ...(allowed ? { is_completed: true } : {}) }
+              ? { ...e, review_allowed: Boolean(allowed) }
               : e
           )
         );
@@ -1045,8 +1047,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       onToast(
         allowed
-          ? `Trainer rating & feedback enabled for ${student.full_name || student.email}!`
-          : `Trainer rating & feedback locked for ${student.full_name || student.email}.`
+          ? `Trainer rating turned ON for ${student.full_name || student.email}!`
+          : `Trainer rating turned OFF for ${student.full_name || student.email}.`
       );
       await loadData();
     } catch (err) {
@@ -1082,13 +1084,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         prev.map((e) => {
           if (e.student_id !== student.id) return e;
           if (targetIdSet && !targetIdSet.has(e.course_id)) return e;
-          return { ...e, is_completed: nextCompleted, completed_at: completedAt };
+          return {
+            ...e,
+            is_completed: nextCompleted,
+            completed_at: completedAt,
+            review_allowed: nextCompleted ? true : e.review_allowed,
+          };
         })
       );
       if (!targetCourseIds) {
         setStudents((prev) =>
           prev.map((s) =>
-            s.id === student.id ? { ...s, classes_completed: nextCompleted, classes_completed_at: completedAt } : s
+            s.id === student.id
+              ? {
+                  ...s,
+                  classes_completed: nextCompleted,
+                  classes_completed_at: completedAt,
+                  can_review_trainer: nextCompleted ? true : s.can_review_trainer,
+                }
+              : s
           )
         );
       }
@@ -1122,32 +1136,59 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     }
   }
 
-  async function allowAllStudentsReviewForTrainer(targetStudents = []) {
-    const toAllow = targetStudents.filter((s) => !s._reviewUnlocked);
-    if (!toAllow.length) return;
+  async function toggleAllStudentsReviewPermission(targetStudents = null, allowed = true) {
+    const scopeList = Array.isArray(targetStudents) ? targetStudents : students;
+    const toChange = scopeList.filter((s) => Boolean(isStudentReviewUnlocked(s)) !== Boolean(allowed));
+    if (!toChange.length) return;
+    const targetIds = toChange.map((s) => s.id);
+    const idSet = new Set(targetIds);
+
     setBusy(true);
     setTogglingReviewId("all");
     setError("");
     try {
-      for (const s of toAllow) {
-        const { error: rpcErr } = await supabase.rpc("set_student_review_permission", {
-          p_student_id: s.id,
-          p_allowed: true,
-          p_course_id: null,
-        });
-        if (rpcErr) {
-          await supabase.from("profiles").update({ can_review_trainer: true }).eq("id", s.id);
-          await supabase.from("course_enrollments").update({ review_allowed: true }).eq("student_id", s.id);
-        }
-        try {
-          await supabase.from("student_notifications").insert({
-            student_id: s.id,
-            title: "Trainer Rating & Feedback Enabled",
-            body: "Your administrator has enabled trainer rating & feedback for you. Open My Trainer in your portal to share your stars and feedback!",
+      const { error: bulkRpcErr } = await supabase.rpc("set_all_students_review_permission", {
+        p_allowed: Boolean(allowed),
+        p_student_ids: targetIds,
+      });
+      if (bulkRpcErr) {
+        for (const s of toChange) {
+          const { error: rpcErr } = await supabase.rpc("set_student_review_permission", {
+            p_student_id: s.id,
+            p_allowed: Boolean(allowed),
+            p_course_id: null,
           });
-        } catch {}
+          if (rpcErr) {
+            await supabase.from("profiles").update({ can_review_trainer: Boolean(allowed) }).eq("id", s.id);
+            await supabase.from("course_enrollments").update({ review_allowed: Boolean(allowed) }).eq("student_id", s.id);
+          }
+        }
       }
-      onToast(`Trainer rating & feedback enabled for ${toAllow.length} student${toAllow.length === 1 ? "" : "s"}.`);
+
+      setStudents((prev) =>
+        prev.map((s) => (idSet.has(s.id) ? { ...s, can_review_trainer: Boolean(allowed) } : s))
+      );
+      setEnrollments((prev) =>
+        prev.map((e) => (idSet.has(e.student_id) ? { ...e, review_allowed: Boolean(allowed) } : e))
+      );
+
+      if (allowed) {
+        for (const s of toChange) {
+          try {
+            await supabase.from("student_notifications").insert({
+              student_id: s.id,
+              title: "Trainer Rating & Feedback Enabled",
+              body: "Your administrator has enabled trainer rating & feedback for you. Open My Trainer in your portal to share your stars and feedback!",
+            });
+          } catch {}
+        }
+      }
+
+      onToast(
+        allowed
+          ? `Trainer rating turned ON for ${toChange.length} student${toChange.length === 1 ? "" : "s"}.`
+          : `Trainer rating turned OFF for ${toChange.length} student${toChange.length === 1 ? "" : "s"}.`
+      );
       await loadData();
     } catch (err) {
       setError(err.message || "Could not update rating permissions.");
@@ -1155,6 +1196,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       setBusy(false);
       setTogglingReviewId("");
     }
+  }
+
+  async function allowAllStudentsReviewForTrainer(targetStudents = []) {
+    return toggleAllStudentsReviewPermission(targetStudents, true);
   }
 
   async function copyInviteLink(student) {
@@ -3761,6 +3806,30 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 </button>
               );
             })}
+            {students.some((s) => !isStudentReviewUnlocked(s)) && (
+              <button
+                type="button"
+                className="button compact"
+                disabled={busy}
+                onClick={() => toggleAllStudentsReviewPermission(filteredStudents, true)}
+                style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}
+                title="Turn trainer rating ON for all currently listed students"
+              >
+                <Star size={13} fill="#f59e0b" style={{ color: "#f59e0b" }} /> All Rating ON
+              </button>
+            )}
+            {students.some((s) => isStudentReviewUnlocked(s)) && (
+              <button
+                type="button"
+                className="button compact"
+                disabled={busy}
+                onClick={() => toggleAllStudentsReviewPermission(filteredStudents, false)}
+                style={{ background: "#fef2f2", color: "#b91c1c", borderColor: "#fecaca" }}
+                title="Turn trainer rating OFF for all currently listed students"
+              >
+                <Lock size={13} /> All Rating OFF
+              </button>
+            )}
           </div>
         </div>
         <section className="admin-work-list student-cards-grid">
@@ -3997,12 +4066,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           onClick={() => toggleStudentReviewPermission(student, !reviewUnlocked)}
                           title={
                             reviewUnlocked
-                              ? "Student is allowed to send rating & feedback to their trainer. Click to lock."
-                              : "Allow student to send rating & feedback to their trainer"
+                              ? "Trainer rating is ON for this student. Click to turn OFF anytime."
+                              : "Trainer rating is OFF for this student. Click to turn ON anytime."
                           }
                         >
                           <Star size={13} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
-                          <span>{reviewUnlocked ? "Rating Allowed ✓" : "Allow Rating"}</span>
+                          <span>{reviewUnlocked ? "Rating: ON ✓" : "Rating: OFF"}</span>
                         </button>
                       );
                     })()}
@@ -4332,12 +4401,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                                 }}
                                 title={
                                   reviewUnlocked
-                                    ? "Allowed to rate trainer. Click to lock."
-                                    : "Click to allow this student to send rating & feedback to trainer"
+                                    ? "Rating is ON for this student. Click to turn OFF."
+                                    : "Rating is OFF for this student. Click to turn ON."
                                 }
                               >
                                 <Star size={10} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
-                                {reviewUnlocked ? "Allowed" : "Allow"}
+                                {reviewUnlocked ? "Rating: ON" : "Rating: OFF"}
                               </button>
                             </div>
                           );
@@ -4808,6 +4877,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         ])
       );
 
+      const accessQueryLower = ratingAccessSearch.trim().toLowerCase();
+      const accessStudents = students.filter((s) => {
+        const isUnlocked = isStudentReviewUnlocked(s);
+        if (ratingAccessFilter === "on" && !isUnlocked) return false;
+        if (ratingAccessFilter === "off" && isUnlocked) return false;
+        if (!accessQueryLower) return true;
+        return `${s.full_name || ""} ${s.email || ""}`.toLowerCase().includes(accessQueryLower);
+      });
+      const totalUnlockedCount = students.filter((s) => isStudentReviewUnlocked(s)).length;
+
       return <>
         <section className="student-admin-summary course-admin-summary">
           <article className="card summary-card summary-card-total">
@@ -4823,9 +4902,128 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             <strong>{approvedCount}</strong>
           </article>
           <article className="card summary-card summary-card-pending">
-            <span>Trainers reviewed</span>
-            <strong>{trainerNamesInReviews.length}</strong>
+            <span>Rating ON (Students)</span>
+            <strong>{totalUnlockedCount} / {students.length}</strong>
           </article>
+        </section>
+
+        <section className="card panel" style={{ marginBottom: "18px" }}>
+          <div className="panel-heading" style={{ flexWrap: "wrap", gap: "12px", marginBottom: "14px" }}>
+            <div>
+              <h2>Student Rating Control (Turn ON / OFF Anytime)</h2>
+              <p>Enable or disable trainer rating access for individual students or all students at any time (even before or after class completion).</p>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="button primary compact"
+                disabled={busy || totalUnlockedCount === students.length}
+                onClick={() => toggleAllStudentsReviewPermission(accessQueryLower ? accessStudents : students, true)}
+              >
+                <Star size={13} fill="#fde68a" style={{ color: "#fde68a" }} /> Turn All ON
+              </button>
+              <button
+                type="button"
+                className="button compact"
+                disabled={busy || totalUnlockedCount === 0}
+                onClick={() => toggleAllStudentsReviewPermission(accessQueryLower ? accessStudents : students, false)}
+                style={{ background: "#fef2f2", color: "#b91c1c", borderColor: "#fecaca" }}
+              >
+                <Lock size={13} /> Turn All OFF
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "14px" }}>
+            <label className="search-box" style={{ flex: "1 1 240px", maxWidth: "360px" }}>
+              <Search size={14} />
+              <input
+                type="search"
+                aria-label="Search students to toggle rating permission"
+                placeholder="Search student name or email..."
+                value={ratingAccessSearch}
+                onChange={(e) => setRatingAccessSearch(e.target.value)}
+              />
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              {[["all", `All (${students.length})`], ["on", `Rating ON (${totalUnlockedCount})`], ["off", `Rating OFF (${students.length - totalUnlockedCount})`]].map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`button compact ${ratingAccessFilter === val ? "primary" : ""}`}
+                  onClick={() => setRatingAccessFilter(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {accessStudents.length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 275px), 1fr))", gap: "10px", maxHeight: "320px", overflowY: "auto", paddingRight: "2px" }}>
+              {accessStudents.map((s) => {
+                const isOn = isStudentReviewUnlocked(s);
+                const sEnrs = enrollments.filter((e) => e.student_id === s.id);
+                const comp = getStudentCompletionSummary(sEnrs, s);
+                const hasRated = trainerReviews.some((r) => r.student_id === s.id);
+                const isSavingStudent = busy && (togglingReviewId === s.id || togglingReviewId === "all");
+
+                return (
+                  <div
+                    key={s.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      background: isOn ? "#f0fdf4" : "#f8fafc",
+                      border: `1px solid ${isOn ? "#bbf7d0" : "var(--line)"}`,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: "13px", color: "var(--ink)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {s.full_name || "Student"}
+                      </strong>
+                      <small style={{ fontSize: "11px", color: "var(--muted)", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {s.email}
+                      </small>
+                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginTop: "4px" }}>
+                        {comp.isAllCompleted && (
+                          <span className="badge green" style={{ fontSize: "10px", padding: "1px 6px" }}>Completed</span>
+                        )}
+                        {hasRated && (
+                          <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>Rated ✓</span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="button compact"
+                      disabled={isSavingStudent}
+                      onClick={() => toggleStudentReviewPermission(s, !isOn)}
+                      style={{
+                        flexShrink: 0,
+                        minWidth: "92px",
+                        background: isOn ? "#dcfce7" : "#fefce8",
+                        color: isOn ? "#166534" : "#92400e",
+                        borderColor: isOn ? "#86efac" : "#fde68a",
+                      }}
+                      title={isOn ? "Rating is currently ON. Click to turn OFF." : "Rating is currently OFF. Click to turn ON."}
+                    >
+                      {isOn ? <Star size={12} fill="#f59e0b" style={{ color: "#f59e0b" }} /> : <Lock size={12} />}
+                      <span>{isOn ? "Rating: ON" : "Rating: OFF"}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-empty" style={{ padding: "20px" }}>
+              <span>No students match the selected filter.</span>
+            </div>
+          )}
         </section>
 
         <section className="card panel">
@@ -5404,7 +5602,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             onClick={() => toggleStudentReviewPermission(intern, !reviewUnlocked)}
                           >
                             <Star size={13} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
-                            <span>{reviewUnlocked ? "Rating Allowed ✓" : "Allow Rating"}</span>
+                            <span>{reviewUnlocked ? "Rating: ON ✓" : "Rating: OFF"}</span>
                           </button>
                           <button
                             type="button"
@@ -5987,6 +6185,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         assignedStudents={getTrainerAssignedAndEnrolledStudents(viewingTrainerReviews)}
         onToggleStudentReview={(student, allow) => toggleStudentReviewPermission(student, allow)}
         onAllowAllStudentsReview={(list) => allowAllStudentsReviewForTrainer(list)}
+        onLockAllStudentsReview={(list) => toggleAllStudentsReviewPermission(list, false)}
         togglingPermissionId={togglingReviewId}
         canReview={false}
         reviewsTableMissing={reviewsTableMissing}

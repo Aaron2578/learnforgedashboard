@@ -188,6 +188,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [portalEnrollmentsRoster, setPortalEnrollmentsRoster] = useState([]);
   const [studentCanReviewGlobal, setStudentCanReviewGlobal] = useState(false);
   const [studentClassesCompletedGlobal, setStudentClassesCompletedGlobal] = useState(false);
+  const [selfProfileLoaded, setSelfProfileLoaded] = useState(false);
   const [inlineReviewDrafts, setInlineReviewDrafts] = useState({});
   const [inlineReviewSavingId, setInlineReviewSavingId] = useState("");
   const [viewingDocument, setViewingDocument] = useState(null);
@@ -464,7 +465,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       : null;
     const selfProf = selfProfileResult?.data || null;
     setStudentDirectTrainerId(selfProf?.trainer_id || rpcStudentMatch?.trainer_id || "");
-    setStudentCanReviewGlobal(Boolean(selfProf?.can_review_trainer || rpcStudentMatch?.can_review_trainer));
+    const resolvedCanReview = selfProf
+      ? Boolean(selfProf.can_review_trainer)
+      : Boolean(rpcStudentMatch?.can_review_trainer);
+    setStudentCanReviewGlobal(resolvedCanReview);
+    setSelfProfileLoaded(Boolean(selfProf || rpcStudentMatch));
     setStudentClassesCompletedGlobal(Boolean(selfProf?.classes_completed || rpcStudentMatch?.classes_completed));
 
     if (reviewsResult?.error) {
@@ -689,7 +694,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   function canStudentReviewTrainer(trainer) {
     if (!trainer) return false;
     if (!trainer.id || String(trainer.id).startsWith("trainer-aaron-directory")) return false;
-    if (activeStudent?.can_review_trainer || studentCanReviewGlobal) return true;
+    const profileReviewEnabled = selfProfileLoaded
+      ? studentCanReviewGlobal
+      : Boolean(activeStudent?.can_review_trainer || studentCanReviewGlobal);
+    if (profileReviewEnabled) return true;
     return enrolledCourseRows.some((e) => {
       if (!e.review_allowed) return false;
       const c = coursesById[e.course_id];
@@ -3678,8 +3686,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     {alreadyReviewedOverview
                       ? "Your one-time review has been submitted. Thank you for your feedback!"
                       : reviewAllowed
-                      ? "Admin has enabled rating & feedback — share your review for this trainer!"
-                      : "Admin enables rating & feedback access when ready"}
+                      ? "Rating & feedback is enabled — submit your one-time review for this trainer!"
+                      : "Rating unlocks automatically once your class is completed (or when enabled by Admin)"}
                   </p>
                 </div>
               </div>
@@ -3833,11 +3841,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       })()}
                       {reviewAllowed ? (
                         <span className="badge green" style={{ fontSize: "11px" }}>
-                          <CheckCircle2 size={11} /> Rating &amp; Feedback Enabled by Admin
+                          <CheckCircle2 size={11} /> Rating &amp; Feedback Enabled
                         </span>
                       ) : (
                         <span className="badge gray" style={{ fontSize: "11px" }}>
-                          <Lock size={11} /> Waiting for Admin Permission to Rate
+                          <Lock size={11} /> Rating Off · Unlocks on Completion or Admin Approval
                         </span>
                       )}
                     </div>
@@ -3996,7 +4004,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           Send Rating &amp; Feedback to Your Trainer
                         </strong>
                         <small style={{ fontSize: "12px", color: "#4338ca" }}>
-                          Your administrator enabled rating access. Share how {trainer.full_name || "your trainer"} helped you learn.
+                          Rating access is enabled (one-time review only). Share how {trainer.full_name || "your trainer"} helped you learn.
                         </small>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>

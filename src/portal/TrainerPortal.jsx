@@ -567,13 +567,25 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       prev.map((e) => {
         if (e.student_id !== student.id) return e;
         if (targetSet && !targetSet.has(e.course_id)) return e;
-        return { ...e, is_completed: nextCompleted, completed_at: completedAt };
+        return {
+          ...e,
+          is_completed: nextCompleted,
+          completed_at: completedAt,
+          review_allowed: nextCompleted ? true : e.review_allowed,
+        };
       })
     );
     if (!course?.id && !explicitCourseIds?.length) {
       setStudents((prev) =>
         prev.map((s) =>
-          s.id === student.id ? { ...s, classes_completed: nextCompleted, classes_completed_at: completedAt } : s
+          s.id === student.id
+            ? {
+                ...s,
+                classes_completed: nextCompleted,
+                classes_completed_at: completedAt,
+                can_review_trainer: nextCompleted ? true : s.can_review_trainer,
+              }
+            : s
         )
       );
     }

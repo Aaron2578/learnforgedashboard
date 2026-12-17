@@ -75,6 +75,7 @@ export default function TrainerProfileReviewsModal({
   assignedStudents = [],
   onToggleStudentReview,
   onAllowAllStudentsReview,
+  onLockAllStudentsReview,
   togglingPermissionId = "",
   onEditProfile,
   onSubmitReview,
@@ -475,16 +476,33 @@ export default function TrainerProfileReviewsModal({
                   Allow students to send their star rating and feedback for {trainer.full_name || "this trainer"}.
                 </small>
               </div>
-              {onAllowAllStudentsReview && assignedStudents.some((s) => !s._reviewUnlocked) && (
-                <button
-                  type="button"
-                  className="button primary compact"
-                  disabled={Boolean(togglingPermissionId)}
-                  onClick={() => onAllowAllStudentsReview(assignedStudents)}
-                >
-                  <CheckCircle2 size={12} /> Allow All Assigned Students
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                {onAllowAllStudentsReview && assignedStudents.some((s) => !s._reviewUnlocked) && (
+                  <button
+                    type="button"
+                    className="button primary compact"
+                    disabled={Boolean(togglingPermissionId)}
+                    onClick={() => onAllowAllStudentsReview(assignedStudents)}
+                  >
+                    <CheckCircle2 size={12} /> Turn All ON
+                  </button>
+                )}
+                {onLockAllStudentsReview && assignedStudents.some((s) => s._reviewUnlocked) && (
+                  <button
+                    type="button"
+                    className="button compact"
+                    disabled={Boolean(togglingPermissionId)}
+                    onClick={() => onLockAllStudentsReview(assignedStudents)}
+                    style={{
+                      background: "#fef2f2",
+                      color: "#b91c1c",
+                      borderColor: "#fecaca",
+                    }}
+                  >
+                    <Lock size={12} /> Turn All OFF
+                  </button>
+                )}
+              </div>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "8px", maxHeight: "170px", overflowY: "auto" }}>
@@ -528,7 +546,7 @@ export default function TrainerProfileReviewsModal({
                         borderColor: allowed ? "#86efac" : "#fde68a",
                       }}
                     >
-                      {allowed ? "Allowed ✓" : "Allow"}
+                      {allowed ? "Rating: ON ✓" : "Rating: OFF"}
                     </button>
                   </div>
                 );
