@@ -3569,10 +3569,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     className={`badge ${availability.isOnline ? "green" : "gray"}`}
                     onClick={() => navigate("My Trainer")}
                     style={{ border: "none", cursor: "pointer", padding: "6px 10px", fontSize: "12px", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "6px" }}
-                    title="View trainer online/offline status"
+                    title="View trainer login/logout status"
                   >
                     <span className={availability.isOnline ? "online-pulse-dot" : "offline-dot"} />
-                    <span>{availability.isOnline ? "Trainer Online" : "Trainer Offline"}</span>
+                    <span>{availability.isOnline ? "Trainer Login" : "Trainer Logout"}</span>
                   </button>
                 </>
               );
@@ -3835,7 +3835,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         return (
                           <span className={`badge ${av.isOnline ? "green" : "gray"}`} style={{ fontSize: "11px", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "6px" }}>
                             <span className={av.isOnline ? "online-pulse-dot" : "offline-dot"} />
-                            {av.isOnline ? "Online" : "Offline"}
+                            {av.isOnline ? "Login" : "Logout"}
                           </span>
                         );
                       })()}
