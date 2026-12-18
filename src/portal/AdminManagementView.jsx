@@ -17,6 +17,7 @@ import ApproveStudentModal from "../components/ApproveStudentModal";
 import CreateTrainerModal from "../components/CreateTrainerModal";
 import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal";
+import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
@@ -3548,28 +3549,18 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                               )}
                             </td>
                             <td>
-                              <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap" }}>
-                                <button
-                                  type="button"
-                                  className="button compact"
-                                  disabled={busy || isPunching || av.isIn || loggedToday}
-                                  onClick={() => handleQuickTrainerLogin(tr)}
-                                  style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}
-                                  title={av.isIn ? "Already logged in" : loggedToday ? "One login per day completed" : "Mark Login"}
-                                >
-                                  {isPunching && !av.isIn ? <RefreshCw size={11} className="spin-icon" /> : <Play size={11} />}
-                                  <span>{isPunching && !av.isIn ? "Logging in…" : "Login"}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="button compact danger-outline"
-                                  disabled={busy || isPunching || !av.isIn}
-                                  onClick={() => handleQuickTrainerLogout(tr)}
-                                  title={av.isIn ? "Mark Logout" : "No active login"}
-                                >
-                                  {isPunching && av.isIn ? <RefreshCw size={11} className="spin-icon" /> : <LogOut size={11} />}
-                                  <span>{isPunching && av.isIn ? "Logging out…" : "Logout"}</span>
-                                </button>
+                              <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                                <TrainerSessionToggleButton
+                                  compact
+                                  isLoggedIn={Boolean(av.isIn)}
+                                  isLoggedOutToday={loggedToday}
+                                  isBusy={isPunching}
+                                  disabled={busy}
+                                  onLogin={() => handleQuickTrainerLogin(tr)}
+                                  onLogout={() => handleQuickTrainerLogout(tr)}
+                                  trainerLabel={tr.full_name || tr.email || "trainer"}
+                                  loginTimeLabel={av.loginTime || ""}
+                                />
                                 <button
                                   type="button"
                                   className="button compact"
@@ -4430,33 +4421,17 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         const isPunching = punchingTrainerSessionId === trainer.id;
                         return (
                           <>
-                            <button
-                              className="button compact"
-                              type="button"
-                              disabled={busy || isPunching || Boolean(runningRow) || loggedToday}
-                              onClick={() => handleQuickTrainerLogin(trainer)}
-                              style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}
-                              title={
-                                runningRow
-                                  ? "Already logged in"
-                                  : loggedToday
-                                  ? "One login per day only — next login opens tomorrow from 12:00 AM"
-                                  : `Mark Login for ${trainer.full_name || trainer.email}`
-                              }
-                            >
-                              <Play size={12} />
-                              <span>{isPunching && !runningRow ? "Saving…" : "Login"}</span>
-                            </button>
-                            <button
-                              className="button compact danger-outline"
-                              type="button"
-                              disabled={busy || isPunching || !runningRow}
-                              onClick={() => handleQuickTrainerLogout(trainer)}
-                              title={runningRow ? `Logged in at ${formatClockTime(runningRow.login_at)} — Click to mark Logout` : "No active login"}
-                            >
-                              <LogOut size={12} />
-                              <span>{isPunching && runningRow ? "Saving…" : "Logout"}</span>
-                            </button>
+                            <TrainerSessionToggleButton
+                              compact
+                              isLoggedIn={Boolean(runningRow)}
+                              isLoggedOutToday={loggedToday}
+                              isBusy={isPunching}
+                              disabled={busy}
+                              onLogin={() => handleQuickTrainerLogin(trainer)}
+                              onLogout={() => handleQuickTrainerLogout(trainer)}
+                              trainerLabel={trainer.full_name || trainer.email || "trainer"}
+                              loginTimeLabel={runningRow?.login_at ? formatClockTime(runningRow.login_at) : ""}
+                            />
                             <button
                               className="button compact"
                               type="button"

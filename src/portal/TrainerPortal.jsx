@@ -64,6 +64,7 @@ import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecor
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
+import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton.jsx";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { formatDurationSeconds } from "../lib/exportUtils.js";
 import {
@@ -2559,51 +2560,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </p>
             </div>
             {(activeTrainer?.id || !isAdminPreview) && (
-              <div className="heading-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={punchingSession || Boolean(activeTodaySession) || loggedInToday}
-                  onClick={handleMarkTrainerLogin}
-                  title={
-                    activeTodaySession
-                      ? "Already logged in — click Logout when done"
-                      : loggedInToday
-                      ? "One login per day only — next login opens tomorrow from 12:00 AM"
-                      : `Mark Login for ${activeTrainer?.full_name || "trainer"}`
-                  }
-                >
-                  {punchingSession && !activeTodaySession ? (
-                    <>
-                      <RefreshCw size={14} className="spin-icon" />
-                      <span>Logging in…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play size={14} />
-                      <span>Login</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="button danger"
-                  disabled={punchingSession || !activeTodaySession}
-                  onClick={handleMarkTrainerLogout}
-                  title={activeTodaySession ? `Logged in at ${formatClockTime(activeTodaySession.login_at)} — Click to mark Logout` : "No active login running"}
-                >
-                  {punchingSession && activeTodaySession ? (
-                    <>
-                      <RefreshCw size={14} className="spin-icon" />
-                      <span>Logging out…</span>
-                    </>
-                  ) : (
-                    <>
-                      <LogOut size={14} />
-                      <span>Logout</span>
-                    </>
-                  )}
-                </button>
+              <div className="heading-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                <TrainerSessionToggleButton
+                  isLoggedIn={Boolean(activeTodaySession)}
+                  isLoggedOutToday={loggedInToday}
+                  isBusy={punchingSession}
+                  onLogin={handleMarkTrainerLogin}
+                  onLogout={handleMarkTrainerLogout}
+                  trainerLabel={activeTrainer?.full_name || "trainer"}
+                  loginTimeLabel={activeTodaySession?.login_at ? formatClockTime(activeTodaySession.login_at) : ""}
+                />
                 <button
                   type="button"
                   className="button"
@@ -7766,54 +7732,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     )}
                   </span>
                 </span>
-                <button
-                  className="button compact primary"
-                  type="button"
-                  disabled={punchingSession || Boolean(activeTodaySession) || loggedInToday}
-                  onClick={handleMarkTrainerLogin}
-                  title={
-                    activeTodaySession
-                      ? "Already logged in"
-                      : loggedInToday
-                      ? "One login per day only — next login opens tomorrow from 12:00 AM"
-                      : `Mark Login for ${activeTrainer?.full_name || "trainer"}`
-                  }
-                >
-                  {punchingSession && !activeTodaySession ? (
-                    <>
-                      <RefreshCw size={13} className="spin-icon" />
-                      <span>Logging in…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play size={13} />
-                      <span>Login</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  className="button compact danger-outline"
-                  type="button"
-                  disabled={punchingSession || !activeTodaySession}
-                  onClick={handleMarkTrainerLogout}
-                  title={
-                    activeTodaySession
-                      ? `Started at ${formatClockTime(activeTodaySession.login_at)} — Click to logout session`
-                      : "No active login running"
-                  }
-                >
-                  {punchingSession && activeTodaySession ? (
-                    <>
-                      <RefreshCw size={13} className="spin-icon" />
-                      <span>Logging out…</span>
-                    </>
-                  ) : (
-                    <>
-                      <LogOut size={13} />
-                      <span>Logout</span>
-                    </>
-                  )}
-                </button>
+                <TrainerSessionToggleButton
+                  compact
+                  isLoggedIn={Boolean(activeTodaySession)}
+                  isLoggedOutToday={loggedInToday}
+                  isBusy={punchingSession}
+                  onLogin={handleMarkTrainerLogin}
+                  onLogout={handleMarkTrainerLogout}
+                  trainerLabel={activeTrainer?.full_name || "trainer"}
+                  loginTimeLabel={activeTodaySession?.login_at ? formatClockTime(activeTodaySession.login_at) : ""}
+                />
               </>
             )}
 
