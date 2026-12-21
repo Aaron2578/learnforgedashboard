@@ -277,7 +277,7 @@ export default function TrainerProfileReviewsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "660px", maxHeight: "90vh", overflowY: "auto" }}>
+      <div className="modal w-full max-w-[660px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         {/* Header */}
         <div className="modal-heading" style={{ marginBottom: "16px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
@@ -585,7 +585,7 @@ export default function TrainerProfileReviewsModal({
               </div>
             </div>
 
-            <div className="form-grid-2" style={{ marginBottom: "10px" }}>
+            <div className="form-grid-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5" style={{ marginBottom: "10px" }}>
               <label className="form-field" style={{ margin: 0 }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "#312e81" }}>Student / Reviewer Name *</span>
                 <input
@@ -747,7 +747,7 @@ export default function TrainerProfileReviewsModal({
                           </div>
                         </div>
 
-                        <div className="form-grid-2">
+                        <div className="form-grid-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <label className="form-field" style={{ margin: 0 }}>
                             <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Name *</span>
                             <input

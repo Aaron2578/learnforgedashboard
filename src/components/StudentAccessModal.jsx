@@ -287,7 +287,7 @@ export default function StudentAccessModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal student-access-modal" role="dialog" aria-modal="true">
+      <div className="modal student-access-modal w-full max-w-[860px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         {/* Header */}
         <div className="modal-heading" style={{ marginBottom: "16px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0, flex: 1 }}>
@@ -350,7 +350,7 @@ export default function StudentAccessModal({
         )}
 
         {/* Quick Stats Summary: 3 Cards (Left, Center, Right) */}
-        <div className="modal-stats-grid">
+        <div className="modal-stats-grid grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="modal-stat-card">
             <span className="modal-stat-label">Enrolled Courses</span>
             <strong className="modal-stat-value">{studentCourses.length}</strong>

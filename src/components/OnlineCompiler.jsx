@@ -672,7 +672,7 @@ export default function OnlineCompiler({
           )}
 
           {/* Split IDE Grid */}
-          <div className="compiler-split-grid">
+          <div className="compiler-split-grid grid grid-cols-1 lg:grid-cols-[1.15fr_0.95fr]">
             {/* Left: Editor Pane */}
             <div className="compiler-editor-pane">
               <div className="compiler-pane-header">

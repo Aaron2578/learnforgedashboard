@@ -71,7 +71,7 @@ export default function ScoreCardPreviewModal({ summary, onClose, onToast }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal scorecard-modal-content" role="dialog" aria-modal="true" style={{ maxWidth: "860px", width: "100%", padding: "0" }}>
+      <div className="modal scorecard-modal-content w-full max-w-[860px] max-h-[92dvh] overflow-y-auto p-0" role="dialog" aria-modal="true">
         {/* Modal Top Control Bar */}
         <div className="scorecard-modal-bar">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>

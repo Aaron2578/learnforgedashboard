@@ -87,10 +87,10 @@ function AuthScreen() {
   }
 
   return (
-    <main className="auth-split-page">
-      <div className="auth-split-card">
+    <main className="auth-split-page min-h-screen flex items-center justify-center p-3 sm:p-6 lg:p-8">
+      <div className="auth-split-card w-full max-w-[1080px] grid grid-cols-1 lg:grid-cols-[1.08fr_1fr]">
         {/* Left Column: Login Places */}
-        <section className="auth-split-form-col">
+        <section className="auth-split-form-col p-5 sm:p-8 lg:p-10">
           <div className="auth-logo">
             <span className="brand-mark"><GraduationCap size={22} /></span>
             <span><strong>LearnForge</strong><small>Learning together</small></span>
@@ -306,7 +306,7 @@ export default function AuthGate() {
   }
   if (!session) return <AuthScreen />;
   if (profileError || !profile) {
-    return <main className="auth-page"><section className="auth-card"><div className="eyebrow">Account setup</div><h1>We couldn’t load your campus profile</h1><p className="form-error" role="alert">{profileError || "Your profile is missing. Apply the Supabase database migration and sign in again."}</p><button className="button" onClick={() => supabase.auth.signOut()}>Sign out</button></section></main>;
+    return <main className="auth-page p-4 sm:p-6"><section className="auth-card w-full max-w-[500px] p-6 sm:p-8"><div className="eyebrow">Account setup</div><h1>We couldn’t load your campus profile</h1><p className="form-error" role="alert">{profileError || "Your profile is missing. Apply the Supabase database migration and sign in again."}</p><button className="button" onClick={() => supabase.auth.signOut()}>Sign out</button></section></main>;
   }
 
   async function signOut() {
@@ -317,8 +317,8 @@ export default function AuthGate() {
   if (profile.role === "student") {
     if (!profile.is_approved) {
       return (
-        <main className="auth-page">
-          <section className="auth-card">
+        <main className="auth-page p-4 sm:p-6">
+          <section className="auth-card w-full max-w-[520px] p-6 sm:p-8">
             <div className="auth-logo">
               <span className="brand-mark"><GraduationCap size={22} /></span>
               <span><strong>LearnForge</strong><small>Student portal</small></span>
@@ -348,8 +348,8 @@ export default function AuthGate() {
   if (profile.role === "trainer") {
     if (!profile.is_approved) {
       return (
-        <main className="auth-page">
-          <section className="auth-card">
+        <main className="auth-page p-4 sm:p-6">
+          <section className="auth-card w-full max-w-[520px] p-6 sm:p-8">
             <div className="auth-logo">
               <span className="brand-mark"><GraduationCap size={22} /></span>
               <span><strong>LearnForge</strong><small>Trainer portal</small></span>

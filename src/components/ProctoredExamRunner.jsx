@@ -581,7 +581,7 @@ export default function ProctoredExamRunner({
           {assessment?.description && <p className="proctor-subtitle">{assessment.description}</p>}
         </div>
 
-        <div className="proctor-precheck-grid">
+        <div className="proctor-precheck-grid grid grid-cols-1 lg:grid-cols-[1.2fr_0.9fr] gap-4">
           {/* Left: Candidate Details & Active Rules */}
           <div className="proctor-precheck-col">
             <div className="proctor-rules-box">
@@ -807,7 +807,7 @@ export default function ProctoredExamRunner({
         )}
 
         {/* Quiz Question Workspace + Right Palette */}
-        <div className="proctor-exam-grid">
+        <div className="proctor-exam-grid grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_275px] gap-4">
           {/* Active Question Panel */}
           <article className="card proctor-question-card">
             <div className="proctor-q-header">

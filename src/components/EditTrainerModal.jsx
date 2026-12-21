@@ -46,7 +46,7 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "540px" }}>
+      <div className="modal w-full max-w-[540px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         <div className="modal-heading">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span

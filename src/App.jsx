@@ -138,13 +138,13 @@ function Badge({ children, tone = "blue" }) {
 
 function PageHeading({ eyebrow, title, description, action }) {
   return (
-    <div className="page-heading">
-      <div>
+    <div className="page-heading flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+      <div className="min-w-0">
         <div className="eyebrow">{eyebrow}</div>
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>
-      {action && <div className="heading-actions">{action}</div>}
+      {action && <div className="heading-actions flex flex-wrap gap-2 w-full md:w-auto">{action}</div>}
     </div>
   );
 }
@@ -152,7 +152,7 @@ function PageHeading({ eyebrow, title, description, action }) {
 function StudentTable({ students, onStatusChange, searchable = true }) {
   const tones = { Present: "green", Late: "amber", Absent: "rose" };
   return (
-    <div className="table-scroll">
+    <div className="table-scroll w-full overflow-x-auto">
       <table>
         <thead><tr><th>STUDENT</th><th>PROGRAM</th><th>COURSE</th><th>CHECK-IN</th><th>STATUS</th></tr></thead>
         <tbody>
@@ -596,7 +596,7 @@ function App({ user, profile, supabase, onSignOut }) {
     const absentCount = data.students.filter((student) => student.status === "Absent").length;
     return <>
       <PageHeading eyebrow="Academic operations" title="Attendance" description="Review and update today’s student check-ins." action={headingAction()} />
-      <div className="attendance-summary">
+      <div className="attendance-summary grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="card summary-card"><span>Present</span><strong>{presentCount}</strong><i className="summary-indicator green" /></div>
         <div className="card summary-card"><span>Late</span><strong>{lateCount}</strong><i className="summary-indicator amber" /></div>
         <div className="card summary-card"><span>Absent</span><strong>{absentCount}</strong><i className="summary-indicator rose" /></div>
@@ -611,7 +611,7 @@ function App({ user, profile, supabase, onSignOut }) {
   function renderCourses() {
     return <>
       <PageHeading eyebrow="Academic programs" title="Courses" description={`${filteredCourses.length} courses shown · Manage course schedules and enrollment.`} action={headingAction()} />
-      {filteredCourses.length ? <section className="course-grid">{filteredCourses.map((course) => <article className="card course-card" key={course.id}>
+      {filteredCourses.length ? <section className="course-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">{filteredCourses.map((course) => <article className="card course-card" key={course.id}>
         <div className="course-card-top"><span className="course-symbol"><BookOpen size={17} /></span><span className="course-code">{course.code}</span></div>
         <h2>{course.name}</h2><p className="course-department">{course.department}</p>
         <div className="course-meta"><span><GraduationCap size={14} />{course.instructor}</span><span><Users size={14} />{course.students} students</span><span><Clock3 size={14} />{course.schedule}</span></div>

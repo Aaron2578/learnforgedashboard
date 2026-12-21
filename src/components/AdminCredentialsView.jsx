@@ -532,16 +532,16 @@ export default function AdminCredentialsView({
 
   return (
     <div className="admin-credentials-root">
-      <div className="page-heading">
-        <div>
+      <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="min-w-0">
           <div className="eyebrow">Admin Security Vault</div>
           <h1>Credentials</h1>
           <p>
             Manage Student and Trainer IDs, names, and login passwords in one place. Restricted strictly to Administrators.
           </p>
         </div>
-        <div className="heading-actions">
-          <div className="cal-view-switcher" role="group" aria-label="Credential directory type">
+        <div className="heading-actions flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="cal-view-switcher flex flex-wrap sm:flex-nowrap w-full sm:w-auto" role="group" aria-label="Credential directory type">
             <button
               type="button"
               className={`cal-view-btn ${targetRole === "student" ? "active" : ""}`}
@@ -593,7 +593,7 @@ export default function AdminCredentialsView({
         </div>
       )}
 
-      <div className="admin-mini-stats-row">
+      <div className="admin-mini-stats-row grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="card admin-mini-stat">
           <span>Total {roleLabelPlural}</span>
           <strong>{accounts.length}</strong>
@@ -615,8 +615,8 @@ export default function AdminCredentialsView({
       </div>
 
       <section className="card data-panel full-panel">
-        <div className="admin-filter-bar">
-          <label className="admin-filter-search">
+        <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
+          <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[220px]">
             <Search size={15} />
             <input
               type="search"

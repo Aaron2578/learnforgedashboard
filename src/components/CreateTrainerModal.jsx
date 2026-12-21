@@ -116,7 +116,7 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "560px" }}>
+      <div className="modal w-full max-w-[560px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         <div className="modal-heading">
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <span

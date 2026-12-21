@@ -351,9 +351,9 @@ export default function SecureDocumentViewer({
       aria-label={`Secure document viewer: ${title}`}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="secure-viewer-container">
+      <div className="secure-viewer-container w-full h-full sm:h-[94dvh] max-w-[1280px]">
         {/* Top Action Bar */}
-        <header className="secure-viewer-header">
+        <header className="secure-viewer-header flex flex-wrap items-center justify-between gap-2.5 p-3 sm:px-5">
           <div className="secure-viewer-header-info">
             <span className="secure-shield-badge" title="Protected viewing active">
               <Shield size={16} />
@@ -365,7 +365,7 @@ export default function SecureDocumentViewer({
             </div>
           </div>
 
-          <div className="secure-viewer-actions">
+          <div className="secure-viewer-actions flex flex-wrap items-center gap-2">
             {/* Download Status & Buttons */}
             {canDownload ? (
               <button

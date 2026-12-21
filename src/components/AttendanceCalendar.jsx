@@ -290,7 +290,7 @@ export default function AttendanceCalendar({
         </div>
 
         {/* Filters */}
-        <div className="cal-filter-group">
+        <div className="cal-filter-group flex flex-wrap items-center gap-2 w-full lg:w-auto">
           {isAdmin && activeStudents.length > 0 && (
             <div className="cal-select-wrap">
               <Users size={13} className="select-icon" />

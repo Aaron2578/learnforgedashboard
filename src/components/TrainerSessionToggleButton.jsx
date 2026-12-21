@@ -52,7 +52,7 @@ export default function TrainerSessionToggleButton({
       type="button"
       role="switch"
       aria-checked={Boolean(isLoggedIn)}
-      className={`trainer-session-toggle ${isLoggedIn ? "is-on" : isLockedDone ? "is-done" : "is-off"} ${compact ? "compact" : ""}`}
+      className={`trainer-session-toggle whitespace-nowrap shrink-0 ${isLoggedIn ? "is-on" : isLockedDone ? "is-done" : "is-off"} ${compact ? "compact" : ""}`}
       disabled={isDisabled}
       onClick={handleClick}
       title={tooltip}

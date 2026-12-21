@@ -131,7 +131,7 @@ export default function EditStudentModal({ student, trainers = [], onClose, onSa
 
           <div className="form-field" style={{ marginTop: "14px" }}>
             <span>Batch Schedule (Attendance Days) *</span>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px", marginTop: "4px" }}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
               {[
                 { id: "weekday", label: "Weekday Batch", sub: "Classes & Attendance: Mon – Sat" },
                 { id: "weekend", label: "Weekend Batch", sub: "Classes & Attendance: Sat & Sun" },

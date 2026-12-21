@@ -47,16 +47,7 @@ export default class ErrorBoundary extends React.Component {
       return (
         <div
           role="alert"
-          style={{
-            padding: "24px",
-            margin: "16px auto",
-            maxWidth: "700px",
-            background: "#ffffff",
-            borderRadius: "12px",
-            border: "1px solid #fecaca",
-            boxShadow: "0 4px 12px rgba(239, 68, 68, 0.08)",
-            textAlign: "center",
-          }}
+          className="w-full max-w-[700px] mx-auto my-4 p-4 sm:p-6 text-center bg-white rounded-xl border border-red-200 shadow-sm"
         >
           <div
             style={{

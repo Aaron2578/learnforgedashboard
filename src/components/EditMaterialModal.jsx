@@ -50,7 +50,7 @@ export default function EditMaterialModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal edit-course-modal" role="dialog" aria-modal="true">
+      <div className="modal edit-course-modal w-full max-w-[560px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         <div className="modal-heading">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px" }}>

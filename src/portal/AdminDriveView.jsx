@@ -976,13 +976,14 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           </div>
 
           {/* Subject Code Filter Bar */}
-          <div className="course-session-tabs" style={{ marginBottom: "20px" }}>
+          <div className="course-session-tabs flex flex-wrap items-center gap-2 mb-5">
             <button
               type="button"
               className={`course-session-tab ${selectedSubjectFilter === "all" ? "active" : ""}`}
               onClick={() => setSelectedSubjectFilter("all")}
             >
-              All Subject Codes ({filteredMaterials.length})
+              <span>All Subject Codes</span>
+              <span className="course-session-pill">{filteredMaterials.length}</span>
             </button>
             {courses.map((course) => {
               const count = materials.filter((m) => m.course_id === course.id).length;
@@ -994,7 +995,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                   onClick={() => setSelectedSubjectFilter(course.id)}
                 >
                   <span style={{ fontWeight: 700 }}>{course.code}</span>
-                  <span className="course-session-pill" style={{ marginLeft: "6px" }}>{count}</span>
+                  <span className="course-session-pill">{count}</span>
                 </button>
               );
             })}
@@ -1005,7 +1006,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                 onClick={() => setSelectedSubjectFilter("campus")}
               >
                 <span>Campus-wide</span>
-                <span className="course-session-pill" style={{ marginLeft: "6px" }}>
+                <span className="course-session-pill">
                   {materials.filter((m) => !m.course_id).length}
                 </span>
               </button>
@@ -1013,9 +1014,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           </div>
 
           {/* File Type / Category Filter Bar */}
-          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "18px", alignItems: "center" }}>
-            <span style={{ fontSize: "12px", fontWeight: 650, color: "var(--muted)", marginRight: "4px" }}>
-              <Filter size={13} style={{ display: "inline", verticalAlign: "middle", marginRight: "4px" }} />
+          <div className="flex flex-wrap items-center gap-2 mb-5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 mr-1 whitespace-nowrap">
+              <Filter size={13} />
               File Type:
             </span>
             {["all", "Class Notes", "Materials", "Practice Data Sets", "Projects", "Task", "Syllabus", "Study Guide", "Other"].map((cat) => {
@@ -1026,11 +1027,12 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                 <button
                   key={cat}
                   type="button"
+                  className="whitespace-nowrap"
                   onClick={() => setSelectedCategoryFilter(cat)}
                   style={{
                     fontSize: "11.5px",
                     fontWeight: selectedCategoryFilter === cat ? 700 : 500,
-                    padding: "3px 10px",
+                    padding: "4px 11px",
                     borderRadius: "20px",
                     border: selectedCategoryFilter === cat ? "1px solid #4f46e5" : "1px solid var(--line)",
                     background: selectedCategoryFilter === cat ? "#eef2ff" : "#ffffff",
@@ -1046,16 +1048,15 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           </div>
 
           {displayedCourseGroups.length ? (
-            <div className="subject-materials-container" style={{ display: "grid", gap: "24px" }}>
+            <div className="subject-materials-container grid gap-6">
               {displayedCourseGroups.map(({ course, items, enrolledCount }) => (
                 <div
                   key={course?.id || "campus"}
-                  className="subject-code-group"
+                  className="subject-code-group p-4 sm:p-5"
                   style={{
                     background: "#ffffff",
                     border: "1px solid var(--line)",
                     borderRadius: "12px",
-                    padding: "20px",
                     boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
                   }}
                 >
@@ -1501,7 +1502,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
           {filteredStudentUploads.length ? (
             <>
-              <div className="requests-table-container admin-desktop-table">
+              <div className="requests-table-container admin-desktop-table w-full overflow-x-auto">
               <table className="requests-table">
                 <thead>
                   <tr>
@@ -1737,7 +1738,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
           {filteredRequests.length ? (
             <>
-              <div className="requests-table-container admin-desktop-table">
+              <div className="requests-table-container admin-desktop-table w-full overflow-x-auto">
               <table className="requests-table">
                 <thead>
                   <tr>

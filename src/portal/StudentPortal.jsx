@@ -2198,7 +2198,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
 
             {myUploads.length > 0 ? (
-              <div className="materials-grid">
+              <div className="materials-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {myUploads.map((sub) => {
                   const assignment = assignments.find((a) => a.id === sub.assignment_id);
                   const course = coursesById[assignment?.course_id];
@@ -2269,7 +2269,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           </div>
         ) : (
           <div>
-        <div className="materials-grid">
+        <div className="materials-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((item) => {
             const course = coursesById[item.course_id];
             const effectiveMaterialId = item.isFromNotes ? item.realMaterialId : item.id;
@@ -2587,7 +2587,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               </div>
             </div>
             {itCourses.length > 0 ? (
-              <section className="courses-grid student-courses">
+              <section className="courses-grid student-courses grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {itCourses.map(renderSingleCourseCard)}
               </section>
             ) : (
@@ -2608,7 +2608,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               </div>
             </div>
             {sapCourses.length > 0 ? (
-              <section className="courses-grid student-courses">
+              <section className="courses-grid student-courses grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {sapCourses.map(renderSingleCourseCard)}
               </section>
             ) : (
@@ -2634,7 +2634,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               )}
             </div>
             {internCourses.length > 0 ? (
-              <section className="courses-grid student-courses">
+              <section className="courses-grid student-courses grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {internCourses.map(renderSingleCourseCard)}
               </section>
             ) : (
@@ -2654,7 +2654,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 <span className="course-session-pill">{otherCourses.length} Courses</span>
               </div>
             </div>
-            <section className="courses-grid student-courses">
+            <section className="courses-grid student-courses grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {otherCourses.map(renderSingleCourseCard)}
             </section>
           </div>
@@ -3372,7 +3372,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
     return (
       <div className="student-attendance-view">
-        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top">
               <span>Overall Attendance</span>
@@ -3463,7 +3463,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   function renderMessages() {
     const selectedMessages = messages.filter((message) => message.conversation_id === selectedConversation);
-    return <div className="card student-inbox">
+    return <div className="card student-inbox grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="thread-list"><div className="thread-list-heading"><strong>Your conversations</strong><button className="icon-button" aria-label="New message" type="button" onClick={() => { setSelectedConversation(""); setMessageDraft(""); }}><Plus size={15} /></button></div>
         {filteredConversations.map((conversation) => {
           const lastMessage = messages.filter((message) => message.conversation_id === conversation.id).at(-1);
@@ -3624,7 +3624,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         </div>
       )}
 
-      <section className="metrics student-metrics">
+      <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Assignments")}>
           <div className="metric-top"><span>Assignments Due</span><span className="metric-icon blue"><BookOpen size={17} /></span></div>
           <div className="metric-value">{upcomingAssignments}</div>
@@ -3649,7 +3649,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           <div className="metric-foot">{studentOnlyTasks.length} tasks{pendingTasksCount > 0 ? ` (${pendingTasksCount} pending)` : ""}</div>
         </article>
       </section>
-      <section className="student-overview-grid">
+      <section className="student-overview-grid grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
         <article className="card panel"><div className="panel-heading"><div><h2>Next assignments</h2><p>Keep an eye on upcoming deadlines</p></div><button className="text-link" onClick={() => navigate("Assignments")}>All assignments <ArrowRight size={13} /></button></div>
           {allowedAssignments.slice(0, 3).map((assignment) => <div className="overview-work-item" key={assignment.id}><span className="portal-item-icon assignment"><BookOpen size={15} /></span><span><strong>{assignment.title}</strong><small>Due {dateLabel(assignment.due_at)}</small></span><span className={`portal-status ${submissionByAssignment.has(assignment.id) ? "submitted" : isPast(assignment.due_at) ? "overdue" : "pending"}`}>{submissionByAssignment.has(assignment.id) ? "Submitted" : isPast(assignment.due_at) ? "Past due" : "To do"}</span></div>)}
           {!allowedAssignments.length && <div className="portal-empty compact"><BookOpen size={18} /><span>No assignments are published yet.</span></div>}
@@ -3739,7 +3739,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
             {tRevs.length > 0 && (
               <>
-                <div className="student-reviews-grid" style={{ marginTop: "10px" }}>
+                <div className="student-reviews-grid grid grid-cols-1 md:grid-cols-2 gap-3" style={{ marginTop: "10px" }}>
                   {(showAllOverviewReviews ? tRevs : tRevs.slice(0, 6)).map((rev) => {
                     const meta = formatReviewerMeta(rev);
                     const revDate = getReviewTimestamp(rev);
@@ -4220,7 +4220,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       Open in Modal
                     </button>
                   </div>
-                  <div className="student-reviews-grid">
+                  <div className="student-reviews-grid grid grid-cols-1 md:grid-cols-2 gap-3">
                     {tReviews.map((rev) => {
                       const meta = formatReviewerMeta(rev);
                       const revDate = getReviewTimestamp(rev);
@@ -4287,7 +4287,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
     return (
       <div className="student-internships-view">
-        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top"><span>Enrolled Internships</span><span className="metric-icon blue"><Briefcase size={17} /></span></div>
             <div className="metric-value">{enrolledInternCourses.length}</div>
@@ -4311,7 +4311,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         </section>
 
         {/* Internship Cards */}
-        <section className="courses-grid student-courses" style={{ marginBottom: "22px" }}>
+        <section className="courses-grid student-courses grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" style={{ marginBottom: "22px" }}>
           {enrolledInternCourses.map((course) => {
             const matchedTrainer =
               trainersList.find(
@@ -4395,7 +4395,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         </section>
 
         {/* Internship Projects / Assignments & Tasks */}
-        <section className="student-overview-grid">
+        <section className="student-overview-grid grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
           <article className="card panel">
             <div className="panel-heading">
               <div>

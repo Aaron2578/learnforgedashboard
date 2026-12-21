@@ -2869,7 +2869,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </section>
 
         {/* Metric Cards - Role Specific Summary */}
-        <section className="metrics student-metrics" style={{ marginBottom: "24px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4" style={{ marginBottom: "24px" }}>
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Attendance")}>
             <div className="metric-top">
               <span>Class Attendance</span>
@@ -4679,7 +4679,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Metric Summary */}
-        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top">
               <span>Active Assignments</span>
@@ -4741,7 +4741,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Assignments Grid */}
-        <div className="trainer-responsive-grid-wide">
+        <div className="trainer-responsive-grid-wide grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredAssignments.map((assignment) => {
             const course = coursesById[assignment.course_id];
             const subs = assignmentSubmissions.filter((s) => s.assignment_id === assignment.id);
@@ -4985,7 +4985,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Summary Metrics */}
-        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top">
               <span>Assigned Students</span>
@@ -5486,7 +5486,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         )}
 
         {/* Syllabi List */}
-        <div className="trainer-responsive-grid-wide trainer-syllabus-grid">
+        <div className="trainer-responsive-grid-wide trainer-syllabus-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredSyllabi.map((item) => {
             const course = coursesById[item.course_id];
             const hasFile = Boolean(item.file_path || item.file_name);
@@ -6086,7 +6086,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             {/* Grid */}
-            <div className="trainer-responsive-grid">
+            <div className="trainer-responsive-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredMaterials.map((mat) => {
                 const course = coursesById[mat.course_id];
                 const isDrive = !!mat.drive_url;
@@ -6404,7 +6404,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Metric Summary */}
-        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top">
               <span>Available Tests</span>
@@ -6434,7 +6434,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </section>
 
         {/* Tests Grid */}
-        <div className="trainer-responsive-grid-wide">
+        <div className="trainer-responsive-grid-wide grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredTests.map((test) => {
             const course = coursesById[test.course_id];
             const testRecipients = assessmentRecipients.filter((r) => r.assessment_id === test.id);
@@ -6660,7 +6660,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
 
         {/* Split Inbox Layout */}
-        <div className="card admin-inbox trainer-inbox">
+        <div className="card admin-inbox trainer-inbox grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
           {/* Threads Column */}
           <aside className="thread-list">
             <div className="thread-list-heading" style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
@@ -7256,7 +7256,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         {group.title} ({group.items.length})
                       </span>
                     </div>
-                    <div className="trainer-students-card-grid">
+                    <div className="trainer-students-card-grid grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                       {group.items.map(renderDirectoryStudentCard)}
                     </div>
                   </div>
@@ -7516,7 +7516,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
         </div>
 
-        <section className="metrics student-metrics" style={{ marginBottom: "20px" }}>
+        <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
           <article className="card metric-card">
             <div className="metric-top"><span>My Internships</span><span className="metric-icon blue"><Briefcase size={17} /></span></div>
             <div className="metric-value">{myTrainerInternships.length}</div>
@@ -7558,7 +7558,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           {filteredInternTracks.length > 0 ? (
-            <div className="trainer-responsive-grid">
+            <div className="trainer-responsive-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredInternTracks.map((course) => {
                 const enrolledCount = enrollments.filter((e) => e.course_id === course.id).length;
                 const cAssigns = internAssigns.filter((a) => a.course_id === course.id);
@@ -7650,7 +7650,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           {filteredInternStudents.length > 0 ? (
-            <div className="trainer-responsive-grid">
+            <div className="trainer-responsive-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredInternStudents.map((intern) => {
                 const internEnrollments = enrollments.filter(
                   (e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id)

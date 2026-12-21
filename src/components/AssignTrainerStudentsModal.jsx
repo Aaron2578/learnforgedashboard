@@ -68,7 +68,7 @@ export default function AssignTrainerStudentsModal({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "640px", maxHeight: "90vh", display: "flex", flexDirection: "column" }}>
+      <div className="modal w-full max-w-[640px] max-h-[90dvh] flex flex-col p-4 sm:p-6" role="dialog" aria-modal="true">
         <div className="modal-heading">
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <span

@@ -491,16 +491,16 @@ export default function AdminCalendarView({
 
   return (
     <div className="admin-calendar-root">
-      <div className="page-heading">
-        <div>
+      <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="min-w-0">
           <div className="eyebrow">Academic Schedule</div>
           <h1>Calendar</h1>
           <p>
             Month, Week, and Agenda planning with color-coded categories, trainer assignments, and batch filters.
           </p>
         </div>
-        <div className="heading-actions">
-          <div className="cal-view-switcher" role="group" aria-label="Calendar view mode">
+        <div className="heading-actions flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="cal-view-switcher flex flex-wrap sm:flex-nowrap w-full sm:w-auto" role="group" aria-label="Calendar view mode">
             <button
               type="button"
               className={`cal-view-btn ${viewMode === "month" ? "active" : ""}`}
@@ -531,8 +531,8 @@ export default function AdminCalendarView({
 
       {/* Filters & Category Legend */}
       <section className="card cal-controls-card">
-        <div className="cal-filter-row">
-          <label className="admin-filter-search">
+        <div className="cal-filter-row grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:flex xl:flex-wrap xl:items-center gap-2.5">
+          <label className="admin-filter-search w-full sm:col-span-2 lg:col-span-1 xl:flex-1 xl:min-w-[220px]">
             <Search size={15} />
             <input
               type="search"
@@ -732,7 +732,7 @@ export default function AdminCalendarView({
             </div>
           </div>
         ) : viewMode === "week" ? (
-          <div className="cal-week-grid">
+          <div className="cal-week-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-3">
             {weekDays.map((day) => {
               const dayEvents = eventsByDate[day.iso] || [];
               const isToday = day.iso === todayIso;
@@ -921,7 +921,7 @@ export default function AdminCalendarView({
                 />
               </label>
 
-              <div className="cal-modal-grid">
+              <div className="cal-modal-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="form-field">
                   <span>Category *</span>
                   <select

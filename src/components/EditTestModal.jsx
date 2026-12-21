@@ -134,7 +134,7 @@ export default function EditTestModal({
       }}
     >
       <div
-        className="modal edit-course-modal"
+        className="modal edit-course-modal w-full max-w-[680px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6"
         style={{ maxWidth: testType === "built_in" ? "840px" : "600px" }}
         role="dialog"
         aria-modal="true"

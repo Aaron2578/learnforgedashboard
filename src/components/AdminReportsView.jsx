@@ -683,7 +683,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
       )}
 
       {/* Summary KPI strip */}
-      <div className="admin-mini-stats-row">
+      <div className="admin-mini-stats-row grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="card admin-mini-stat">
           <span>Logged Trainer Sessions</span>
           <strong>{sessions.length}</strong>
@@ -705,7 +705,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
       {/* (a) Trainer Login/Logout & Session Duration Table */}
       {showSessions && (
         <section className="card data-panel full-panel report-section-card">
-          <div className="panel-heading report-panel-header">
+          <div className="panel-heading report-panel-header flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2>(a) Trainer Daily Attendance, Sessions &amp; Leave Logs</h2>
               <p>Tracks everyday trainer login/logout timestamps, duration, Week Off, Sick Leave, Casual Leave, and Half Day logs.</p>
@@ -747,8 +747,8 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
             <span className="badge amber">Half Day / Permission: {filteredSessions.filter((r) => r.statusKey === "half_day" || r.statusKey === "permission").length}</span>
           </div>
 
-          <div className="admin-filter-bar">
-            <label className="admin-filter-search">
+          <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
+            <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[200px]">
               <Search size={15} />
               <input
                 type="search"
@@ -898,7 +898,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
       {/* (b) Student Attendance Logs Table */}
       {showAttendance && (
         <section className="card data-panel full-panel report-section-card">
-          <div className="panel-heading report-panel-header">
+          <div className="panel-heading report-panel-header flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2>(b) Student Attendance Logs</h2>
               <p>Daily student attendance status across courses and batches ({filteredAttendance.length} records).</p>
@@ -919,8 +919,8 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
             <span className="badge amber">Half Day / Permission: {filteredSessions.filter((r) => r.statusKey === "half_day" || r.statusKey === "permission").length}</span>
           </div>
 
-          <div className="admin-filter-bar">
-            <label className="admin-filter-search">
+          <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
+            <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[200px]">
               <Search size={15} />
               <input
                 type="search"
@@ -1062,7 +1062,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
       {/* (c) Batch Progress Table */}
       {showProgress && (
         <section className="card data-panel full-panel report-section-card">
-          <div className="panel-heading report-panel-header">
+          <div className="panel-heading report-panel-header flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <h2>(c) Batch &amp; Course Progress</h2>
               <p>Enrollment totals, class completion progress, attendance averages, and assignment velocity.</p>
@@ -1083,8 +1083,8 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
             <span className="badge amber">Half Day / Permission: {filteredSessions.filter((r) => r.statusKey === "half_day" || r.statusKey === "permission").length}</span>
           </div>
 
-          <div className="admin-filter-bar">
-            <label className="admin-filter-search">
+          <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
+            <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[200px]">
               <Search size={15} />
               <input
                 type="search"

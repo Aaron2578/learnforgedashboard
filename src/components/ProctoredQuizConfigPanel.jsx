@@ -119,9 +119,9 @@ export default function ProctoredQuizConfigPanel({
   }
 
   return (
-    <div className={`proctor-config-wrap ${compact ? "compact" : ""}`}>
+    <div className={`proctor-config-wrap w-full ${compact ? "compact" : ""}`}>
       {/* 1. JSON Question Uploader Section */}
-      <section className="proctor-config-section">
+      <section className="proctor-config-section p-3 sm:p-4">
         <div className="proctor-section-head">
           <div>
             <h4>

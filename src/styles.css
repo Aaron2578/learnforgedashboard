@@ -483,7 +483,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Main Content Area */
 .main-content {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
   min-height: 100vh;
   margin-left: 260px;
   display: flex;
@@ -718,9 +720,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Page Content */
 .content {
-  width: min(1440px, 100%);
+  width: min(1720px, 100%);
+  min-width: 0;
   margin: 0 auto;
-  padding: 32px 36px 48px;
+  padding: clamp(16px, 2.2vw, 32px) clamp(12px, 2.4vw, 36px) 48px;
 }
 
 .page-heading {
@@ -1749,12 +1752,30 @@ td {
 }
 
 .modal {
-  width: min(480px, 100%);
+  width: 100%;
+  max-width: 480px;
+  max-height: min(92vh, 92dvh);
+  overflow-y: auto;
   padding: 28px;
   border-radius: var(--radius-lg);
   background: #ffffff;
   box-shadow: var(--shadow-lg);
   border: 1px solid var(--line);
+}
+
+@media (max-width: 640px) {
+  .modal {
+    padding: 18px 14px;
+    border-radius: 14px;
+  }
+
+  .modal-heading {
+    margin-bottom: 16px;
+  }
+
+  .modal-heading h2 {
+    font-size: 16.5px;
+  }
 }
 
 .modal-heading {
@@ -3719,8 +3740,9 @@ td {
 .trainer-global-search-dropdown {
   position: absolute;
   top: calc(100% + 8px);
-  left: 0;
-  width: min(460px, 92vw);
+  right: 0;
+  left: auto;
+  width: min(460px, calc(100vw - 24px));
   max-height: 430px;
   display: flex;
   flex-direction: column;
@@ -4207,7 +4229,7 @@ td {
 /* Materials Grid & Cards */
 .materials-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 18px;
 }
 
@@ -4949,16 +4971,32 @@ td {
 
 @media (max-width: 520px) {
   .topbar {
-    padding: 0 12px;
+    min-height: 56px;
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .topbar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .top-actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: 6px;
   }
 
   .breadcrumb {
     font-size: 12px;
+    max-width: 44vw;
   }
 
   .search-box {
-    width: 110px;
-    padding: 0 6px;
+    width: clamp(92px, 32vw, 150px);
+    padding: 0 8px;
   }
 
   .search-box input {
@@ -5844,18 +5882,28 @@ td {
 
 .course-session-tabs {
   display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-bottom: 14px;
 }
 
 .course-session-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
   padding: 6px 14px;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--line, #cbd5e1);
   background: #ffffff;
   font-size: 13px;
   font-weight: 600;
   color: var(--muted, #64748b);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -5863,12 +5911,19 @@ td {
 .course-session-tab:hover {
   background: var(--surface-subtle, #f8fafc);
   color: var(--text, #0f172a);
+  border-color: #cbd5e1;
 }
 
 .course-session-tab.active {
   background: #1e40af;
   color: #ffffff;
   border-color: #1e40af;
+  box-shadow: 0 2px 8px rgba(30, 64, 175, 0.22);
+}
+
+.course-session-tab.active .course-session-pill {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 /* Test Completion Card in Student Portal */
@@ -5975,7 +6030,7 @@ img, video, iframe {
   }
 
   .courses-grid {
-    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     gap: 14px;
   }
 }
@@ -13683,14 +13738,51 @@ body,
    GLOBAL MULTI-VIEWPORT POLISH (ADMIN, TRAINER & STUDENT PORTALS)
    ========================================================================== */
 
+@media (max-width: 640px) {
+  .trainer-global-search-dropdown {
+    position: fixed;
+    top: 62px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: 70vh;
+  }
+}
+
 .app-shell .card,
 .app-shell .panel,
+.app-shell .data-panel,
 .app-shell .portal-item,
 .app-shell .metric-card,
-.app-shell .summary-card {
+.app-shell .summary-card,
+.app-shell .cal-controls-card,
+.app-shell .cal-board-panel {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+}
+
+.app-shell .table-wrap,
+.app-shell .table-scroll,
+.app-shell .requests-table-container {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 1536px) {
+  .trainer-app .trainer-overview-view .student-metrics {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .student-app .student-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .student-app .student-attendance-view .student-metrics {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 860px) {
@@ -14868,6 +14960,30 @@ body,
   transition: width 0.25s ease;
 }
 
+@media (min-width: 1536px) {
+  .courses-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  }
+
+  .student-cards-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  }
+
+  .trainer-overview-students-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  }
+
+  .cal-week-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1280px) {
+  .cal-week-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1024px) {
   .admin-mini-stats-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -14883,6 +14999,14 @@ body,
   .cal-modal-grid,
   .cal-week-grid {
     grid-template-columns: 1fr;
+  }
+
+  .admin-filter-search,
+  .admin-filter-select,
+  .admin-filter-date {
+    width: 100%;
+    min-width: 0 !important;
+    max-width: none !important;
   }
 
   .cal-month-wrap {

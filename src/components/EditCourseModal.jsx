@@ -71,7 +71,7 @@ export default function EditCourseModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal edit-course-modal" role="dialog" aria-modal="true" aria-labelledby="edit-course-title">
+      <div className="modal edit-course-modal w-full max-w-[640px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true" aria-labelledby="edit-course-title">
         <div className="modal-heading">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px" }}>
@@ -95,7 +95,7 @@ export default function EditCourseModal({
         )}
 
         <form onSubmit={handleSubmit}>
-          <div className="form-grid-2">
+          <div className="form-grid-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="form-field">
               <span>Course Name *</span>
               <input
@@ -123,7 +123,7 @@ export default function EditCourseModal({
             </label>
           </div>
 
-          <div className="form-grid-2" style={{ marginTop: "12px" }}>
+          <div className="form-grid-2 grid grid-cols-1 sm:grid-cols-2 gap-3" style={{ marginTop: "12px" }}>
             <label className="form-field">
               <span>Department / Program Session (e.g. IT, SAP, Internship)</span>
               <input
@@ -267,7 +267,7 @@ export default function EditCourseModal({
             </div>
           )}
 
-          <div className="form-grid-2" style={{ marginTop: "12px" }}>
+          <div className="form-grid-2 grid grid-cols-1 sm:grid-cols-2 gap-3" style={{ marginTop: "12px" }}>
             <label className="form-field">
               <span>Room / Lab Venue / Mode</span>
               <input

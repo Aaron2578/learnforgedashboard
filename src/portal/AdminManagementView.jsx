@@ -2881,7 +2881,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       <div className="form-field" style={{ marginTop: "10px" }}>
         <span>Batch Schedule (Class &amp; Attendance Days) *</span>
         <input type="hidden" name="batch_type" value={inviteBatchType} />
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "8px", marginTop: "4px" }}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
           {[
             { id: "weekday", title: "Weekday Batch", sub: "Classes & Attendance: Monday – Saturday" },
             { id: "weekend", title: "Weekend Batch", sub: "Classes & Attendance: Saturday & Sunday" },
@@ -3465,7 +3465,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </small>
           </div>
 
-          <div className="form-grid-2" style={{ marginTop: "14px" }}>
+          <div className="form-grid-2 grid grid-cols-1 md:grid-cols-2 gap-3" style={{ marginTop: "14px" }}>
             <label className="form-field">
               <span>{isNotesView ? "Note Title *" : "Task Title *"}</span>
               <input
@@ -4245,7 +4245,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
           if (!filteredStudents.length) {
             return (
-              <section className="admin-work-list student-cards-grid">
+              <section className="admin-work-list student-cards-grid grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                 <div className="card portal-empty">
                   <Users size={22} />
                   <strong>{students.length ? "No students match this filter" : "No student accounts yet"}</strong>
@@ -4264,7 +4264,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       {group.title} ({group.items.length})
                     </span>
                   </div>
-                  <section className="admin-work-list student-cards-grid">
+                  <section className="admin-work-list student-cards-grid grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                     {group.items.map(renderAdminStudentCard)}
                   </section>
                 </div>
@@ -4274,7 +4274,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         })()}
       </section>
     </> : view === "Trainers" ? <>
-      <section className="student-admin-summary">
+      <section className="student-admin-summary grid grid-cols-1 sm:grid-cols-3 gap-3">
         <article className="card summary-card summary-card-total">
           <span>Total trainers</span>
           <strong>{trainers.length}</strong>
@@ -4933,7 +4933,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 <p>Complete feedback records collected for trainers including degree, designation, course, and dashboard consent.</p>
               </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "12px" }}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               {sortReviewsNewestFirst(trainerReviews).map((rev) => {
                 const meta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
@@ -5070,7 +5070,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       const totalUnlockedCount = students.filter((s) => isStudentReviewUnlocked(s)).length;
 
       return <>
-        <section className="student-admin-summary course-admin-summary">
+        <section className="student-admin-summary course-admin-summary grid grid-cols-2 lg:grid-cols-4 gap-3">
           <article className="card summary-card summary-card-total">
             <span>Total reviews</span>
             <strong>{trainerReviews.length}</strong>
@@ -5142,7 +5142,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
 
           {accessStudents.length > 0 ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 275px), 1fr))", gap: "10px", maxHeight: "320px", overflowY: "auto", paddingRight: "2px" }}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[320px] overflow-y-auto pr-0.5">
               {accessStudents.map((s) => {
                 const isOn = isStudentReviewUnlocked(s);
                 const sEnrs = enrollments.filter((e) => e.student_id === s.id);
@@ -5249,7 +5249,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </div>
 
           {filteredReviews.length > 0 ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "14px" }}>
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3.5">
               {filteredReviews.map((rev) => {
                 const meta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
@@ -5376,7 +5376,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         </section>
       </>;
     })() : view === "Courses" ? <>
-      <section className="student-admin-summary course-admin-summary">
+      <section className="student-admin-summary course-admin-summary grid grid-cols-2 lg:grid-cols-4 gap-3">
         <article className="card summary-card summary-card-courses">
           <span>Total courses</span>
           <strong>{courses.length}</strong>
@@ -5671,7 +5671,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </div>
 
             {enrolledInterns.length > 0 ? (
-              <section className="admin-work-list student-cards-grid">
+              <section className="admin-work-list student-cards-grid grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                 {enrolledInterns.map((intern) => {
                   const myInternEnrollments = internEnrollments.filter((e) => e.student_id === intern.id);
                   const internComp = getStudentCompletionSummary(myInternEnrollments);

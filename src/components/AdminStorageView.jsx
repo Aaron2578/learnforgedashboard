@@ -715,16 +715,16 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
 
   return (
     <div className="admin-storage-root">
-      <div className="page-heading">
-        <div>
+      <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="min-w-0">
           <div className="eyebrow">Database &amp; Media Storage Explorer</div>
           <h1>Storage</h1>
           <p>
             Inspect everything stored across all {dbTables.length} PostgreSQL tables and storage buckets, preview records, and delete unwanted data.
           </p>
         </div>
-        <div className="heading-actions">
-          <div className="cal-view-switcher" role="group" aria-label="Storage section view">
+        <div className="heading-actions flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="cal-view-switcher flex flex-wrap w-full sm:w-auto" role="group" aria-label="Storage section view">
             <button
               type="button"
               className={`cal-view-btn ${sectionTab === "tables" ? "active" : ""}`}
@@ -769,7 +769,7 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
       )}
 
       {/* Usage Metrics */}
-      <div className="admin-mini-stats-row">
+      <div className="admin-mini-stats-row grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="card admin-mini-stat">
           <span>Database Space Used</span>
           <strong>{storageStats ? `${storageStats.db_used_pretty} / ${storageStats.db_quota_pretty}` : "—"}</strong>
@@ -1009,10 +1009,10 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </div>
           </div>
 
-          <div className="admin-filter-bar">
+          <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
             <select
-              className="admin-filter-select"
-              style={{ minWidth: "240px", fontWeight: 700 }}
+              className="admin-filter-select w-full sm:w-auto lg:min-w-[240px]"
+              style={{ fontWeight: 700 }}
               value={selectedTable}
               onChange={(e) => setSelectedTable(e.target.value)}
               aria-label="Select database table to inspect"
@@ -1186,7 +1186,7 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </div>
           </div>
 
-          <div className="cal-view-switcher" style={{ marginBottom: "14px" }}>
+          <div className="cal-view-switcher flex flex-wrap w-full lg:w-auto mb-3.5" style={{ marginBottom: "14px" }}>
             <button
               type="button"
               className={`cal-view-btn ${fileCategory === "all" ? "active" : ""}`}
@@ -1224,8 +1224,8 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </button>
           </div>
 
-          <div className="admin-filter-bar">
-            <label className="admin-filter-search">
+          <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
+            <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[220px]">
               <Search size={15} />
               <input
                 type="search"

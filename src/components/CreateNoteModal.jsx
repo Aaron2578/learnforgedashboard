@@ -277,14 +277,8 @@ export default function CreateNoteModal({
       }}
     >
       <div
-        className="card modal-card assign-material-modal create-note-modal"
+        className="card modal-card assign-material-modal create-note-modal w-full max-w-[800px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6"
         onClick={(e) => e.stopPropagation()}
-        style={{
-          maxWidth: "800px",
-          width: "95vw",
-          maxHeight: "92vh",
-          overflowY: "auto",
-        }}
       >
         {/* Header */}
         <div className="assign-modal-header" style={{ marginBottom: "16px" }}>
@@ -373,7 +367,7 @@ export default function CreateNoteModal({
           </label>
 
           {/* Course and Category 2-Column Grid */}
-          <div className="form-grid-2 form-row-2" style={{ marginBottom: "12px" }}>
+          <div className="form-grid-2 form-row-2 grid grid-cols-1 md:grid-cols-2 gap-3" style={{ marginBottom: "12px" }}>
             <label className="form-field">
               <span>Subject Code / Course</span>
               <select

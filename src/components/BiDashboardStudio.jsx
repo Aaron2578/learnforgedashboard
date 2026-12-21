@@ -223,7 +223,7 @@ export default function BiDashboardStudio({ csvText, onCsvChange, csvFileName })
             </div>
           </div>
 
-          <div className="bi-kpi-grid">
+          <div className="bi-kpi-grid grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <div className="bi-kpi-card">
               <span>Total Records</span>
               <strong>{kpis.totalRows}</strong>
@@ -242,7 +242,7 @@ export default function BiDashboardStudio({ csvText, onCsvChange, csvFileName })
             </div>
           </div>
 
-          <div className="bi-visual-grid">
+          <div className="bi-visual-grid grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bi-chart-panel">
               <div className="bi-panel-title">
                 <TrendingUp size={15} />

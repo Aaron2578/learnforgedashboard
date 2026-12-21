@@ -331,8 +331,8 @@ export default function SubmissionEvaluationModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="secure-viewer-container" style={{ width: "min(1260px, 100%)", height: "min(92vh, 920px)" }}>
-        <header className="secure-viewer-header">
+      <div className="secure-viewer-container w-full max-w-[1260px] h-full sm:h-[min(92vh,920px)]">
+        <header className="secure-viewer-header flex flex-wrap items-center justify-between gap-2.5 p-3 sm:px-5">
           <div className="secure-viewer-header-info">
             <span className="secure-shield-badge" style={{ background: "#f0fdf4", color: "#15803d" }}>
               <Award size={15} />
@@ -350,7 +350,7 @@ export default function SubmissionEvaluationModal({
             </div>
           </div>
 
-          <div className="secure-viewer-actions">
+          <div className="secure-viewer-actions flex flex-wrap items-center gap-2">
             {filePath && (
               <button
                 className="button primary compact"

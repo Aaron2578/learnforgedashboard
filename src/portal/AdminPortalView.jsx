@@ -793,7 +793,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const unreadCount = messages.filter((message) => message.sender_id !== user.id && !message.read_at).length;
 
   return <div className="admin-workspace">
-    <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="heading-actions">
+    <div className="page-heading flex flex-col md:flex-row md:items-end md:justify-between gap-4"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="heading-actions flex flex-wrap gap-2 w-full md:w-auto">
       {view === "Assignments" && <button className="button primary" onClick={() => setShowForm((current) => !current)}><Plus size={15} />Add assignment</button>}
       {view === "Tests" && <button className="button primary" onClick={() => setShowForm((current) => !current)}><Plus size={15} />Create test</button>}
       {view === "Messages" && <button className="button" onClick={loadAdminData}><Mail size={15} />{unreadCount} unread</button>}
@@ -939,7 +939,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
                   )}
                 </div>
               )}
-              <div className="grading-controls">
+              <div className="grading-controls grid grid-cols-1 md:grid-cols-[120px_minmax(0,1fr)_auto_auto] gap-2.5 items-end">
                 <label className="form-field"><span>Grade / {maxMarks}</span><input type="number" min="0" max={maxMarks} step="0.5" value={draft.grade} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, grade: event.target.value } }))} placeholder="Marks" /></label>
                 <label className="form-field"><span>Feedback</span><input maxLength="2000" value={draft.feedback} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, feedback: event.target.value } }))} placeholder="Optional feedback for the student" /></label>
                 <button className="button primary" disabled={busy} onClick={() => gradeStudentSubmission(assignment, student, submission)}><CheckCircle2 size={14} />{submission?.graded_at ? "Update grade" : "Save grade"}</button>
@@ -1316,7 +1316,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         );
       })}
       {!filteredTests.length && <div className="card portal-empty"><ClipboardList size={22} /><strong>No tests found</strong><span>Create a test to check student learning.</span></div>}
-    </section> : <div className="card admin-inbox">
+    </section> : <div className="card admin-inbox grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="thread-list"><div className="thread-list-heading"><strong>Student conversations</strong><span className="day-label">{unreadCount} unread</span></div>
         {filteredConversations.map((thread) => {
           const student = profiles[thread.student_id];

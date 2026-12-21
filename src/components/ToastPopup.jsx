@@ -19,7 +19,7 @@ export default function ToastPopup({ message, onDismiss, duration = 3500 }) {
   if (!message) return null;
 
   return (
-    <div key={message} className="toast toast-popup" role="status" aria-live="polite">
+    <div key={message} className="toast toast-popup w-[calc(100%-24px)] sm:w-auto max-w-[440px]" role="status" aria-live="polite">
       <span className="toast-icon" aria-hidden="true">
         <CheckCircle2 size={16} />
       </span>

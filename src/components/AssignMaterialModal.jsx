@@ -171,7 +171,7 @@ export default function AssignMaterialModal({
       }}
     >
       <div
-        className="modal assign-material-modal"
+        className="modal assign-material-modal w-full max-w-[720px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6"
         role="dialog"
         aria-modal="true"
       >
@@ -267,7 +267,7 @@ export default function AssignMaterialModal({
         </div>
 
         {/* Stats Summary */}
-        <div className="assign-stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px", marginBottom: "16px" }}>
+        <div className="assign-stats-grid grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
           <div style={{ padding: "10px 14px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
             <span style={{ fontSize: "11.5px", color: "var(--muted)", display: "block" }}>
               {material.course_id ? `Enrolled in ${course?.code || "Subject"}` : "Approved Students"}
