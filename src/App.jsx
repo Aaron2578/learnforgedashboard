@@ -41,6 +41,7 @@ import AdminCredentialsView from "./components/AdminCredentialsView.jsx";
 import AdminCalendarView from "./components/AdminCalendarView.jsx";
 import AdminReportsView from "./components/AdminReportsView.jsx";
 import AdminStorageView from "./components/AdminStorageView.jsx";
+import ToastPopup from "./components/ToastPopup.jsx";
 import TrainerPortal from "./portal/TrainerPortal.jsx";
 import StudentPortal from "./portal/StudentPortal.jsx";
 import { downloadCsv } from "./lib/exportUtils.js";
@@ -129,16 +130,6 @@ function formatDate(date) {
 
 function initials(name) {
   return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-}
-
-function Toast({ message, onDismiss }) {
-  useEffect(() => {
-    if (!message) return undefined;
-    const timer = window.setTimeout(onDismiss, 3200);
-    return () => window.clearTimeout(timer);
-  }, [message, onDismiss]);
-  if (!message) return null;
-  return <div className="toast" role="status" aria-live="polite"><CheckCircle2 size={16} />{message}<button type="button" onClick={onDismiss} aria-label="Dismiss notification"><X size={14} /></button></div>;
 }
 
 function Badge({ children, tone = "blue" }) {
@@ -842,7 +833,7 @@ function App({ user, profile, supabase, onSignOut }) {
       </main>
       {modalOpen && <AddModal type={addType} onTypeChange={setAddType} onClose={() => setModalOpen(false)} onCreate={addRecord} />}
       {editingEvent && <EditEventModal event={editingEvent} onClose={() => setEditingEvent(null)} onSave={updateEvent} onDelete={removeEvent} />}
-      <Toast message={toast} onDismiss={() => setToast("")} />
+      <ToastPopup message={toast} onDismiss={() => setToast("")} />
     </div>
   );
 }

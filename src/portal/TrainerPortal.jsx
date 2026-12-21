@@ -58,6 +58,7 @@ import EditMaterialModal from "../components/EditMaterialModal";
 import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
+import ToastPopup from "../components/ToastPopup";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion } from "../lib/courseUtils.js";
@@ -8451,13 +8452,6 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
           )}
 
-          {toast && (
-            <div className="portal-alert success" role="status" style={{ marginBottom: "16px" }}>
-              <CheckCircle2 size={15} /> {toast}
-              <button type="button" onClick={() => setToast("")}>Dismiss</button>
-            </div>
-          )}
-
           {loading ? (
             <div className="card portal-loading">Loading trainer dashboard records…</div>
           ) : activeTab === "Attendance" ? (
@@ -10125,6 +10119,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
         </div>
       )}
+      <ToastPopup message={toast} onDismiss={() => setToast("")} />
     </div>
   );
 }

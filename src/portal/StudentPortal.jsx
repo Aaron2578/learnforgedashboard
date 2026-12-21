@@ -10,6 +10,7 @@ import AttendanceCalendar from "../components/AttendanceCalendar";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
+import ToastPopup from "../components/ToastPopup.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, getBatchScheduleLabel, getStudentBatchType } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
@@ -4704,7 +4705,6 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <div className="content">
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-        {notice && <div className="portal-alert success" role="status"><CheckCircle2 size={15} />{notice}<button type="button" onClick={() => setNotice("")}>Dismiss</button></div>}
         {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
@@ -4886,6 +4886,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         </div>
       </div>
     )}
+    <ToastPopup message={notice} onDismiss={() => setNotice("")} />
   </div>;
 }
 
