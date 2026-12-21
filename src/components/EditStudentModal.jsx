@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Users, X, Clock3 } from "lucide-react";
+import { Users, X, Clock3, CalendarCheck } from "lucide-react";
+import { getStudentBatchType } from "../lib/attendanceUtils.js";
 
 const STUDENT_TIMING_PRESETS = [
   "Full Time (09:30 AM - 06:30 PM)",
@@ -12,6 +13,7 @@ const STUDENT_TIMING_PRESETS = [
 export default function EditStudentModal({ student, trainers = [], onClose, onSave, onDelete }) {
   const [fullName, setFullName] = useState(student.full_name || "");
   const [timing, setTiming] = useState(student.timing || "");
+  const [batchType, setBatchType] = useState(() => getStudentBatchType(student));
   const [trainerId, setTrainerId] = useState(student.trainer_id || "");
   const [isApproved, setIsApproved] = useState(Boolean(student.is_approved));
   const [saving, setSaving] = useState(false);
@@ -30,6 +32,7 @@ export default function EditStudentModal({ student, trainers = [], onClose, onSa
       await onSave(student.id, {
         full_name: fullName.trim(),
         timing: timing.trim(),
+        batch_type: batchType,
         is_approved: isApproved,
         trainer_id: trainerId || null,
       });
@@ -125,6 +128,44 @@ export default function EditStudentModal({ student, trainers = [], onClose, onSa
               Set this student's individual lecture or batch time. Appears on their dashboard.
             </small>
           </label>
+
+          <div className="form-field" style={{ marginTop: "14px" }}>
+            <span>Batch Schedule (Attendance Days) *</span>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px", marginTop: "4px" }}>
+              {[
+                { id: "weekday", label: "Weekday Batch", sub: "Classes & Attendance: Mon – Sat" },
+                { id: "weekend", label: "Weekend Batch", sub: "Classes & Attendance: Sat & Sun" },
+              ].map((opt) => {
+                const active = batchType === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`button ${active ? "primary" : ""}`}
+                    onClick={() => setBatchType(opt.id)}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-start",
+                      padding: "8px 12px",
+                      height: "auto",
+                      textAlign: "left",
+                      background: active ? undefined : "#f8fafc",
+                      borderColor: active ? undefined : "#cbd5e1",
+                      color: active ? undefined : "var(--ink)",
+                    }}
+                  >
+                    <strong style={{ fontSize: "12.5px", display: "flex", alignItems: "center", gap: "5px" }}>
+                      <CalendarCheck size={13} /> {opt.label}
+                    </strong>
+                    <small style={{ fontSize: "11px", opacity: active ? 0.9 : 0.72, fontWeight: 500 }}>
+                      {opt.sub}
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <label className="form-field" style={{ marginTop: "14px" }}>
             <span>Assigned Trainer / Instructor</span>

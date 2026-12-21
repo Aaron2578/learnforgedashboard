@@ -17,7 +17,7 @@ import {
   Lock,
   Sparkles,
 } from "lucide-react";
-import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
+import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay } from "../lib/attendanceUtils.js";
 import { isAttendanceLockedForStudent } from "../lib/courseUtils.js";
 
 const DAYS_OF_WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -90,9 +90,31 @@ export default function AttendanceCalendar({
     setSelectedDate(formatDateString(now.getFullYear(), now.getMonth(), now.getDate()));
   }
 
-  // Filter records by student and course
+  const activeStudents = useMemo(() => {
+    if (!isAdmin) return students;
+    return students.filter(
+      (s) =>
+        !isAttendanceLockedForStudent({
+          enrollments,
+          studentId: s.id,
+          courseId: selectedCourseFilter === "all" ? null : selectedCourseFilter,
+          student: s,
+          students,
+        })
+    );
+  }, [isAdmin, students, enrollments, selectedCourseFilter]);
+
+  const activeStudentIdsSet = useMemo(
+    () => new Set(activeStudents.map((s) => s.id)),
+    [activeStudents]
+  );
+
+  // Filter records by student (excluding class-completed students for Admin Attendance tab) and course
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
+      if (isAdmin && !activeStudentIdsSet.has(r.student_id)) {
+        return false;
+      }
       if (selectedStudentFilter !== "all" && r.student_id !== selectedStudentFilter) {
         return false;
       }
@@ -101,7 +123,7 @@ export default function AttendanceCalendar({
       }
       return true;
     });
-  }, [records, selectedStudentFilter, selectedCourseFilter]);
+  }, [records, isAdmin, activeStudentIdsSet, selectedStudentFilter, selectedCourseFilter]);
 
   // Map of records by 'YYYY-MM-DD'
   const recordsByDate = useMemo(() => {
@@ -116,23 +138,35 @@ export default function AttendanceCalendar({
     return map;
   }, [filteredRecords]);
 
-  // Attendance metrics for the active filter
+  // Attendance metrics for the active filter & viewed month
   const metrics = useMemo(() => {
+    const monthPrefix = `${currentYear}-${padZero(currentMonth + 1)}-`;
+    const monthRecords = filteredRecords.filter((r) =>
+      String(r.attendance_date || "").startsWith(monthPrefix)
+    );
+    const metricSource = monthRecords.length > 0 ? monthRecords : filteredRecords;
     let present = 0;
     let absent = 0;
     let late = 0;
     let holiday = 0;
-    filteredRecords.forEach((r) => {
+    metricSource.forEach((r) => {
       const status = normalizeAttendanceStatus(r);
       if (status === "present") present++;
       else if (status === "absent") absent++;
       else if (status === "late") late++;
       else if (status === "holiday") holiday++;
     });
-    const totalWorking = present + absent + late;
-    const rate = totalWorking > 0 ? Math.round(((present + late * 0.5) / totalWorking) * 100) : 100;
-    return { present, absent, late, holiday, total: filteredRecords.length, rate };
-  }, [filteredRecords]);
+    const scopedStudentIds =
+      selectedStudentFilter !== "all"
+        ? [selectedStudentFilter]
+        : isAdmin
+        ? activeStudents.map((s) => s.id)
+        : studentId
+        ? [studentId]
+        : [];
+    const rate = computeCohortAttendanceRate(scopedStudentIds, metricSource);
+    return { present, absent, late, holiday, total: metricSource.length, rate };
+  }, [filteredRecords, currentYear, currentMonth, selectedStudentFilter, isAdmin, activeStudents, studentId]);
 
   // Calendar matrix calculation
   const calendarCells = useMemo(() => {
@@ -183,21 +217,7 @@ export default function AttendanceCalendar({
   const selectedDateRecords = recordsByDate.get(selectedDate) || [];
   const todayKey = formatDateString(today.getFullYear(), today.getMonth(), today.getDate());
   const activeFilteredStudentId = studentId || (selectedStudentFilter !== "all" ? selectedStudentFilter : null);
-  const completedStudentsList = useMemo(
-    () =>
-      isAdmin
-        ? students.filter((s) =>
-            isAttendanceLockedForStudent({
-              enrollments,
-              studentId: s.id,
-              courseId: selectedCourseFilter,
-              student: s,
-              students,
-            })
-          )
-        : [],
-    [isAdmin, students, enrollments, selectedCourseFilter]
-  );
+  const activeFilteredStudentObj = activeFilteredStudentId ? studentsById[activeFilteredStudentId] : null;
   const filteredStudentCompleted = Boolean(
     activeFilteredStudentId &&
     isAttendanceLockedForStudent({
@@ -206,6 +226,9 @@ export default function AttendanceCalendar({
       courseId: selectedCourseFilter,
       students,
     })
+  );
+  const filteredStudentOffSchedule = Boolean(
+    activeFilteredStudentObj && !isScheduledAttendanceDay(activeFilteredStudentObj, selectedDate)
   );
 
   function renderDayRecordBadge(record) {
@@ -265,19 +288,19 @@ export default function AttendanceCalendar({
 
         {/* Filters */}
         <div className="cal-filter-group">
-          {isAdmin && students.length > 0 && (
+          {isAdmin && activeStudents.length > 0 && (
             <div className="cal-select-wrap">
               <Users size={13} className="select-icon" />
               <select
-                value={selectedStudentFilter}
+                value={activeStudents.some((s) => s.id === selectedStudentFilter) ? selectedStudentFilter : "all"}
                 onChange={(e) => setSelectedStudentFilter(e.target.value)}
                 className="cal-select"
                 aria-label="Filter by student"
               >
-                <option value="all">All Students ({students.length})</option>
-                {students.map((s) => (
+                <option value="all">Active Students ({activeStudents.length})</option>
+                {activeStudents.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.full_name || s.email}
+                    {s.full_name || s.email} · {getBatchScheduleLabel(s)}
                   </option>
                 ))}
               </select>
@@ -347,51 +370,9 @@ export default function AttendanceCalendar({
         </div>
         <div className="cal-metric-chip rate">
           <Clock3 size={15} />
-          <span>Attendance Rate: <strong>{metrics.rate}%</strong></span>
+          <span>{MONTH_NAMES[currentMonth].slice(0, 3)} Attendance: <strong>{metrics.rate}%</strong></span>
         </div>
       </div>
-
-      {completedStudentsList.length > 0 && !filteredStudentCompleted && (
-        <div
-          className="card"
-          style={{
-            padding: "12px 16px",
-            marginBottom: "14px",
-            background: "#f0fdf4",
-            border: "1px solid #86efac",
-            color: "#166534",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "10px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 700 }}>
-            <CheckCircle2 size={16} />
-            <span>Classes Completed (Attendance Locked):</span>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-            {completedStudentsList.map((stu) => (
-              <button
-                key={stu.id}
-                type="button"
-                className="badge green"
-                style={{
-                  fontSize: "11.5px",
-                  padding: "3px 9px",
-                  cursor: "pointer",
-                  border: "1px solid #86efac",
-                }}
-                onClick={() => setSelectedStudentFilter(stu.id)}
-                title={`Filter attendance records for ${stu.full_name || stu.email} (Class Completed)`}
-              >
-                <CheckCircle2 size={11} /> {stu.full_name || stu.email}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {filteredStudentCompleted && (
         <div
@@ -506,12 +487,24 @@ export default function AttendanceCalendar({
                   <button
                     type="button"
                     className="button primary compact"
-                    disabled={filteredStudentCompleted}
+                    disabled={filteredStudentCompleted || filteredStudentOffSchedule}
                     onClick={() => onAddRecord(selectedDate, "present", activeFilteredStudentId || "", selectedCourseFilter !== "all" ? selectedCourseFilter : "")}
-                    title={filteredStudentCompleted ? "Class completed — attendance locked" : "Mark attendance for this date"}
+                    title={
+                      filteredStudentCompleted
+                        ? "Class completed — attendance locked"
+                        : filteredStudentOffSchedule
+                        ? `Off-schedule day for ${getBatchScheduleLabel(activeFilteredStudentObj)}`
+                        : "Mark attendance for this date"
+                    }
                   >
                     {filteredStudentCompleted ? <Lock size={13} /> : <Plus size={13} />}
-                    <span>{filteredStudentCompleted ? "Class Completed" : "Mark Attendance"}</span>
+                    <span>
+                      {filteredStudentCompleted
+                        ? "Class Completed"
+                        : filteredStudentOffSchedule
+                        ? "Off-Schedule Day"
+                        : "Mark Attendance"}
+                    </span>
                   </button>
                 </div>
               )}
@@ -622,7 +615,7 @@ export default function AttendanceCalendar({
               <div className="cal-inspector-empty">
                 <Clock3 size={20} />
                 <span>No attendance records logged for this date.</span>
-                {isAdmin && onAddRecord && !filteredStudentCompleted && (
+                {isAdmin && onAddRecord && !filteredStudentCompleted && !filteredStudentOffSchedule && (
                   <button
                     type="button"
                     className="button compact"

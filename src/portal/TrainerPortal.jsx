@@ -46,6 +46,7 @@ import {
   Trash2,
   Unlock,
   Upload,
+  User,
   Users,
   X,
   Award,
@@ -58,7 +59,7 @@ import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
-import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback } from "../lib/attendanceUtils.js";
+import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
@@ -97,6 +98,7 @@ const TRAINER_NAV = [
   { label: "Materials & Drive", icon: HardDrive },
   { label: "Messages", icon: MessageSquare },
   { label: "Students", icon: Users },
+  { label: "My Profile", icon: User },
 ];
 
 const MATERIAL_CATEGORIES = [
@@ -1341,6 +1343,29 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       if (items.length >= 28) break;
     }
 
+    const profileShortcuts = [
+      { id: "prof-main", keywords: "profile account timing edit shift", title: "My Profile", subtitle: "Account details, daily attendance, password & ratings", badge: "blue" },
+      { id: "prof-att", keywords: "daily attendance login logout leave week off", title: "Daily Attendance & Login/Logout", subtitle: "Clock in/out, Week Off, Leave history inside My Profile", badge: "green" },
+      { id: "prof-pwd", keywords: "change set password security login", title: "Change Password", subtitle: "Update trainer login password inside My Profile", badge: "amber" },
+      { id: "prof-rat", keywords: "rating ratings review reviews feedback star", title: "My Ratings & Reviews", subtitle: "View student ratings and feedback inside My Profile", badge: "amber" },
+    ];
+    for (const sc of profileShortcuts) {
+      if (sc.keywords.includes(q) || sc.title.toLowerCase().includes(q)) {
+        items.push({
+          id: sc.id,
+          category: "My Profile",
+          badge: sc.badge,
+          title: sc.title,
+          subtitle: sc.subtitle,
+          onSelect: () => {
+            setActiveTab("My Profile");
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 30) break;
+    }
+
     return items;
   }, [
     query,
@@ -1407,7 +1432,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   function markAllAttendance(status) {
     const nextState = { ...attendanceState };
     attendanceStudents.forEach((s) => {
-      if (isTrainerAttendanceLocked(s.id)) return;
+      if (isTrainerAttendanceLocked(s.id) || !isScheduledAttendanceDay(s, attendanceDate)) return;
       nextState[s.id] = {
         ...(nextState[s.id] || {}),
         status,
@@ -1423,7 +1448,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     try {
       const recordsToUpsert = [];
       attendanceStudents.forEach((student) => {
-        if (isTrainerAttendanceLocked(student.id)) return;
+        if (isTrainerAttendanceLocked(student.id) || !isScheduledAttendanceDay(student, attendanceDate)) return;
         const entry = attendanceState[student.id];
         if (entry && entry.status) {
           recordsToUpsert.push({
@@ -1439,9 +1464,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
       if (recordsToUpsert.length === 0) {
         const allLocked = attendanceStudents.length > 0 && attendanceStudents.every((s) => isTrainerAttendanceLocked(s.id));
+        const noneScheduled = attendanceStudents.length > 0 && attendanceStudents.every((s) => !isScheduledAttendanceDay(s, attendanceDate));
         setToast(
           allLocked
             ? "All selected students have completed classes. Attendance marking is locked."
+            : noneScheduled
+            ? "No students have classes scheduled on this day (Weekday: Mon–Sat · Weekend: Sat–Sun)."
             : "No attendance marks to save."
         );
         setSavingAttendance(false);
@@ -2682,7 +2710,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const s = normalizeAttendanceStatus(r);
       return s === "present" || s === "late" || s === "absent";
     }).length;
-    const overallAttRate = attWorkingDays > 0 ? Math.round(((attPresent + attLate * 0.5) / attWorkingDays) * 100) : 100;
+    const overallAttRate = computeCohortAttendanceRate(
+      myAssignedStudents.map((s) => s.id),
+      allMyAtt
+    );
 
     const myNotes = tasks.filter((t) => (myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId) && isNoteRecord(t));
     const myTasks = tasks.filter((t) => (myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId) && isTaskRecord(t));
@@ -2748,11 +2779,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 className="button"
                 style={{ background: "rgba(255, 255, 255, 0.22)", color: "#ffffff", border: "1px solid rgba(255, 255, 255, 0.35)", fontWeight: 600 }}
                 type="button"
-                onClick={() => setViewingMyProfileModal(true)}
-                title="View your trainer profile and student reviews"
+                onClick={() => setActiveTab("My Profile")}
+                title="Open My Profile, Daily Attendance, Password & Ratings"
               >
                 <Star size={15} fill="#fbbf24" style={{ color: "#fbbf24" }} />
-                Profile &amp; Reviews ({myTrainerReviews.length > 0 ? `${myAvgRating}★` : "0"})
+                My Profile &amp; Ratings ({myTrainerReviews.length > 0 ? `${myAvgRating}★` : "0"})
               </button>
               <button
                 className="button"
@@ -2767,192 +2798,6 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
         </section>
 
-        {/* Daily Trainer Login, Logout & Leave Attendance Card */}
-        <section className="card data-panel full-panel" style={{ marginBottom: "24px" }}>
-          <div className="panel-heading report-panel-header">
-            <div>
-              <h2 style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <Clock3 size={18} style={{ color: "var(--blue)" }} /> Daily Login &amp; Logout
-              </h2>
-              <p>
-                Click <strong>Login</strong> to clock in and <strong>Logout</strong> to clock out ({new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}), or record Week Off / Leave.
-                {loggedInToday && !activeTodaySession ? " One login per day completed — next login opens tomorrow from 12:00 AM." : ""}
-              </p>
-            </div>
-            {(activeTrainer?.id || !isAdminPreview) && (
-              <div className="heading-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-                <TrainerSessionToggleButton
-                  isLoggedIn={Boolean(activeTodaySession)}
-                  isLoggedOutToday={loggedInToday}
-                  isBusy={punchingSession}
-                  onLogin={handleMarkTrainerLogin}
-                  onLogout={handleMarkTrainerLogout}
-                  trainerLabel={activeTrainer?.full_name || "trainer"}
-                  loginTimeLabel={activeTodaySession?.login_at ? formatClockTime(activeTodaySession.login_at) : ""}
-                />
-                <button
-                  type="button"
-                  className="button"
-                  disabled={savingLeave}
-                  onClick={() => openLeaveModal(null)}
-                >
-                  <CalendarClock size={14} /> Week Off / Leave
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="admin-mini-stats-row" style={{ marginBottom: "14px" }}>
-            <div className="card admin-mini-stat">
-              <span>Today&apos;s Status</span>
-              <strong>
-                {(() => {
-                  const statusMeta = activeTodaySession
-                    ? getTrainerSessionStatusMeta(activeTodaySession)
-                    : latestTodaySession
-                    ? getTrainerSessionStatusMeta(latestTodaySession)
-                    : null;
-                  if (statusMeta) {
-                    return <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>;
-                  }
-                  return <span className="badge amber">Not Marked Yet</span>;
-                })()}
-              </strong>
-            </div>
-            <div className="card admin-mini-stat">
-              <span>Today Login Time</span>
-              <strong>
-                {todayWorkSessions[0]?.login_at ? formatClockTime(todayWorkSessions[0].login_at) : "—"}
-              </strong>
-            </div>
-            <div className="card admin-mini-stat">
-              <span>Today Logout Time</span>
-              <strong>
-                {todayWorkSessions[0]?.logout_at
-                  ? formatClockTime(todayWorkSessions[0].logout_at)
-                  : activeTodaySession
-                  ? "Active now"
-                  : "—"}
-              </strong>
-            </div>
-            <div className="card admin-mini-stat">
-              <span>Today Total Duration</span>
-              <strong>
-                {todayWorkSessions.length ? formatDurationSeconds(todayTotalDurationSeconds) : "—"}
-              </strong>
-            </div>
-          </div>
-
-          {mySessions.length > 0 && (() => {
-            const filteredMySessions = mySessions.filter((s) => {
-              if (sessionHistoryFilter === "all") return true;
-              return getTrainerSessionStatusMeta(s).id === sessionHistoryFilter;
-            });
-            const visibleMySessions = showAllSessions ? filteredMySessions : filteredMySessions.slice(0, 14);
-            return (
-              <div>
-                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-                    <span className="badge green">Present: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "present").length}</span>
-                    <span className="badge rose">Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "leave").length}</span>
-                    <span className="badge blue">Week Off: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "week_off").length}</span>
-                    <span className="badge rose">Sick Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "sick_leave").length}</span>
-                    <span className="badge amber">Other Leaves: {mySessions.filter((s) => ["casual_leave", "half_day", "permission"].includes(getTrainerSessionStatusMeta(s).id)).length}</span>
-                  </div>
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                    <select
-                      className="admin-filter-select"
-                      value={sessionHistoryFilter}
-                      onChange={(e) => setSessionHistoryFilter(e.target.value)}
-                      aria-label="Filter my session history"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="present">Present</option>
-                      {TRAINER_LEAVE_TYPES.map((st) => (
-                        <option key={st.id} value={st.id}>{st.label}</option>
-                      ))}
-                    </select>
-                    {filteredMySessions.length > 14 && (
-                      <button
-                        type="button"
-                        className="button compact"
-                        onClick={() => setShowAllSessions((prev) => !prev)}
-                      >
-                        {showAllSessions ? "Show Latest 14" : `Show All (${filteredMySessions.length})`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Status</th>
-                        <th>Login Time</th>
-                        <th>Logout Time</th>
-                        <th>Duration</th>
-                        <th>Note</th>
-                        <th>Edit</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleMySessions.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} style={{ textAlign: "center", padding: "18px" }}>
-                            No attendance records match this filter.
-                          </td>
-                        </tr>
-                      ) : (
-                        visibleMySessions.map((s) => {
-                          const meta = getTrainerSessionStatusMeta(s);
-                          const secs = computeTrainerSessionSeconds(s, nowTickMs);
-                          return (
-                            <tr key={s.id}>
-                              <td><strong>{formatReadableDay(getSessionDayIso(s))}</strong></td>
-                              <td><span className={`badge ${meta.badge}`}>{meta.label}</span></td>
-                              <td>{s.login_at ? formatClockTime(s.login_at) : "—"}</td>
-                              <td>
-                                {s.logout_at
-                                  ? formatClockTime(s.logout_at)
-                                  : meta.isActive
-                                  ? "Active session"
-                                  : "—"}
-                              </td>
-                              <td>
-                                {secs !== null ? (
-                                  <span className="report-duration-chip"><Clock3 size={12} /> {formatDurationSeconds(secs)}</span>
-                                ) : (
-                                  "—"
-                                )}
-                              </td>
-                              <td>{s.note || "—"}</td>
-                              <td>
-                                {meta.id !== "present" ? (
-                                  <button
-                                    type="button"
-                                    className="button compact"
-                                    onClick={() => openLeaveModal(s)}
-                                    title="Edit leave / week off note or date"
-                                  >
-                                    <Pencil size={12} />
-                                  </button>
-                                ) : (
-                                  "—"
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            );
-          })()}
-        </section>
-
         {/* Metric Cards - Role Specific Summary */}
         <section className="metrics student-metrics" style={{ marginBottom: "24px" }}>
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Attendance")}>
@@ -2961,7 +2806,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <span className="metric-icon green"><CalendarCheck size={17} /></span>
             </div>
             <div className="metric-value">{overallAttRate}%</div>
-            <div className="metric-foot">{todayAttendanceCount} check-in{todayAttendanceCount === 1 ? "" : "s"} today</div>
+            <div className="metric-foot">
+              {todayAttendanceCount > 0
+                ? `${todayAttendanceCount} check-in${todayAttendanceCount === 1 ? "" : "s"} today`
+                : `${attPresent} present · ${attWorkingDays} working logs`}
+            </div>
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Assignments")}>
@@ -3202,106 +3051,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </article>
         </div>
 
-        {/* Trainer Profile & Student Reviews Panel */}
-        <section className="card panel" style={{ marginTop: "24px" }}>
-          <div className="panel-heading" style={{ marginBottom: "14px" }}>
-            <div>
-              <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span>My Profile &amp; Student Reviews</span>
-                <span className="badge blue" style={{ fontSize: "11px" }}>
-                  <Users size={12} /> {myTrainerStudentCount} Student{myTrainerStudentCount === 1 ? "" : "s"}
-                </span>
-                <span className="badge gray" style={{ fontSize: "11px" }}>
-                  <BookOpen size={12} /> {myTrainerCourses.length} Course{myTrainerCourses.length === 1 ? "" : "s"}
-                </span>
-                {myTrainerReviews.length > 0 && (
-                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <StarRow rating={Math.round(Number(myAvgRating))} size={12} />
-                    <span>{myAvgRating} / 5 ({myTrainerReviews.length})</span>
-                  </span>
-                )}
-              </h2>
-              <p>
-                {activeTrainer?.full_name || "Instructor"}
-                {activeTrainer?.email ? ` · ${activeTrainer.email}` : ""} ·{" "}
-                {activeTrainer?.timing || "Full Time (09:30 AM - 06:30 PM)"}
-              </p>
-            </div>
-            <div className="trainer-profile-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              <button className="button compact" type="button" onClick={() => setViewingMyProfileModal(true)}>
-                <Star size={13} style={{ color: "#f59e0b" }} /> Full Profile &amp; Reviews
-              </button>
-              <button className="button compact" type="button" onClick={() => setEditingMyProfile(true)}>
-                <Pencil size={13} /> Edit Profile
-              </button>
-            </div>
-          </div>
-
-          {myTrainerReviews.length > 0 ? (
-            <div className="trainer-reviews-grid">
-              {myTrainerReviews.map((rev) => {
-                const reviewerMeta = formatReviewerMeta(rev);
-                const extraPraise = getExtendedConsentFeedback(rev);
-                const revDate = getReviewTimestamp(rev);
-                return (
-                  <div
-                    key={rev.id}
-                    style={{
-                      padding: "12px 14px",
-                      borderRadius: "10px",
-                      background: "#f8fafc",
-                      border: "1px solid var(--line)",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
-                      <div>
-                        <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
-                        {reviewerMeta && (
-                          <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "1px" }}>{reviewerMeta}</div>
-                        )}
-                      </div>
-                      <StarRow rating={rev.rating} size={13} />
-                    </div>
-                    {(rev.course_name || rev.can_use_on_dashboard === false) && (
-                      <div style={{ marginTop: "6px", display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                        {rev.course_name && (
-                          <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                            {rev.course_name}
-                          </span>
-                        )}
-                        {rev.can_use_on_dashboard === false && (
-                          <span className="badge gray" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                            Hidden from Student Portal
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {rev.review_text && (
-                      <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45 }}>
-                        {rev.review_text}
-                      </p>
-                    )}
-                    {extraPraise && (
-                      <p style={{ margin: "4px 0", fontSize: "11.5px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.4 }}>
-                        &ldquo;{extraPraise}&rdquo;
-                      </p>
-                    )}
-                    <small style={{ fontSize: "11px", color: "var(--muted)" }}>
-                      {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
-                    </small>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="portal-empty compact" style={{ padding: "18px" }}>
-              <Star size={18} />
-              <span>No student reviews yet. Reviews shared by students on your trainer profile will appear here.</span>
-            </div>
-          )}
-        </section>
-
-        {/* Recent Submissions & Reviews Section */}
+        {/* Recent Submissions Section */}
         {submissions.length > 0 && (
           <section className="card panel" style={{ marginTop: "24px" }}>
             <div className="panel-heading">
@@ -3504,6 +3254,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
                   {/* Simple Timing, Attendance Totals & Course Codes */}
                   <div className="trainer-ov-student-meta">
+                    <span
+                      className="trainer-ov-chip"
+                      style={{
+                        background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
+                        color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
+                      }}
+                    >
+                      {getBatchScheduleLabel(student)}
+                    </span>
                     <span className="trainer-ov-chip">
                       <Clock3 size={12} />
                       <span>{student.timing || "Standard"}</span>
@@ -3631,39 +3390,19 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Tab 2: Attendance Marking
   // ----------------------------------------------------
   function renderAttendance() {
-    const activeAttendanceStudents = attendanceStudents.filter((s) => !isTrainerAttendanceLocked(s.id));
-    const completedAttendanceCount = attendanceStudents.length - activeAttendanceStudents.length;
+    const allActiveAssignedCount = myAssignedStudents.filter(
+      (s) => !isTrainerAttendanceLocked(s.id) && isScheduledAttendanceDay(s, attendanceDate)
+    ).length;
+    const nonCompletedStudents = attendanceStudents.filter((s) => !isTrainerAttendanceLocked(s.id));
+    const activeAttendanceStudents = nonCompletedStudents.filter((s) => isScheduledAttendanceDay(s, attendanceDate));
+    const offDayBatchCount = nonCompletedStudents.length - activeAttendanceStudents.length;
+    const dow = getDayOfWeekFromIso(attendanceDate);
+    const dayName = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][dow] || "";
     const presentCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "present").length;
     const lateCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "late").length;
     const absentCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "absent").length;
     const holidayCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "holiday").length;
     const unmarkedCount = activeAttendanceStudents.length - (presentCount + lateCount + absentCount + holidayCount);
-
-    const renderLockedAttendancePill = (lastStatus) => (
-      <div
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "7px",
-          flexWrap: "wrap",
-          justifyContent: "center",
-          padding: "6px 12px",
-          borderRadius: "8px",
-          background: "#dcfce7",
-          border: "1px solid #86efac",
-          color: "#166534",
-          fontSize: "12px",
-          fontWeight: 700,
-        }}
-        title="This student's class is marked completed; attendance cannot be modified."
-      >
-        <Lock size={13} />
-        <span>Class Completed</span>
-        {lastStatus && (
-          <span style={{ fontWeight: 500, opacity: 0.85 }}>· {lastStatus}</span>
-        )}
-      </div>
-    );
 
     return (
       <div className="trainer-attendance-view">
@@ -3671,7 +3410,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div>
             <div className="eyebrow">Class Operations</div>
             <h1>Student Attendance</h1>
-            <p>Mark daily attendance check-ins. Students with completed classes are automatically locked from attendance marking.</p>
+            <p>Mark daily attendance for active scheduled students (Weekday batch: Mon–Sat · Weekend batch: Sat &amp; Sun · completed students hidden).</p>
           </div>
           <div className="heading-actions">
             <button
@@ -3689,9 +3428,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <div className="card trainer-att-toolbar-card" style={{ padding: "16px", marginBottom: "20px" }}>
           <div className="trainer-att-toolbar" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "14px" }}>
             <div className="trainer-att-filters" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px" }}>
-              {/* Scope Badge: Strictly Assigned Students */}
+              {/* Scope Badge: Scheduled Active Assigned Students Only */}
               <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
-                <Users size={14} /> My Assigned Students ({myAssignedStudents.length})
+                <Users size={14} /> Scheduled{dayName ? ` (${dayName})` : ""}: {allActiveAssignedCount}
               </div>
 
               <label className="form-field" style={{ margin: 0, minWidth: 0, flex: "1 1 210px" }}>
@@ -3725,13 +3464,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   style={{ height: "36px" }}
                 >
                   <option value="all">
-                    All My Assigned Students ({myAssignedStudents.length})
+                    All Scheduled Students ({allActiveAssignedCount})
                   </option>
                   {myTrainerCourses.map((c) => {
-                    const inCourse = myAssignedStudents.filter((s) => enrollments.some((e) => e.student_id === s.id && e.course_id === c.id)).length;
+                    const activeInCourse = myAssignedStudents.filter(
+                      (s) =>
+                        enrollments.some((e) => e.student_id === s.id && e.course_id === c.id && !e.is_completed) &&
+                        !studentsById[s.id]?.classes_completed &&
+                        isScheduledAttendanceDay(s, attendanceDate)
+                    ).length;
                     return (
                       <option key={c.id} value={c.id}>
-                        [{c.code}] {c.name} ({inCourse} assigned)
+                        [{c.code}] {c.name} ({activeInCourse} scheduled)
                       </option>
                     );
                   })}
@@ -3780,9 +3524,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             {unmarkedCount > 0 && (
               <span className="badge blue" style={{ padding: "4px 10px", fontSize: "12px" }}>Unmarked: {unmarkedCount}</span>
             )}
-            {completedAttendanceCount > 0 && (
-              <span className="badge green" style={{ padding: "4px 10px", fontSize: "12px", background: "#dcfce7", color: "#166534", border: "1px solid #86efac" }}>
-                <CheckCircle2 size={12} /> Class Completed (Locked): {completedAttendanceCount}
+            {offDayBatchCount > 0 && (
+              <span className="badge gray" style={{ padding: "4px 10px", fontSize: "12px" }}>
+                Off-Day Batch ({dayName || "Today"}): {offDayBatchCount}
               </span>
             )}
           </div>
@@ -3801,7 +3545,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </tr>
               </thead>
               <tbody>
-                {attendanceStudents.map((student) => {
+                {activeAttendanceStudents.map((student) => {
                   const status = attendanceState[student.id]?.status || null;
                   const note = attendanceState[student.id]?.note || "";
                   const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
@@ -3839,7 +3583,20 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       </td>
 
                       <td style={{ padding: "12px 16px", fontSize: "13px", color: "var(--ink)" }}>
-                        <div style={{ fontWeight: 500 }}>{student.timing || "Standard timing"}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: 500 }}>{student.timing || "Standard timing"}</span>
+                          <span
+                            className="badge"
+                            style={{
+                              fontSize: "10px",
+                              padding: "1px 6px",
+                              background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
+                              color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
+                            }}
+                          >
+                            {getBatchScheduleLabel(student)}
+                          </span>
+                        </div>
                         <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginTop: "4px" }}>
                           {studentCourses.map((c) => (
                             <span
@@ -3971,18 +3728,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 })}
               </tbody>
             </table>
-            {!attendanceStudents.length && (
+            {!activeAttendanceStudents.length && (
               <div className="card portal-empty">
                 <Users size={22} />
-                <strong>No assigned students found</strong>
-                <span>Only students assigned to your profile appear for attendance tracking.</span>
+                <strong>No active students in attendance</strong>
+                <span>All matching students are either unassigned or have already completed their classes.</span>
               </div>
             )}
           </div>
 
           {/* Mobile Card Layout for Attendance Marking (<= 768px) */}
           <div className="trainer-mobile-list" style={{ padding: "8px" }}>
-            {attendanceStudents.map((student) => {
+            {activeAttendanceStudents.map((student) => {
               const status = attendanceState[student.id]?.status || null;
               const note = attendanceState[student.id]?.note || "";
               const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
@@ -4101,11 +3858,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </article>
               );
             })}
-            {!attendanceStudents.length && (
+            {!activeAttendanceStudents.length && (
               <div className="card portal-empty">
                 <Users size={22} />
-                <strong>No assigned students found</strong>
-                <span>Only students assigned to your profile appear for attendance tracking.</span>
+                <strong>No active students in attendance</strong>
+                <span>All matching students are either unassigned or have already completed their classes.</span>
               </div>
             )}
           </div>
@@ -5067,7 +4824,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       });
     });
 
-    const classAvgAtt = totalAttSessions > 0 ? Math.round((totalAttPresent / totalAttSessions) * 100) : 100;
+    const classAvgAtt = computeCohortAttendanceRate(
+      myAssignedStudents.map((s) => s.id),
+      attendanceRecords
+    );
     const classAvgGrade = countGrades > 0 ? Math.round(sumGrades / countGrades) : 0;
     const classAvgTest = countTestAttempts > 0 ? Math.round(sumTestPct / countTestAttempts) : 0;
     const classSubmissionRate = totalAssignmentsAssigned > 0 ? Math.round((totalAssignmentsSubmitted / totalAssignmentsAssigned) * 100) : 100;
@@ -7193,18 +6953,34 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
                   {/* Program Timing & Attendance Pills */}
                   <div className="trainer-student-card-meta">
+                    <span
+                      className="student-timing-chip"
+                      style={{
+                        fontSize: "11.5px",
+                        background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
+                        color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
+                        borderColor: getStudentBatchType(student) === "weekend" ? "#fde68a" : "#c7d2fe",
+                      }}
+                    >
+                      <CalendarClock size={12} />
+                      <span>{getBatchScheduleLabel(student)}</span>
+                    </span>
                     <span className="student-timing-chip" style={{ fontSize: "12px" }}>
                       <Clock3 size={13} style={{ color: "var(--brand)" }} />
                       <span>{student.timing || "Standard timing"}</span>
                     </span>
-                    {todayAtt ? (
-                      <span
-                        className={`badge ${todayAtt.status === "Present" ? "green" : todayAtt.status === "Late" ? "amber" : "rose"}`}
-                        style={{ fontSize: "11px", fontWeight: 700 }}
-                      >
-                        Today: {todayAtt.status}
-                      </span>
-                    ) : (
+                    {todayAtt ? (() => {
+                      const norm = normalizeAttendanceStatus(todayAtt);
+                      const label = norm === "present" ? "Present" : norm === "late" ? "Late" : norm === "holiday" ? "Holiday" : "Absent";
+                      return (
+                        <span
+                          className={`badge ${norm === "present" ? "green" : norm === "late" ? "amber" : norm === "holiday" ? "blue" : "rose"}`}
+                          style={{ fontSize: "11px", fontWeight: 700 }}
+                        >
+                          Today: {label}
+                        </span>
+                      );
+                    })() : (
                       <span className="badge" style={{ fontSize: "11px", color: "var(--muted)" }}>
                         Today: Unmarked
                       </span>
@@ -7405,14 +7181,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         </td>
 
                         <td style={{ padding: "12px 16px" }}>
-                          {todayAtt ? (
-                            <span
-                              className={`badge ${todayAtt.status === "Present" ? "green" : todayAtt.status === "Late" ? "amber" : "rose"}`}
-                              style={{ fontSize: "11px", fontWeight: 700 }}
-                            >
-                              {todayAtt.status}
-                            </span>
-                          ) : (
+                          {todayAtt ? (() => {
+                            const norm = normalizeAttendanceStatus(todayAtt);
+                            const label = norm === "present" ? "Present" : norm === "late" ? "Late" : norm === "holiday" ? "Holiday" : "Absent";
+                            return (
+                              <span
+                                className={`badge ${norm === "present" ? "green" : norm === "late" ? "amber" : norm === "holiday" ? "blue" : "rose"}`}
+                                style={{ fontSize: "11px", fontWeight: 700 }}
+                              >
+                                {label}
+                              </span>
+                            );
+                          })() : (
                             <span className="badge" style={{ fontSize: "11px", color: "var(--muted)" }}>
                               Unmarked
                             </span>
@@ -7800,6 +7580,469 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     );
   }
 
+  function renderMyProfile() {
+    const filteredMySessions = mySessions.filter((s) => {
+      if (sessionHistoryFilter === "all") return true;
+      return getTrainerSessionStatusMeta(s).id === sessionHistoryFilter;
+    });
+    const visibleMySessions = showAllSessions ? filteredMySessions : filteredMySessions.slice(0, 14);
+    const currentTimerSec = activeTodaySession
+      ? computeTrainerSessionSeconds(activeTodaySession, nowTickMs)
+      : todayTotalDurationSeconds;
+
+    return (
+      <div className="trainer-myprofile-view" style={{ display: "grid", gap: "20px" }}>
+        <div className="page-heading">
+          <div>
+            <div className="eyebrow">Trainer Account</div>
+            <h1>My Profile</h1>
+            <p>Manage your trainer profile details, daily attendance login/logout &amp; leaves, password, and student ratings.</p>
+          </div>
+          <div className="heading-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="button"
+              onClick={() => setViewingMyProfileModal(true)}
+            >
+              <Star size={14} style={{ color: "#f59e0b" }} /> Reviews Modal
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => setEditingMyProfile(true)}
+            >
+              <Pencil size={14} /> Edit Profile
+            </button>
+          </div>
+        </div>
+
+        {/* 1. Profile Details Summary Card */}
+        <section className="card panel">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "14px", minWidth: 0 }}>
+              <span
+                className="student-avatar"
+                style={{
+                  width: "56px",
+                  height: "56px",
+                  fontSize: "20px",
+                  fontWeight: 800,
+                  background: "linear-gradient(135deg, #312e81 0%, #4f46e5 100%)",
+                  color: "#ffffff",
+                  flexShrink: 0,
+                }}
+              >
+                {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <h2 style={{ margin: 0, fontSize: "20px", color: "var(--ink)" }}>
+                    {activeTrainer?.full_name || "Trainer"}
+                  </h2>
+                  <span className="badge blue">Trainer / Instructor</span>
+                  <span className={`badge ${activeTrainer?.is_approved === false ? "amber" : "green"}`}>
+                    {activeTrainer?.is_approved === false ? "Pending Approval" : "Active Account"}
+                  </span>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", marginTop: "6px", fontSize: "13px", color: "var(--muted)" }}>
+                  {activeTrainer?.email && (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                      <Mail size={13} /> {activeTrainer.email}
+                    </span>
+                  )}
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                    <Clock3 size={13} /> {activeTrainer?.timing || "Full Time (09:30 AM - 06:30 PM)"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              <span className="badge blue" style={{ fontSize: "12px", padding: "5px 10px" }}>
+                <Users size={13} /> {myTrainerStudentCount} Student{myTrainerStudentCount === 1 ? "" : "s"}
+              </span>
+              <span className="badge gray" style={{ fontSize: "12px", padding: "5px 10px" }}>
+                <BookOpen size={13} /> {myTrainerCourses.length} Course{myTrainerCourses.length === 1 ? "" : "s"}
+              </span>
+              <span
+                className="badge amber"
+                style={{
+                  background: "#fef3c7",
+                  color: "#92400e",
+                  border: "1px solid #fde68a",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  fontSize: "12px",
+                  padding: "5px 10px",
+                }}
+              >
+                <StarRow rating={Math.round(Number(myAvgRating))} size={12} />
+                <span>{myAvgRating} / 5 ({myTrainerReviews.length} review{myTrainerReviews.length === 1 ? "" : "s"})</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Daily Attendance, Login / Logout & Leaves */}
+        <section className="card data-panel full-panel">
+          <div className="panel-heading report-panel-header">
+            <div>
+              <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <Clock3 size={18} style={{ color: "var(--blue)" }} /> Daily Attendance, Login &amp; Logout
+                <span
+                  className={`badge ${activeTodaySession ? "green" : todayWorkSessions.length ? "blue" : "amber"}`}
+                  style={{ fontVariantNumeric: "tabular-nums", fontSize: "12px" }}
+                >
+                  {formatDurationHms(currentTimerSec)}
+                </span>
+              </h2>
+              <p>
+                Toggle <strong>Login / Logout</strong> for today ({new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}), or record Leave / Week Off.
+                {loggedInToday && !activeTodaySession ? " One login per day completed — next login opens tomorrow from 12:00 AM." : ""}
+              </p>
+            </div>
+            {(activeTrainer?.id || !isAdminPreview) && (
+              <div className="heading-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                <TrainerSessionToggleButton
+                  isLoggedIn={Boolean(activeTodaySession)}
+                  isLoggedOutToday={loggedInToday}
+                  isBusy={punchingSession}
+                  onLogin={handleMarkTrainerLogin}
+                  onLogout={handleMarkTrainerLogout}
+                  trainerLabel={activeTrainer?.full_name || "trainer"}
+                  loginTimeLabel={activeTodaySession?.login_at ? formatClockTime(activeTodaySession.login_at) : ""}
+                />
+                <button
+                  type="button"
+                  className="button"
+                  disabled={savingLeave}
+                  onClick={() => openLeaveModal(null)}
+                >
+                  <CalendarClock size={14} /> Week Off / Leave
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="admin-mini-stats-row" style={{ marginBottom: "14px" }}>
+            <div className="card admin-mini-stat">
+              <span>Today&apos;s Status</span>
+              <strong>
+                {(() => {
+                  const statusMeta = activeTodaySession
+                    ? getTrainerSessionStatusMeta(activeTodaySession)
+                    : latestTodaySession
+                    ? getTrainerSessionStatusMeta(latestTodaySession)
+                    : null;
+                  if (statusMeta) {
+                    return <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>;
+                  }
+                  return <span className="badge amber">Not Marked Yet</span>;
+                })()}
+              </strong>
+            </div>
+            <div className="card admin-mini-stat">
+              <span>Today Login Time</span>
+              <strong>
+                {todayWorkSessions[0]?.login_at ? formatClockTime(todayWorkSessions[0].login_at) : "—"}
+              </strong>
+            </div>
+            <div className="card admin-mini-stat">
+              <span>Today Logout Time</span>
+              <strong>
+                {todayWorkSessions[0]?.logout_at
+                  ? formatClockTime(todayWorkSessions[0].logout_at)
+                  : activeTodaySession
+                  ? "Active now"
+                  : "—"}
+              </strong>
+            </div>
+            <div className="card admin-mini-stat">
+              <span>Today Total Duration</span>
+              <strong>
+                {todayWorkSessions.length ? formatDurationSeconds(todayTotalDurationSeconds) : "—"}
+              </strong>
+            </div>
+          </div>
+
+          {mySessions.length > 0 ? (
+            <div>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                  <span className="badge green">Present: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "present").length}</span>
+                  <span className="badge rose">Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "leave").length}</span>
+                  <span className="badge blue">Week Off: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "week_off").length}</span>
+                  <span className="badge rose">Sick Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "sick_leave").length}</span>
+                  <span className="badge amber">Other Leaves: {mySessions.filter((s) => ["casual_leave", "half_day", "permission"].includes(getTrainerSessionStatusMeta(s).id)).length}</span>
+                </div>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <select
+                    className="admin-filter-select"
+                    value={sessionHistoryFilter}
+                    onChange={(e) => setSessionHistoryFilter(e.target.value)}
+                    aria-label="Filter my daily attendance history"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="present">Present</option>
+                    {TRAINER_LEAVE_TYPES.map((st) => (
+                      <option key={st.id} value={st.id}>{st.label}</option>
+                    ))}
+                  </select>
+                  {filteredMySessions.length > 14 && (
+                    <button
+                      type="button"
+                      className="button compact"
+                      onClick={() => setShowAllSessions((prev) => !prev)}
+                    >
+                      {showAllSessions ? "Show Latest 14" : `Show All (${filteredMySessions.length})`}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Status</th>
+                      <th>Login Time</th>
+                      <th>Logout Time</th>
+                      <th>Duration</th>
+                      <th>Note</th>
+                      <th>Edit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleMySessions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: "center", padding: "18px" }}>
+                          No attendance records match this filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      visibleMySessions.map((s) => {
+                        const meta = getTrainerSessionStatusMeta(s);
+                        const secs = computeTrainerSessionSeconds(s, nowTickMs);
+                        return (
+                          <tr key={s.id}>
+                            <td><strong>{formatReadableDay(getSessionDayIso(s))}</strong></td>
+                            <td><span className={`badge ${meta.badge}`}>{meta.label}</span></td>
+                            <td>{s.login_at ? formatClockTime(s.login_at) : "—"}</td>
+                            <td>
+                              {s.logout_at
+                                ? formatClockTime(s.logout_at)
+                                : meta.isActive
+                                ? "Active session"
+                                : "—"}
+                            </td>
+                            <td>
+                              {secs !== null ? (
+                                <span className="report-duration-chip"><Clock3 size={12} /> {formatDurationSeconds(secs)}</span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td>{s.note || "—"}</td>
+                            <td>
+                              {meta.id !== "present" ? (
+                                <button
+                                  type="button"
+                                  className="button compact"
+                                  onClick={() => openLeaveModal(s)}
+                                  title="Edit leave / week off note or date"
+                                >
+                                  <Pencil size={12} />
+                                </button>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="portal-empty compact" style={{ padding: "18px" }}>
+              <Clock3 size={18} />
+              <span>No attendance logs recorded yet. Use the Login toggle above to clock in for today.</span>
+            </div>
+          )}
+        </section>
+
+        {/* 3. Change / Set Password */}
+        <section className="card panel">
+          <div className="panel-heading" style={{ marginBottom: "14px" }}>
+            <div>
+              <h2 style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <KeyRound size={18} style={{ color: "#4f46e5" }} /> Change Login Password
+              </h2>
+              <p>
+                {isAdminPreview
+                  ? `Set a new login password for ${activeTrainer?.full_name || activeTrainer?.email || "this trainer"}.`
+                  : "Update your LearnForge Trainer Portal login password anytime."}
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleTrainerPasswordSubmit}
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: "12px",
+              alignItems: "end",
+            }}
+          >
+            <label className="form-field" style={{ margin: 0 }}>
+              <span>New Password (min 6 characters) *</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <input
+                  type={showTrainerPasswordInput ? "text" : "password"}
+                  minLength={6}
+                  required
+                  placeholder="Enter new password"
+                  value={newTrainerPassword}
+                  onChange={(e) => {
+                    setNewTrainerPassword(e.target.value);
+                    if (passwordError) setPasswordError("");
+                  }}
+                />
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => setShowTrainerPasswordInput((v) => !v)}
+                  title={showTrainerPasswordInput ? "Hide password" : "Show password"}
+                >
+                  {showTrainerPasswordInput ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+            </label>
+
+            <label className="form-field" style={{ margin: 0 }}>
+              <span>Confirm Password *</span>
+              <input
+                type={showTrainerPasswordInput ? "text" : "password"}
+                minLength={6}
+                required
+                placeholder="Re-enter new password"
+                value={confirmTrainerPassword}
+                onChange={(e) => {
+                  setConfirmTrainerPassword(e.target.value);
+                  if (passwordError) setPasswordError("");
+                }}
+              />
+            </label>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                type="submit"
+                className="button primary"
+                disabled={savingPassword}
+              >
+                <KeyRound size={14} /> {savingPassword ? "Updating…" : "Update Password"}
+              </button>
+            </div>
+          </form>
+          {passwordError && (
+            <div className="form-error" style={{ marginTop: "10px" }}>
+              {passwordError}
+            </div>
+          )}
+        </section>
+
+        {/* 4. Ratings & Student Reviews */}
+        <section className="card panel">
+          <div className="panel-heading" style={{ marginBottom: "14px" }}>
+            <div>
+              <h2 style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <Star size={18} fill="#f59e0b" style={{ color: "#f59e0b" }} />
+                <span>Ratings &amp; Student Reviews</span>
+                {myTrainerReviews.length > 0 && (
+                  <span className="badge amber" style={{ background: "#fef3c7", color: "#92400e", border: "1px solid #fde68a", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <StarRow rating={Math.round(Number(myAvgRating))} size={12} />
+                    <span>{myAvgRating} / 5 ({myTrainerReviews.length})</span>
+                  </span>
+                )}
+              </h2>
+              <p>Verified star ratings and feedback submitted by students for your training.</p>
+            </div>
+            <button className="button compact" type="button" onClick={() => setViewingMyProfileModal(true)}>
+              <Star size={13} style={{ color: "#f59e0b" }} /> Full Profile &amp; Reviews Modal
+            </button>
+          </div>
+
+          {myTrainerReviews.length > 0 ? (
+            <div className="trainer-reviews-grid">
+              {myTrainerReviews.map((rev) => {
+                const reviewerMeta = formatReviewerMeta(rev);
+                const extraPraise = getExtendedConsentFeedback(rev);
+                const revDate = getReviewTimestamp(rev);
+                return (
+                  <div
+                    key={rev.id}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: "10px",
+                      background: "#f8fafc",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                      <div>
+                        <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                        {reviewerMeta && (
+                          <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "1px" }}>{reviewerMeta}</div>
+                        )}
+                      </div>
+                      <StarRow rating={rev.rating} size={13} />
+                    </div>
+                    {(rev.course_name || rev.can_use_on_dashboard === false) && (
+                      <div style={{ marginTop: "6px", display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        {rev.course_name && (
+                          <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            {rev.course_name}
+                          </span>
+                        )}
+                        {rev.can_use_on_dashboard === false && (
+                          <span className="badge gray" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            Hidden from Student Portal
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {rev.review_text && (
+                      <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45 }}>
+                        {rev.review_text}
+                      </p>
+                    )}
+                    {extraPraise && (
+                      <p style={{ margin: "4px 0", fontSize: "11.5px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.4 }}>
+                        &ldquo;{extraPraise}&rdquo;
+                      </p>
+                    )}
+                    <small style={{ fontSize: "11px", color: "var(--muted)" }}>
+                      {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(revDate)) : ""}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-empty compact" style={{ padding: "18px" }}>
+              <Star size={18} />
+              <span>No student reviews yet. Reviews shared by students on your trainer profile will appear here.</span>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
   // ----------------------------------------------------
   // Main Layout
   // ----------------------------------------------------
@@ -7880,10 +8123,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           className="profile"
           style={{ cursor: "pointer" }}
           onClick={() => {
-            setViewingMyProfileModal(true);
+            setActiveTab("My Profile");
             setMobileNavOpen(false);
           }}
-          title="Click to view trainer profile and student reviews"
+          title="Open My Profile, Daily Attendance, Password & Ratings"
         >
           <span className="profile-avatar">
             {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}
@@ -7980,7 +8223,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     >
                       {trainersList.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.full_name || t.email} {t.timing ? `(${t.timing})` : ""}
+                          {t.full_name || t.email}
                         </option>
                       ))}
                     </select>
@@ -8067,68 +8310,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               )}
             </div>
 
-            <span className="top-avatar" title={activeTrainer?.email || user?.email}>
+            <span
+              className="top-avatar"
+              style={{ cursor: "pointer" }}
+              onClick={() => setActiveTab("My Profile")}
+              title={`${activeTrainer?.email || user?.email || "Trainer"} — Click to open My Profile`}
+            >
               {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}
             </span>
-
-            {(activeTrainer?.id || !isAdminPreview) && (
-              <>
-                <span
-                  className={`badge ${activeTodaySession ? "green" : todayWorkSessions.length ? "blue" : "amber"}`}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                    padding: "5px 10px",
-                    fontSize: "12px",
-                    fontWeight: 700,
-                  }}
-                  title={
-                    activeTodaySession
-                      ? `Active session since ${formatClockTime(activeTodaySession.login_at)}`
-                      : todayWorkSessions.length
-                      ? "Today's completed session duration"
-                      : "Today's session timer (click Login to start)"
-                  }
-                >
-                  <Clock3 size={13} />
-                  <span>
-                    {formatDurationHms(
-                      activeTodaySession
-                        ? computeTrainerSessionSeconds(activeTodaySession, nowTickMs)
-                        : todayTotalDurationSeconds
-                    )}
-                  </span>
-                </span>
-                <TrainerSessionToggleButton
-                  compact
-                  isLoggedIn={Boolean(activeTodaySession)}
-                  isLoggedOutToday={loggedInToday}
-                  isBusy={punchingSession}
-                  onLogin={handleMarkTrainerLogin}
-                  onLogout={handleMarkTrainerLogout}
-                  trainerLabel={activeTrainer?.full_name || "trainer"}
-                  loginTimeLabel={activeTodaySession?.login_at ? formatClockTime(activeTodaySession.login_at) : ""}
-                />
-              </>
-            )}
-
-            <button
-              className="button compact"
-              type="button"
-              onClick={() => {
-                setPasswordError("");
-                setNewTrainerPassword("");
-                setConfirmTrainerPassword("");
-                setPasswordModalOpen(true);
-              }}
-              title="Set or change password"
-            >
-              <KeyRound size={13} />
-              <span>Set Password</span>
-            </button>
 
             {isAdminPreview ? (
               <button
@@ -8142,6 +8331,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   gap: "6px",
                   fontWeight: 600,
                   fontSize: "12.5px",
+                  whiteSpace: "nowrap",
                 }}
               >
                 <ArrowLeft size={13} />
@@ -8162,6 +8352,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   background: "#fef2f2",
                   fontWeight: 500,
                   fontSize: "12.5px",
+                  whiteSpace: "nowrap",
                 }}
               >
                 <LogOut size={13} />
@@ -8183,7 +8374,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             >
               {trainersList.map((t) => (
                 <option key={`mob-tr-${t.id}`} value={t.id}>
-                  {t.full_name || t.email} {t.timing ? `(${t.timing})` : ""}
+                  {t.full_name || t.email}
                 </option>
               ))}
             </select>
@@ -8287,6 +8478,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             renderMessages()
           ) : activeTab === "Students" ? (
             renderStudents()
+          ) : activeTab === "My Profile" ? (
+            renderMyProfile()
           ) : (
             renderOverview()
           )}

@@ -3676,6 +3676,48 @@ td {
   white-space: nowrap;
 }
 
+.trainer-app .topbar {
+  min-height: 64px;
+  height: auto;
+  padding: 10px 24px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.trainer-app .topbar-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.trainer-app .top-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.trainer-app .admin-trainer-preview-badge select {
+  max-width: 190px;
+  text-overflow: ellipsis;
+}
+
+.trainer-topbar-session-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1240px) {
+  .topbar .search-box kbd {
+    display: none;
+  }
+}
+
 .form-error, .form-notice {
   padding: 12px 14px;
   border-radius: var(--radius-sm);
@@ -12844,9 +12886,9 @@ body,
     scrollbar-width: none;
     background: #ffffff;
     border-bottom: 1px solid var(--line);
-    position: sticky;
-    top: 60px;
-    z-index: 35;
+    position: relative;
+    top: auto;
+    z-index: 30;
   }
 
   .trainer-app .trainer-mobile-quicknav::-webkit-scrollbar {
@@ -12937,11 +12979,12 @@ body,
 
 @media (max-width: 768px) {
   .trainer-app .topbar {
-    height: 56px !important;
+    min-height: 54px !important;
+    height: auto !important;
+    padding: 8px 14px !important;
   }
 
   .trainer-app .trainer-mobile-quicknav {
-    top: 56px;
     padding: 8px 14px;
   }
 
@@ -13029,8 +13072,9 @@ body,
 
 @media (max-width: 640px) {
   .trainer-app .topbar {
-    padding: 0 10px !important;
-    gap: 6px !important;
+    padding: 8px 12px !important;
+    gap: 8px !important;
+    height: auto !important;
   }
 
   .trainer-app .topbar-left {
@@ -13040,14 +13084,16 @@ body,
   }
 
   .trainer-app .topbar .breadcrumb {
-    max-width: 34vw !important;
+    max-width: 48vw !important;
     font-size: 12px !important;
   }
 
   .trainer-app .top-actions {
-    flex: 0 1 auto !important;
+    flex: 1 1 100% !important;
+    width: 100%;
     min-width: 0 !important;
     gap: 6px !important;
+    justify-content: space-between !important;
   }
 
   .trainer-app .trainer-overview-split {
@@ -13055,8 +13101,14 @@ body,
     gap: 16px;
   }
 
+  .trainer-app .trainer-search-wrap {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
   .trainer-app .topbar .search-box {
-    width: clamp(92px, 26vw, 150px) !important;
+    width: 100% !important;
+    max-width: none !important;
     height: 34px !important;
   }
 

@@ -11,7 +11,7 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
-import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
+import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, getBatchScheduleLabel, getStudentBatchType } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
 import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
@@ -144,11 +144,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     async function fetchStudents() {
       let { data, error: err } = await supabase
         .from("profiles")
-        .select("id, email, full_name, timing, is_approved, trainer_id, can_review_trainer")
+        .select("id, email, full_name, timing, batch_type, is_approved, trainer_id, can_review_trainer")
         .eq("role", "student")
         .order("full_name", { ascending: true });
 
-      if (err && /can_review_trainer|column/i.test(err.message || "")) {
+      if (err && /batch_type|can_review_trainer|column/i.test(err.message || "")) {
         ({ data, error: err } = await supabase
           .from("profiles")
           .select("id, email, full_name, timing, is_approved, trainer_id")
@@ -376,7 +376,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       supabase
         .from("profiles")
-        .select("id, trainer_id, can_review_trainer, classes_completed, classes_completed_at")
+        .select("id, trainer_id, batch_type, can_review_trainer, classes_completed, classes_completed_at")
         .eq("id", studentId)
         .maybeSingle()
         .then(async (r) => {
@@ -3508,6 +3508,17 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           <h1>Welcome, {activeStudent?.full_name || "Student"} <Sparkles className="greeting-icon" size={19} /></h1>
           <p>Your assignments, tests, and campus messages in one place.</p>
           <div className="student-overview-chips" style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
+            <div
+              className="student-timing-chip"
+              style={{
+                width: "fit-content",
+                background: getStudentBatchType(activeStudent) === "weekend" ? "#fef3c7" : "#eef2ff",
+                color: getStudentBatchType(activeStudent) === "weekend" ? "#92400e" : "#3730a3",
+                borderColor: getStudentBatchType(activeStudent) === "weekend" ? "#fde68a" : "#c7d2fe",
+              }}
+            >
+              <CalendarCheck size={13} /> Batch: <strong>{getBatchScheduleLabel(activeStudent)}</strong>
+            </div>
             {activeStudent?.timing && (
               <div className="student-timing-chip" style={{ width: "fit-content" }}>
                 <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>

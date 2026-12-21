@@ -20,7 +20,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
-import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback } from "../lib/attendanceUtils.js";
+import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay } from "../lib/attendanceUtils.js";
 import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchStudentProfilesSafe, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
@@ -139,6 +139,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [ratingAccessSearch, setRatingAccessSearch] = useState("");
   const [ratingAccessFilter, setRatingAccessFilter] = useState("all");
   const [inviteMode, setInviteMode] = useState("single");
+  const [inviteBatchType, setInviteBatchType] = useState("weekday");
   const [studentStatus, setStudentStatus] = useState("all");
   const [studentSearch, setStudentSearch] = useState("");
   const [courseSessionFilter, setCourseSessionFilter] = useState("all");
@@ -146,6 +147,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [attendancePrefillStatus, setAttendancePrefillStatus] = useState("present");
   const [attendanceFormStudentId, setAttendanceFormStudentId] = useState("");
   const [attendanceFormCourseId, setAttendanceFormCourseId] = useState("");
+  const [attendanceFormDate, setAttendanceFormDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [recentInvites, setRecentInvites] = useState([]);
 
   // Notes & Access state
@@ -619,7 +621,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     setBusy(false);
   }
 
-  async function handleConfirmApproveStudent(student, { timing, trainer_id, courseIds = [] }) {
+  async function handleConfirmApproveStudent(student, { timing, batch_type, trainer_id, courseIds = [] }) {
     setBusy(true);
     setError("");
     try {
@@ -629,6 +631,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       const profileUpdates = { is_approved: true };
       if (timing !== undefined) profileUpdates.timing = timing;
+      if (batch_type === "weekday" || batch_type === "weekend") profileUpdates.batch_type = batch_type;
       if (trainer_id !== undefined) profileUpdates.trainer_id = trainer_id || null;
 
       const { error: updateError } = await supabase
@@ -1227,6 +1230,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(event.currentTarget);
+    const chosenBatchType = String(values.get("batch_type") || inviteBatchType || "weekday") === "weekend" ? "weekend" : "weekday";
     const initialPassword =
       inviteMode === "single"
         ? String(values.get("initial_password") || "").trim() || "LearnForge@123"
@@ -1255,7 +1259,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     setError("");
     try {
       const { data, error: inviteError } = await supabase.functions.invoke("admin-actions", {
-        body: { action: "invite_students", students: invitees, appUrl: window.location.origin },
+        body: { action: "invite_students", students: invitees, batchType: chosenBatchType, appUrl: window.location.origin },
       });
       if (inviteError || data?.error) {
         setError(inviteError ? await getFunctionErrorMessage(inviteError) : data.error);
@@ -1263,6 +1267,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         form.reset();
         setShowForm(false);
         setInviteMode("single");
+        setInviteBatchType("weekday");
         if (data.sent > 0) {
           if (data.emailSent) {
             onToast(`${data.sent} student ${data.sent === 1 ? "invitation" : "invitations"} emailed.`);
@@ -1274,14 +1279,18 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         if (data.inviteLinks?.length) {
           setRecentInvites(data.inviteLinks);
         }
-        if (initialPassword && invitees.length > 0) {
+        if (invitees.length > 0) {
           try {
             const targetEmails = invitees.map((i) => i.email);
+            await supabase
+              .from("profiles")
+              .update({ batch_type: chosenBatchType })
+              .in("email", targetEmails);
             const { data: createdProfs } = await supabase
               .from("profiles")
               .select("id, email")
               .in("email", targetEmails);
-            if (Array.isArray(createdProfs) && createdProfs.length > 0) {
+            if (initialPassword && Array.isArray(createdProfs) && createdProfs.length > 0) {
               await supabase.functions.invoke("student-credentials", {
                 body: {
                   action: "bulk_set_passwords",
@@ -1457,18 +1466,22 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         const activeStudents = approvedStudents.filter(
           (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId, student: s, students })
         );
+        const scheduledStudents = activeStudents.filter((s) => isScheduledAttendanceDay(s, attendanceDate));
         const skippedCompletedCount = approvedStudents.length - activeStudents.length;
+        const skippedOffDayCount = activeStudents.length - scheduledStudents.length;
 
-        if (!activeStudents.length) {
+        if (!scheduledStudents.length) {
           setError(
-            approvedStudents.length
+            activeStudents.length
+              ? `No active students have scheduled classes on ${attendanceDate} (Weekday batch runs Mon–Sat; Weekend batch runs Sat–Sun).`
+              : approvedStudents.length
               ? "All approved students in this selection have completed their classes. Attendance cannot be marked."
               : "No approved students available to mark attendance."
           );
           setBusy(false);
           return;
         }
-        const studentIds = activeStudents.map((s) => s.id);
+        const studentIds = scheduledStudents.map((s) => s.id);
         let delQuery = supabase.from("attendance_records").delete().in("student_id", studentIds).eq("attendance_date", attendanceDate);
         if (courseId) {
           delQuery = delQuery.eq("course_id", courseId);
@@ -1491,7 +1504,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           setAttendanceFormStudentId("");
           setAttendanceFormCourseId("");
           onToast(
-            `Attendance marked for ${recordsToInsert.length} student(s) (${status.toUpperCase()}).${skippedCompletedCount ? ` Skipped ${skippedCompletedCount} completed.` : ""}`
+            `Attendance marked for ${recordsToInsert.length} student(s) (${status.toUpperCase()}).${skippedCompletedCount ? ` Skipped ${skippedCompletedCount} completed.` : ""}${skippedOffDayCount ? ` Skipped ${skippedOffDayCount} off-day batch student(s).` : ""}`
           );
           await loadData();
         } catch (batchErr) {
@@ -1503,6 +1516,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       if (isAttendanceLockedForStudent({ enrollments, studentId: selectedStudentId, courseId, students })) {
         setError("This student's class is already marked as Completed. Attendance cannot be marked.");
+        setBusy(false);
+        return;
+      }
+
+      const targetStudent = students.find((s) => s.id === selectedStudentId);
+      if (targetStudent && !isScheduledAttendanceDay(targetStudent, attendanceDate)) {
+        const bLabel = getBatchScheduleLabel(targetStudent);
+        setError(
+          `${targetStudent.full_name || targetStudent.email} is in the ${bLabel}. Attendance is only allowed on their scheduled class days.`
+        );
         setBusy(false);
         return;
       }
@@ -2835,6 +2858,40 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         <label className="form-field"><span>Email address</span><input name="email" type="email" required maxLength="254" autoComplete="email" placeholder="student@example.com" /></label>
         <label className="form-field"><span>Default / initial password</span><input name="initial_password" type="text" defaultValue="LearnForge@123" minLength={6} maxLength={72} autoComplete="new-password" placeholder="Default: LearnForge@123" /></label>
       </> : <label className="form-field"><span>Student list</span><textarea name="invite_list" required rows="7" placeholder={"One student per line:\nstudent@example.com\nFull Name, another@example.com"} /><small>Enter up to 25 students, one per line. Use “Full Name, email” or just an email address.</small></label>}
+      <div className="form-field" style={{ marginTop: "10px" }}>
+        <span>Batch Schedule (Class &amp; Attendance Days) *</span>
+        <input type="hidden" name="batch_type" value={inviteBatchType} />
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "8px", marginTop: "4px" }}>
+          {[
+            { id: "weekday", title: "Weekday Batch", sub: "Classes & Attendance: Monday – Saturday" },
+            { id: "weekend", title: "Weekend Batch", sub: "Classes & Attendance: Saturday & Sunday" },
+          ].map((opt) => {
+            const active = inviteBatchType === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`button ${active ? "primary" : ""}`}
+                onClick={() => setInviteBatchType(opt.id)}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  padding: "10px 12px",
+                  height: "auto",
+                  textAlign: "left",
+                  background: active ? undefined : "#f8fafc",
+                  borderColor: active ? undefined : "#cbd5e1",
+                  color: active ? undefined : "var(--ink)",
+                }}
+              >
+                <strong style={{ fontSize: "13px" }}>{opt.title}</strong>
+                <small style={{ fontSize: "11.5px", opacity: active ? 0.92 : 0.72, fontWeight: 500 }}>{opt.sub}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}><Mail size={14} />{busy ? "Adding students…" : inviteMode === "single" ? "Add student & generate invite" : "Add students & generate invites"}</button></div>
     </form>}
     {showForm && (view === "Courses" || view === "Internships") && <form className="card admin-create-form" onSubmit={createCourse}>
@@ -2988,7 +3045,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       <div className="form-actions"><button className="button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Creating…" : view === "Internships" ? "Create internship" : "Create course"}</button></div>
     </form>}
     {showForm && view === "Attendance" && (() => {
+      const effectiveAttDate = attendanceFormDate || attendancePrefillDate || new Date().toISOString().slice(0, 10);
       const approvedList = students.filter((s) => s.is_approved);
+      const selectedStudentObj = students.find((s) => s.id === attendanceFormStudentId);
       const selectedStudentLocked =
         Boolean(attendanceFormStudentId) &&
         attendanceFormStudentId !== "ALL" &&
@@ -2998,9 +3057,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           courseId: attendanceFormCourseId || null,
           students,
         });
-      const activeForBatchCount = approvedList.filter(
-        (s) => !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId: attendanceFormCourseId || null, student: s, students })
-      ).length;
+      const selectedStudentOffDay =
+        Boolean(selectedStudentObj) &&
+        attendanceFormStudentId !== "ALL" &&
+        !isScheduledAttendanceDay(selectedStudentObj, effectiveAttDate);
+      const activeForBatch = approvedList.filter(
+        (s) =>
+          !isAttendanceLockedForStudent({ enrollments, studentId: s.id, courseId: attendanceFormCourseId || null, student: s, students }) &&
+          isScheduledAttendanceDay(s, effectiveAttDate)
+      );
+      const activeForBatchCount = activeForBatch.length;
       const batchAllLocked = attendanceFormStudentId === "ALL" && activeForBatchCount === 0;
 
       return (
@@ -3021,22 +3087,28 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           >
             <option value="" disabled>Select a student</option>
             <option value="ALL">
-              All Active Students ({activeForBatchCount} active · skips completed)
+              All Active Scheduled Students ({activeForBatchCount} scheduled for {effectiveAttDate})
             </option>
-            {approvedList.map((student) => {
-              const isCompleted = isAttendanceLockedForStudent({
-                enrollments,
-                studentId: student.id,
-                courseId: attendanceFormCourseId || null,
-                student,
-                students,
-              });
-              return (
-                <option key={student.id} value={student.id} disabled={isCompleted}>
-                  {student.full_name || student.email} · {isCompleted ? "Class Completed (Locked)" : student.email}
-                </option>
-              );
-            })}
+            {approvedList
+              .filter(
+                (student) =>
+                  !isAttendanceLockedForStudent({
+                    enrollments,
+                    studentId: student.id,
+                    courseId: attendanceFormCourseId || null,
+                    student,
+                    students,
+                  })
+              )
+              .map((student) => {
+                const scheduledToday = isScheduledAttendanceDay(student, effectiveAttDate);
+                const bLabel = getBatchScheduleLabel(student);
+                return (
+                  <option key={student.id} value={student.id} disabled={!scheduledToday}>
+                    {student.full_name || student.email} · {bLabel}{!scheduledToday ? " (Off Day)" : ""}
+                  </option>
+                );
+              })}
           </select>
         </label>
         <label className="form-field">
@@ -3052,14 +3124,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             ))}
           </select>
         </label>
-        {(selectedStudentLocked || batchAllLocked) && (
+        {(selectedStudentLocked || selectedStudentOffDay || batchAllLocked) && (
           <div
             style={{
               padding: "10px 14px",
-              background: "#f0fdf4",
-              border: "1px solid #86efac",
+              background: selectedStudentOffDay ? "#fef3c7" : "#f0fdf4",
+              border: `1px solid ${selectedStudentOffDay ? "#fde68a" : "#86efac"}`,
               borderRadius: "8px",
-              color: "#166534",
+              color: selectedStudentOffDay ? "#92400e" : "#166534",
               fontSize: "12.5px",
               fontWeight: 600,
               display: "flex",
@@ -3069,15 +3141,23 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           >
             <CheckCircle2 size={15} />
             <span>
-              {batchAllLocked
-                ? "All students in this course/selection have already completed their classes. Attendance cannot be marked."
+              {selectedStudentOffDay
+                ? `${selectedStudentObj?.full_name || "This student"} is on ${getBatchScheduleLabel(selectedStudentObj)} — no class scheduled on ${effectiveAttDate}.`
+                : batchAllLocked
+                ? `No active students have classes scheduled on ${effectiveAttDate} (Weekday: Mon–Sat · Weekend: Sat–Sun).`
                 : "This student's class is marked as Completed. Attendance cannot be marked."}
             </span>
           </div>
         )}
         <label className="form-field">
           <span>Date</span>
-          <input name="attendance_date" type="date" required defaultValue={attendancePrefillDate || new Date().toISOString().slice(0, 10)} />
+          <input
+            name="attendance_date"
+            type="date"
+            required
+            value={effectiveAttDate}
+            onChange={(e) => setAttendanceFormDate(e.target.value)}
+          />
         </label>
         <label className="form-field">
           <span>Status</span>
@@ -3109,7 +3189,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           >
             Cancel
           </button>
-          <button className="button primary" disabled={busy || selectedStudentLocked || batchAllLocked}>
+          <button className="button primary" disabled={busy || selectedStudentLocked || selectedStudentOffDay || batchAllLocked}>
             {busy ? "Saving…" : "Save attendance"}
           </button>
         </div>
@@ -3864,6 +3944,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
                 {/* Meta Information Container (Timing, Notes & Courses) */}
                 <div className="student-item-meta">
+                  <span
+                    className="student-timing-chip"
+                    style={{
+                      background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
+                      color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
+                      borderColor: getStudentBatchType(student) === "weekend" ? "#fde68a" : "#c7d2fe",
+                    }}
+                  >
+                    <CalendarClock size={12} /> <strong>{getBatchScheduleLabel(student)}</strong>
+                  </span>
                   <span className="student-timing-chip">
                     <Clock3 size={12} /> Class Timing: <strong>{student.timing || "Full Time (09:30 AM - 06:30 PM)"}</strong>
                   </span>
@@ -4167,7 +4257,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       <section className="card student-admin-directory">
         <div className="student-admin-toolbar admin-trainers-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-          <div className="search-box admin-toolbar-search" style={{ maxWidth: "340px", flex: "1 1 220px", minWidth: 0 }}>
+          <div className="search-box admin-toolbar-search" style={{ maxWidth: "360px", flex: "1 1 240px", minWidth: 0 }}>
             <Search size={15} />
             <input
               type="search"
@@ -4175,14 +4265,34 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               value={trainerSearch}
               onChange={(e) => setTrainerSearch(e.target.value)}
             />
+            {trainerSearch && (
+              <button
+                type="button"
+                className="trainer-search-clear-btn"
+                onClick={() => setTrainerSearch("")}
+                title="Clear trainer search"
+                aria-label="Clear trainer search"
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            className="button primary"
-            onClick={() => setShowTrainerModal(true)}
-          >
-            <Plus size={14} /> Add Trainer Account
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="button"
+              onClick={() => openTrainerSessionModal(null)}
+            >
+              <CalendarPlus size={14} /> Mark Week Off / Leave
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => setShowTrainerModal(true)}
+            >
+              <Plus size={14} /> Add Trainer Account
+            </button>
+          </div>
         </div>
 
         <section className="admin-work-list student-cards-grid trainer-cards-grid">
@@ -5615,6 +5725,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         onDeleteRecord={(record) => deleteRecord(record)}
         onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
           setAttendancePrefillDate(selectedDate);
+          setAttendanceFormDate(selectedDate || new Date().toISOString().slice(0, 10));
           setAttendancePrefillStatus(defaultStatus);
           setAttendanceFormStudentId(defaultStatus === "holiday" ? "ALL" : (prefillStudent || ""));
           setAttendanceFormCourseId(prefillCourse || "");

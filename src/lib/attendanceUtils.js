@@ -155,3 +155,99 @@ export async function updateAttendanceWithFallback(supabase, recordId, rawPayloa
   throw error;
 }
 
+/**
+ * Computes a single student's attendance rate % from their records (ignoring holidays).
+ */
+export function computeStudentAttendanceRate(records = []) {
+  let present = 0;
+  let late = 0;
+  let absent = 0;
+  for (const r of records) {
+    const st = normalizeAttendanceStatus(r);
+    if (st === "present") present++;
+    else if (st === "late") late++;
+    else if (st === "absent") absent++;
+  }
+  const workingDays = present + late + absent;
+  return workingDays > 0 ? Math.round(((present + late * 0.5) / workingDays) * 100) : 100;
+}
+
+/**
+ * Computes a fair per-student average attendance rate across a cohort/student list,
+ * so a single student with many historical absent rows does not unfairly skew the whole class.
+ */
+export function computeCohortAttendanceRate(studentIds = [], records = []) {
+  const byStudent = new Map();
+  for (const r of records) {
+    if (!r?.student_id) continue;
+    const st = normalizeAttendanceStatus(r);
+    if (st === "holiday") continue;
+    if (!byStudent.has(r.student_id)) byStudent.set(r.student_id, []);
+    byStudent.get(r.student_id).push(r);
+  }
+  const targetIds = Array.isArray(studentIds) && studentIds.length > 0
+    ? studentIds.filter((id) => byStudent.has(id))
+    : Array.from(byStudent.keys());
+
+  if (targetIds.length === 0) return 100;
+  const totalPct = targetIds.reduce(
+    (sum, sid) => sum + computeStudentAttendanceRate(byStudent.get(sid) || []),
+    0
+  );
+  return Math.round(totalPct / targetIds.length);
+}
+
+/**
+ * Resolves a student's batch type ('weekday' or 'weekend').
+ */
+export function getStudentBatchType(student) {
+  const explicit = String(student?.batch_type || "").toLowerCase().trim();
+  if (explicit === "weekend" || explicit === "weekday") return explicit;
+  const timing = String(student?.timing || "").toLowerCase();
+  if (timing.includes("weekend") || timing.includes("sat") && timing.includes("sun")) {
+    return "weekend";
+  }
+  return "weekday";
+}
+
+/**
+ * Human-readable batch schedule label.
+ */
+export function getBatchScheduleLabel(batchTypeOrStudent) {
+  const type =
+    typeof batchTypeOrStudent === "string"
+      ? String(batchTypeOrStudent).toLowerCase().trim() === "weekend"
+        ? "weekend"
+        : "weekday"
+      : getStudentBatchType(batchTypeOrStudent);
+  return type === "weekend" ? "Weekend (Sat–Sun)" : "Weekday (Mon–Sat)";
+}
+
+/**
+ * Parses a YYYY-MM-DD date string safely at local noon and returns 0 (Sun) .. 6 (Sat), or -1 if invalid.
+ */
+export function getDayOfWeekFromIso(dateIso) {
+  if (!dateIso) return -1;
+  const str = String(dateIso).slice(0, 10);
+  const d = new Date(`${str}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return -1;
+  return d.getDay();
+}
+
+/**
+ * Checks whether a student has scheduled class/attendance on the given YYYY-MM-DD date:
+ * - 'weekday' students: Monday to Saturday (1..6); Sunday (0) is off.
+ * - 'weekend' students: Saturday & Sunday (6, 0); Monday to Friday (1..5) are off.
+ */
+export function isScheduledAttendanceDay(student, dateIso) {
+  const dow = getDayOfWeekFromIso(dateIso);
+  if (dow < 0) return true;
+  const batchType = getStudentBatchType(student);
+  if (batchType === "weekend") {
+    return dow === 0 || dow === 6;
+  }
+  return dow >= 1 && dow <= 6;
+}
+
+
+

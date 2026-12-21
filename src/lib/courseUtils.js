@@ -181,6 +181,11 @@ export async function fetchStudentProfilesSafe(
   };
 
   let res = await buildQuery(
+    "id, email, full_name, is_approved, timing, batch_type, trainer_id, can_review_trainer, classes_completed, classes_completed_at, created_at"
+  );
+  if (!res.error) return res;
+
+  res = await buildQuery(
     "id, email, full_name, is_approved, timing, trainer_id, can_review_trainer, classes_completed, classes_completed_at, created_at"
   );
   if (!res.error) return res;

@@ -375,6 +375,18 @@ function App({ user, profile, supabase, onSignOut }) {
   const [storageStats, setStorageStats] = useState(null);
   const [pendingDownloadsCount, setPendingDownloadsCount] = useState(0);
   const notificationRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!supabase) return;
@@ -769,7 +781,33 @@ function App({ user, profile, supabase, onSignOut }) {
         <header className="topbar">
           <div className="topbar-left"><button className="mobile-menu icon-button" onClick={() => setMobileNavOpen((open) => !open)} aria-label="Toggle navigation"><Menu size={18} /></button><div className="breadcrumb">Workspace <span>/</span> <strong>{activeView}</strong></div></div>
           <div className="top-actions">
-            <label className="search-box"><Search size={15} /><input type="search" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={(event) => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label>
+            <label className="search-box">
+              <Search size={15} />
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label={searchLabel}
+                placeholder={searchLabel}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  className="trainer-search-clear-btn"
+                  onClick={() => {
+                    setQuery("");
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  title="Clear search"
+                >
+                  <X size={12} />
+                </button>
+              ) : (
+                <kbd>⌘ K</kbd>
+              )}
+            </label>
             <div className="notification-wrap" ref={notificationRef}>
               <button className="icon-button notification-button" type="button" aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`} aria-expanded={notificationOpen} onClick={() => setNotificationOpen((open) => !open)}><Bell size={16} />{unreadCount > 0 && <span className="notification-dot" />}</button>
               {notificationOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button type="button" onClick={markAllRead} disabled={!unreadCount}>Mark all read</button></div>

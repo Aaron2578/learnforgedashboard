@@ -166,9 +166,11 @@ Deno.serve(async (request) => {
   if (payload.action === "invite_students") {
     const invitees = Array.isArray(payload.students) ? payload.students : [];
     if (!invitees.length || invitees.length > 25) return response({ error: "Choose between 1 and 25 students to invite." }, 400);
+    const defaultBatchType = payload.batchType === "weekend" ? "weekend" : "weekday";
     const normalized = invitees.map((item) => ({
       email: typeof item?.email === "string" ? item.email.trim().toLowerCase() : "",
       fullName: typeof item?.fullName === "string" ? item.fullName.trim() : "",
+      batchType: item?.batchType === "weekend" ? "weekend" : (item?.batchType === "weekday" ? "weekday" : defaultBatchType),
     }));
     const invalid = normalized.find((item) =>
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.email)
@@ -238,6 +240,15 @@ Deno.serve(async (request) => {
         } catch (emailErr) {
           console.warn(`SendGrid email to ${invitee.email} failed:`, emailErr);
         }
+      }
+
+      try {
+        await adminClient
+          .from("profiles")
+          .update({ batch_type: invitee.batchType })
+          .eq("email", invitee.email);
+      } catch (batchErr) {
+        console.warn(`Could not persist batch_type for ${invitee.email}:`, batchErr);
       }
 
       sent.push(invitee.email);
