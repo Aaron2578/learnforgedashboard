@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Award, BookOpen, Briefcase, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
+  ArrowLeft, ArrowRight, Award, BookOpen, Briefcase, CalendarCheck, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
   Copy, Download, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
   Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Paperclip, Plus, Send,
   Shield, ShieldCheck, Sparkles, Star, Trash2, Unlock, Upload, Users, X,
@@ -188,6 +188,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [portalEnrollmentsRoster, setPortalEnrollmentsRoster] = useState([]);
   const [studentCanReviewGlobal, setStudentCanReviewGlobal] = useState(false);
   const [studentClassesCompletedGlobal, setStudentClassesCompletedGlobal] = useState(false);
+  const [studentBatchTypeGlobal, setStudentBatchTypeGlobal] = useState("weekday");
   const [selfProfileLoaded, setSelfProfileLoaded] = useState(false);
   const [inlineReviewDrafts, setInlineReviewDrafts] = useState({});
   const [inlineReviewSavingId, setInlineReviewSavingId] = useState("");
@@ -471,6 +472,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setStudentCanReviewGlobal(resolvedCanReview);
     setSelfProfileLoaded(Boolean(selfProf || rpcStudentMatch));
     setStudentClassesCompletedGlobal(Boolean(selfProf?.classes_completed || rpcStudentMatch?.classes_completed));
+    setStudentBatchTypeGlobal(selfProf?.batch_type || rpcStudentMatch?.batch_type || "weekday");
 
     if (reviewsResult?.error) {
       const msg = (reviewsResult.error.message || "").toLowerCase();
@@ -3508,17 +3510,25 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           <h1>Welcome, {activeStudent?.full_name || "Student"} <Sparkles className="greeting-icon" size={19} /></h1>
           <p>Your assignments, tests, and campus messages in one place.</p>
           <div className="student-overview-chips" style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
-            <div
-              className="student-timing-chip"
-              style={{
-                width: "fit-content",
-                background: getStudentBatchType(activeStudent) === "weekend" ? "#fef3c7" : "#eef2ff",
-                color: getStudentBatchType(activeStudent) === "weekend" ? "#92400e" : "#3730a3",
-                borderColor: getStudentBatchType(activeStudent) === "weekend" ? "#fde68a" : "#c7d2fe",
-              }}
-            >
-              <CalendarCheck size={13} /> Batch: <strong>{getBatchScheduleLabel(activeStudent)}</strong>
-            </div>
+            {(() => {
+              const resolvedBatchSource = selfProfileLoaded
+                ? { ...(activeStudent || {}), batch_type: studentBatchTypeGlobal }
+                : activeStudent;
+              const isWeekendBatch = getStudentBatchType(resolvedBatchSource) === "weekend";
+              return (
+                <div
+                  className="student-timing-chip"
+                  style={{
+                    width: "fit-content",
+                    background: isWeekendBatch ? "#fef3c7" : "#eef2ff",
+                    color: isWeekendBatch ? "#92400e" : "#3730a3",
+                    borderColor: isWeekendBatch ? "#fde68a" : "#c7d2fe",
+                  }}
+                >
+                  <CalendarCheck size={13} /> Batch: <strong>{getBatchScheduleLabel(resolvedBatchSource)}</strong>
+                </div>
+              );
+            })()}
             {activeStudent?.timing && (
               <div className="student-timing-chip" style={{ width: "fit-content" }}>
                 <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
