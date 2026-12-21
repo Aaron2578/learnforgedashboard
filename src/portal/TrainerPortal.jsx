@@ -1742,6 +1742,42 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     if (switchTab) setActiveTab("Assignments");
   }
 
+  function openCreateTestModal(switchTab = false) {
+    setEditingTrainerTest(null);
+    setTestTitle("");
+    setTestDescription("");
+    setTestCourseId(myTrainerCourses[0]?.id || "");
+    setTestTotalMarks(100);
+    setTestDuration(60);
+    setTestExternalUrl("");
+    setTestDeliveryType("built_in");
+    setTestRawJson("");
+    setTestProctorSettings({
+      durationMinutes: 30,
+      requireCamera: false,
+      allowCameraOff: false,
+      trackTabSwitches: true,
+      maxTabSwitches: 3,
+      passingPercentage: 50,
+      showMarks: true,
+    });
+    setTestTargetStudentIds(Array.from(myAssignedStudentIds));
+    setShowCreateTestModal(true);
+    if (switchTab) setActiveTab("Tests");
+  }
+
+  function openTaskOrNoteForm(targetTab = "Notes") {
+    const isNotes = targetTab === "Notes";
+    setTaskTitle("");
+    setTaskInstructions("");
+    setTaskDueAt("");
+    setTaskCourseId(myTrainerCourses[0]?.id || "");
+    setTaskCategory(isNotes ? "Class Notes" : "Task");
+    setTaskSelectedStudents(Array.from(myAssignedStudentIds));
+    setShowTaskForm(true);
+    setActiveTab(targetTab);
+  }
+
   function openEditAssignmentModal(assignment, recips = []) {
     setEditingAssignment(assignment);
     setAssignmentTitle(assignment.title || "");
@@ -2850,206 +2886,203 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </article>
         </section>
 
-        {/* Courses & Quick Actions Grid */}
-        <div className="trainer-overview-split">
-          <article className="card panel trainer-active-courses-panel">
-            <div className="panel-heading" style={{ marginBottom: "14px" }}>
-              <div>
-                <h2>Active Courses &amp; Subjects</h2>
-                <p>Curriculums, syllabus readiness, and student counts</p>
-              </div>
-              <button
-                className="button compact"
-                type="button"
-                onClick={() => {
-                  setSyllabusCourseFilter("all");
-                  setActiveTab("Syllabus");
-                }}
-              >
-                View Syllabi
-              </button>
-            </div>
+        {/* Quick Trainer Actions Row + Active Courses & Subjects */}
+        {(() => {
+          const courseSearch = query.trim().toLowerCase();
+          const filteredTrainerCourses = myTrainerCourses.filter((course) => {
+            if (!courseSearch) return true;
+            return `${course.code || ""} ${course.name || ""} ${course.department || ""} ${course.schedule || ""} ${course.room || ""}`
+              .toLowerCase()
+              .includes(courseSearch);
+          });
 
-            <div className="trainer-course-list">
-              {myTrainerCourses
-                .filter((course) => {
-                  const q = query.trim().toLowerCase();
-                  if (!q) return true;
-                  return `${course.code || ""} ${course.name || ""} ${course.department || ""} ${course.schedule || ""} ${course.room || ""}`
-                    .toLowerCase()
-                    .includes(q);
-                })
-                .map((course) => {
-                const enrolledCount = enrollments.filter((e) => e.course_id === course.id && myAssignedStudentIds.has(e.student_id)).length;
-                const courseSyllabiCount = materials.filter(
-                  (m) => m.category === "Syllabus" && m.course_id === course.id
-                ).length;
+          const quickActions = [
+            {
+              key: "attendance",
+              tone: "indigo",
+              title: "Take Attendance",
+              subtitle: "Present, Late, Absent, or Holiday",
+              icon: CalendarCheck,
+              onClick: () => setActiveTab("Attendance"),
+            },
+            {
+              key: "assignment",
+              tone: "green",
+              title: "New Assignment",
+              subtitle: "Create coursework with marks",
+              icon: BookOpen,
+              onClick: () => openCreateAssignmentModal(true),
+            },
+            {
+              key: "note",
+              tone: "amber",
+              title: "Add Course Note",
+              subtitle: "Share notes & Drive links",
+              icon: FileText,
+              onClick: () => openTaskOrNoteForm("Notes"),
+            },
+            {
+              key: "test",
+              tone: "purple",
+              title: "Create Test",
+              subtitle: "Quizzes & evaluations",
+              icon: ClipboardList,
+              onClick: () => openCreateTestModal(true),
+            },
+          ];
 
-                return (
-                  <div
-                    key={course.id}
-                    className="trainer-course-row"
-                    onClick={() => {
-                      setSyllabusCourseFilter(course.id);
-                      setSyllabusCourseId(course.id);
-                      setActiveTab("Syllabus");
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSyllabusCourseFilter(course.id);
-                        setSyllabusCourseId(course.id);
-                        setActiveTab("Syllabus");
-                      }
-                    }}
-                    title={`Open syllabus for ${course.name}`}
-                  >
-                    <div className="trainer-course-row-top">
-                      <div className="trainer-course-badges">
-                        <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>
-                        {course.department && (
-                          <span className="course-dept-badge" style={{ fontSize: "10.5px" }}>{course.department}</span>
-                        )}
-                      </div>
-                      <div className="trainer-course-status-badges">
-                        <span className={`trainer-syllabus-status-pill ${courseSyllabiCount > 0 ? "ready" : "missing"}`}>
-                          <BookOpen size={11} />
-                          <span>{courseSyllabiCount > 0 ? `${courseSyllabiCount} Syllabus` : "Needs Syllabus"}</span>
-                        </span>
-                        <span className="badge blue trainer-course-count-badge">
-                          <Users size={11} /> {enrolledCount} Student{enrolledCount === 1 ? "" : "s"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="trainer-course-row-body">
-                      <strong className="trainer-course-row-title">{course.name}</strong>
-                      <span className="trainer-course-open-hint">Open Syllabus →</span>
-                    </div>
-
-                    <div className="trainer-course-row-meta">
-                      <span className="course-meta-chip">
-                        <Clock3 size={12} /> {course.schedule || "Regular schedule"}
-                      </span>
-                      <span className="course-meta-chip">
-                        <MapPin size={12} /> {course.room ? `Room ${course.room}` : "Room TBD"}
-                      </span>
-                    </div>
+          return (
+            <div className="trainer-overview-stack">
+              <article className="card panel trainer-quick-actions-panel">
+                <div className="panel-heading" style={{ marginBottom: "14px" }}>
+                  <div>
+                    <h2>Quick Trainer Actions</h2>
+                    <p>Common actions at a single tap</p>
                   </div>
-                );
-              })}
-              {!myTrainerCourses.length && <div className="portal-empty compact"><span>No courses assigned to you yet.</span></div>}
+                </div>
+
+                <div className="trainer-quick-actions-grid">
+                  {quickActions.map((action) => {
+                    const ActionIcon = action.icon;
+                    return (
+                      <button
+                        key={action.key}
+                        className={`trainer-quick-action-tile tone-${action.tone}`}
+                        type="button"
+                        onClick={action.onClick}
+                      >
+                        <span className={`trainer-qa-icon tone-${action.tone}`}>
+                          <ActionIcon size={18} />
+                        </span>
+                        <div className="trainer-qa-copy">
+                          <strong>{action.title}</strong>
+                          <span>{action.subtitle}</span>
+                        </div>
+                        <ArrowRight size={14} className="trainer-qa-arrow" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </article>
+
+              <article className="card panel trainer-active-courses-panel">
+                <div className="panel-heading" style={{ marginBottom: "14px" }}>
+                  <div>
+                    <h2>Active Courses &amp; Subjects</h2>
+                    <p>Curriculums, syllabus readiness, and student counts</p>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <button
+                      className="button compact"
+                      type="button"
+                      onClick={() => setActiveTab("Courses")}
+                    >
+                      All Courses ({myTrainerCourses.length})
+                    </button>
+                    <button
+                      className="button compact primary"
+                      type="button"
+                      onClick={() => {
+                        setSyllabusCourseFilter("all");
+                        setActiveTab("Syllabus");
+                      }}
+                    >
+                      View Syllabi
+                    </button>
+                  </div>
+                </div>
+
+                <div className="trainer-course-list">
+                  {filteredTrainerCourses.map((course) => {
+                    const courseAssignedEnrolled = enrollments.filter(
+                      (e) => e.course_id === course.id && myAssignedStudentIds.has(e.student_id)
+                    ).length;
+                    const courseTotalEnrolled = enrollments.filter((e) => e.course_id === course.id).length;
+                    const enrolledCount = courseAssignedEnrolled || courseTotalEnrolled;
+                    const courseSyllabiCount = materials.filter(
+                      (m) => m.category === "Syllabus" && m.course_id === course.id
+                    ).length;
+                    const courseAssignmentsCount = myTrainerAssignments.filter(
+                      (a) => a.course_id === course.id
+                    ).length;
+
+                    return (
+                      <div
+                        key={course.id}
+                        className="trainer-course-row"
+                        onClick={() => {
+                          setSyllabusCourseFilter(course.id);
+                          setSyllabusCourseId(course.id);
+                          setActiveTab("Syllabus");
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSyllabusCourseFilter(course.id);
+                            setSyllabusCourseId(course.id);
+                            setActiveTab("Syllabus");
+                          }
+                        }}
+                        title={`Open syllabus for ${course.name}`}
+                      >
+                        <div className="trainer-course-row-top">
+                          <div className="trainer-course-badges">
+                            {course.code && (
+                              <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>
+                            )}
+                            {course.department && (
+                              <span className="course-dept-badge" style={{ fontSize: "10.5px" }}>{course.department}</span>
+                            )}
+                          </div>
+                          <div className="trainer-course-status-badges">
+                            <span className={`trainer-syllabus-status-pill ${courseSyllabiCount > 0 ? "ready" : "missing"}`}>
+                              <BookOpen size={11} />
+                              <span>{courseSyllabiCount > 0 ? `${courseSyllabiCount} Syllabus` : "Needs Syllabus"}</span>
+                            </span>
+                            <span className="badge blue trainer-course-count-badge">
+                              <Users size={11} /> {enrolledCount} Student{enrolledCount === 1 ? "" : "s"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="trainer-course-row-body">
+                          <strong className="trainer-course-row-title">{course.name}</strong>
+                          <span className="trainer-course-open-hint">
+                            Open Syllabus <ArrowRight size={12} />
+                          </span>
+                        </div>
+
+                        <div className="trainer-course-row-meta">
+                          <span className="course-meta-chip">
+                            <Clock3 size={12} /> {course.schedule || "Flexible schedule"}
+                          </span>
+                          <span className="course-meta-chip">
+                            <MapPin size={12} /> {course.room ? `Room ${course.room}` : "Live / Hybrid"}
+                          </span>
+                          <span className="course-meta-chip">
+                            <ClipboardList size={12} /> {courseAssignmentsCount} Assignment{courseAssignmentsCount === 1 ? "" : "s"}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {!myTrainerCourses.length && (
+                    <div className="portal-empty compact">
+                      <span>No courses assigned to you yet.</span>
+                    </div>
+                  )}
+                  {myTrainerCourses.length > 0 && !filteredTrainerCourses.length && (
+                    <div className="portal-empty compact">
+                      <span>No active courses match &ldquo;{query.trim()}&rdquo;.</span>
+                    </div>
+                  )}
+                </div>
+              </article>
             </div>
-          </article>
-
-          <article className="card panel">
-            <div className="panel-heading" style={{ marginBottom: "14px" }}>
-              <div>
-                <h2>Quick Trainer Actions</h2>
-                <p>Common actions at a single tap</p>
-              </div>
-            </div>
-
-            <div className="trainer-quick-actions-grid">
-              <button
-                className="card"
-                type="button"
-                onClick={() => setActiveTab("Attendance")}
-                style={{
-                  padding: "16px",
-                  textAlign: "left",
-                  cursor: "pointer",
-                  border: "1px solid var(--line)",
-                  transition: "all 0.15s ease",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                }}
-              >
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", background: "#eef2ff", color: "#4f46e5", display: "grid", placeItems: "center" }}>
-                  <CalendarCheck size={18} />
-                </div>
-                <strong style={{ fontSize: "14px", color: "var(--ink)" }}>Take Attendance</strong>
-                <span style={{ fontSize: "12px", color: "var(--muted)" }}>Mark Present, Late, Absent, or Holiday.</span>
-              </button>
-
-              <button
-                className="card"
-                type="button"
-                onClick={() => openCreateAssignmentModal(true)}
-                style={{
-                  padding: "16px",
-                  textAlign: "left",
-                  cursor: "pointer",
-                  border: "1px solid var(--line)",
-                  transition: "all 0.15s ease",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                }}
-              >
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", background: "#f0fdf4", color: "#16a34a", display: "grid", placeItems: "center" }}>
-                  <BookOpen size={18} />
-                </div>
-                <strong style={{ fontSize: "14px", color: "var(--ink)" }}>New Assignment</strong>
-                <span style={{ fontSize: "12px", color: "var(--muted)" }}>Create coursework with marks.</span>
-              </button>
-
-              <button
-                className="card"
-                type="button"
-                onClick={() => {
-                  setTaskCategory("Class Notes");
-                  setShowTaskForm(true);
-                  setActiveTab("Notes");
-                }}
-                style={{
-                  padding: "16px",
-                  textAlign: "left",
-                  cursor: "pointer",
-                  border: "1px solid var(--line)",
-                  transition: "all 0.15s ease",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                }}
-              >
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", background: "#fffbeb", color: "#d97706", display: "grid", placeItems: "center" }}>
-                  <FileText size={18} />
-                </div>
-                <strong style={{ fontSize: "14px", color: "var(--ink)" }}>Add Course Note</strong>
-                <span style={{ fontSize: "12px", color: "var(--muted)" }}>Share notes &amp; Drive links.</span>
-              </button>
-
-              <button
-                className="card"
-                type="button"
-                onClick={() => {
-                  setShowCreateTestModal(true);
-                  setActiveTab("Tests");
-                }}
-                style={{
-                  padding: "16px",
-                  textAlign: "left",
-                  cursor: "pointer",
-                  border: "1px solid var(--line)",
-                  transition: "all 0.15s ease",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                }}
-              >
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", background: "#f5f3ff", color: "#7c3aed", display: "grid", placeItems: "center" }}>
-                  <ClipboardList size={18} />
-                </div>
-                <strong style={{ fontSize: "14px", color: "var(--ink)" }}>Create Test</strong>
-                <span style={{ fontSize: "12px", color: "var(--muted)" }}>Quizzes &amp; evaluations.</span>
-              </button>
-            </div>
-          </article>
-        </div>
+          );
+        })()}
 
         {/* Recent Submissions Section */}
         {submissions.length > 0 && (
@@ -6245,27 +6278,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <button
               className="button primary"
               type="button"
-              onClick={() => {
-                setTestTitle("");
-                setTestDescription("");
-                setTestCourseId(myTrainerCourses[0]?.id || "");
-                setTestTotalMarks(100);
-                setTestDuration(60);
-                setTestExternalUrl("");
-                setTestDeliveryType("built_in");
-                setTestRawJson("");
-                setTestProctorSettings({
-                  durationMinutes: 30,
-                  requireCamera: false,
-                  allowCameraOff: false,
-                  trackTabSwitches: true,
-                  maxTabSwitches: 3,
-                  passingPercentage: 50,
-                  showMarks: true,
-                });
-                setTestTargetStudentIds(Array.from(myAssignedStudentIds));
-                setShowCreateTestModal(true);
-              }}
+              onClick={() => openCreateTestModal(false)}
             >
               <Plus size={15} /> Create New Test
             </button>
