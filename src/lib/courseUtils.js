@@ -325,3 +325,47 @@ export async function updateEnrollmentClassCompletion({
 
   return { completed: nextCompleted, completedAt, data: data ?? [], error: finalError };
 }
+
+/**
+ * Splits students into three ordered groups:
+ * 1) current: approved/active students enrolled in ongoing classes
+ * 2) remaining: unapproved/pending students or students awaiting course enrollment
+ * 3) completed: students whose classes are marked completed
+ * Also returns `ordered` = [...current, ...remaining, ...completed].
+ */
+export function partitionStudentsByCompletion(students = [], getStudentEnrollments) {
+  const current = [];
+  const remaining = [];
+  const completed = [];
+
+  const byName = (a, b) =>
+    String(a?.full_name || a?.email || "").localeCompare(
+      String(b?.full_name || b?.email || ""),
+      undefined,
+      { sensitivity: "base" }
+    );
+
+  for (const student of students) {
+    const studentEnrollments =
+      typeof getStudentEnrollments === "function" ? getStudentEnrollments(student) : [];
+    const comp = getStudentCompletionSummary(studentEnrollments, student);
+    if (comp.isAllCompleted) {
+      completed.push(student);
+    } else if (student?.is_approved === false || studentEnrollments.length === 0) {
+      remaining.push(student);
+    } else {
+      current.push(student);
+    }
+  }
+
+  current.sort(byName);
+  remaining.sort(byName);
+  completed.sort(byName);
+
+  return {
+    current,
+    remaining,
+    completed,
+    ordered: [...current, ...remaining, ...completed],
+  };
+}

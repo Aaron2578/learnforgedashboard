@@ -1941,6 +1941,60 @@ td {
   margin-bottom: 22px;
 }
 
+.student-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.student-section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.student-section-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.student-section-header::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--line);
+}
+
+.student-section-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.student-section-pill.tone-blue {
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+
+.student-section-pill.tone-amber {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.student-section-pill.tone-green {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
 .overview-work-item, .overview-test {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;

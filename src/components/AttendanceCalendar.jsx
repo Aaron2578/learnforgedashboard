@@ -17,7 +17,7 @@ import {
   Lock,
   Sparkles,
 } from "lucide-react";
-import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay } from "../lib/attendanceUtils.js";
+import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay } from "../lib/attendanceUtils.js";
 import { isAttendanceLockedForStudent } from "../lib/courseUtils.js";
 
 const DAYS_OF_WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -227,8 +227,11 @@ export default function AttendanceCalendar({
       students,
     })
   );
+  const filteredStudentWeekendOff = Boolean(
+    activeFilteredStudentObj && isWeekendStudentOffDay(activeFilteredStudentObj, selectedDate)
+  );
   const filteredStudentOffSchedule = Boolean(
-    activeFilteredStudentObj && !isScheduledAttendanceDay(activeFilteredStudentObj, selectedDate)
+    activeFilteredStudentObj && !isScheduledAttendanceDay(activeFilteredStudentObj, selectedDate) && !filteredStudentWeekendOff
   );
 
   function renderDayRecordBadge(record) {
@@ -488,10 +491,19 @@ export default function AttendanceCalendar({
                     type="button"
                     className="button primary compact"
                     disabled={filteredStudentCompleted || filteredStudentOffSchedule}
-                    onClick={() => onAddRecord(selectedDate, "present", activeFilteredStudentId || "", selectedCourseFilter !== "all" ? selectedCourseFilter : "")}
+                    onClick={() =>
+                      onAddRecord(
+                        selectedDate,
+                        filteredStudentWeekendOff ? "holiday" : "present",
+                        activeFilteredStudentId || "",
+                        selectedCourseFilter !== "all" ? selectedCourseFilter : ""
+                      )
+                    }
                     title={
                       filteredStudentCompleted
                         ? "Class completed — attendance locked"
+                        : filteredStudentWeekendOff
+                        ? "Weekend batch student off-day (Mon–Fri) — click to mark Holiday due to Weekend"
                         : filteredStudentOffSchedule
                         ? `Off-schedule day for ${getBatchScheduleLabel(activeFilteredStudentObj)}`
                         : "Mark attendance for this date"
@@ -501,6 +513,8 @@ export default function AttendanceCalendar({
                     <span>
                       {filteredStudentCompleted
                         ? "Class Completed"
+                        : filteredStudentWeekendOff
+                        ? "Mark Holiday (Weekend)"
                         : filteredStudentOffSchedule
                         ? "Off-Schedule Day"
                         : "Mark Attendance"}

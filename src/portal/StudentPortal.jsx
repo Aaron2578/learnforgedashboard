@@ -3439,6 +3439,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               id: activeStudentId,
               full_name: activeStudent?.full_name || "Student",
               email: activeStudent?.email || "",
+              timing: activeStudent?.timing || "",
+              batch_type: selfProfileLoaded
+                ? studentBatchTypeGlobal
+                : activeStudent?.batch_type || studentBatchTypeGlobal,
               classes_completed: studentClassesCompletedGlobal || Boolean(activeStudent?.classes_completed),
             },
           ]}

@@ -60,8 +60,8 @@ import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
-import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion } from "../lib/courseUtils.js";
+import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
+import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, partitionStudentsByCompletion } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
@@ -1404,7 +1404,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     [getAttendanceEnrollmentsForStudent, studentsById]
   );
 
-  // Sync attendance state when date or course changes
+  // Sync attendance state when date or records change (defaulting Weekend students on Mon-Fri to Holiday)
   useEffect(() => {
     const existing = attendanceRecords.filter((r) => r.attendance_date === attendanceDate);
     const stateMap = {};
@@ -1413,19 +1413,32 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const titleCase = norm === "present" ? "Present" : norm === "late" ? "Late" : norm === "absent" ? "Absent" : "Holiday";
       stateMap[r.student_id] = { status: titleCase, note: cleanAttendanceNote(r.note) };
     });
+    students.forEach((s) => {
+      if (!stateMap[s.id] && isWeekendStudentOffDay(s, attendanceDate)) {
+        stateMap[s.id] = {
+          status: "Holiday",
+          note: getDefaultOffDayHolidayNote(s, attendanceDate),
+        };
+      }
+    });
     setAttendanceState(stateMap);
-  }, [attendanceDate, attendanceRecords]);
+  }, [attendanceDate, attendanceRecords, students]);
 
   // ----------------------------------------------------
   // Actions: Attendance
   // ----------------------------------------------------
   function setStudentAttendance(studentId, status) {
     if (isTrainerAttendanceLocked(studentId)) return;
+    const student = studentsById[studentId];
+    if (student && isWeekendStudentOffDay(student, attendanceDate) && status !== "Holiday") return;
     setAttendanceState((prev) => ({
       ...prev,
       [studentId]: {
         ...(prev[studentId] || {}),
         status,
+        ...(student && isWeekendStudentOffDay(student, attendanceDate) && !prev[studentId]?.note
+          ? { note: getDefaultOffDayHolidayNote(student, attendanceDate) }
+          : {}),
       },
     }));
   }
@@ -1433,7 +1446,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   function markAllAttendance(status) {
     const nextState = { ...attendanceState };
     attendanceStudents.forEach((s) => {
-      if (isTrainerAttendanceLocked(s.id) || !isScheduledAttendanceDay(s, attendanceDate)) return;
+      if (isTrainerAttendanceLocked(s.id)) return;
+      if (isWeekendStudentOffDay(s, attendanceDate)) {
+        nextState[s.id] = {
+          ...(nextState[s.id] || {}),
+          status: status === null ? null : "Holiday",
+          note: status === null ? "" : nextState[s.id]?.note || getDefaultOffDayHolidayNote(s, attendanceDate),
+        };
+        return;
+      }
+      if (!isScheduledAttendanceDay(s, attendanceDate)) return;
       nextState[s.id] = {
         ...(nextState[s.id] || {}),
         status,
@@ -1449,9 +1471,20 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     try {
       const recordsToUpsert = [];
       attendanceStudents.forEach((student) => {
-        if (isTrainerAttendanceLocked(student.id) || !isScheduledAttendanceDay(student, attendanceDate)) return;
+        if (isTrainerAttendanceLocked(student.id)) return;
+        const isWeekendOff = isWeekendStudentOffDay(student, attendanceDate);
+        if (!isScheduledAttendanceDay(student, attendanceDate) && !isWeekendOff) return;
         const entry = attendanceState[student.id];
-        if (entry && entry.status) {
+        if (isWeekendOff) {
+          recordsToUpsert.push({
+            student_id: student.id,
+            course_id: attendanceCourseId === "all" ? null : attendanceCourseId,
+            attendance_date: attendanceDate,
+            status: "holiday",
+            note: entry?.note || getDefaultOffDayHolidayNote(student, attendanceDate),
+            created_by: user.id,
+          });
+        } else if (entry && entry.status) {
           recordsToUpsert.push({
             student_id: student.id,
             course_id: attendanceCourseId === "all" ? null : attendanceCourseId,
@@ -3186,236 +3219,284 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         )}
 
         {/* My Assigned Students Section with Enrolled Courses */}
-        <section className="card panel" style={{ marginTop: "24px" }}>
-          <div className="panel-heading">
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <h2>My Assigned Students</h2>
-                <span className="badge green" style={{ fontWeight: 700 }}>
-                  {myAssignedStudents.length} Active
-                </span>
-              </div>
-              <p>Students specifically assigned to your mentorship and training programs with live course enrollments.</p>
-            </div>
-            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-              <label className="search-box" style={{ minWidth: "200px", flex: "1 1 200px", margin: 0 }}>
-                <Search size={14} />
-                <input
-                  type="search"
-                  placeholder="Search students or courses…"
-                  value={overviewStudentSearch}
-                  onChange={(e) => setOverviewStudentSearch(e.target.value)}
-                />
-              </label>
-              <button
-                className="button compact"
-                type="button"
-                onClick={() => {
-                  setStudentScopeFilter("assigned");
-                  setActiveTab("Students");
-                }}
+        {(() => {
+          const filteredOverviewStudents = myAssignedStudents.filter((student) => {
+            const q = (overviewStudentSearch || query || "").trim().toLowerCase();
+            if (!q) return true;
+            const sCourses = getTrainerStudentEnrollments(student.id)
+              .map((e) => coursesById[e.course_id]?.code + " " + (coursesById[e.course_id]?.name || ""))
+              .join(" ");
+            return `${student.full_name || ""} ${student.email || ""} ${student.timing || ""} ${sCourses}`
+              .toLowerCase()
+              .includes(q);
+          });
+
+          const partitionedOverview = partitionStudentsByCompletion(
+            filteredOverviewStudents,
+            (s) => getTrainerStudentEnrollments(s.id)
+          );
+
+          const renderOverviewStudentCard = (student) => {
+            const studentEnrollments = getTrainerStudentEnrollments(student.id);
+            const classComp = getStudentCompletionSummary(studentEnrollments, student);
+            const studentCourses = studentEnrollments.map((e) => ({
+              ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+              is_completed: Boolean(e.is_completed),
+            }));
+
+            const studentAtt = attendanceRecords.filter((r) => r.student_id === student.id);
+            const totalPresent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "present").length;
+            const totalAbsent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
+            const todayAtt = studentAtt.find((r) => r.attendance_date === todayStr);
+            const todayWeekendOff = !todayAtt && isWeekendStudentOffDay(student, todayStr);
+            const todayStatus = todayAtt
+              ? normalizeAttendanceStatus(todayAtt)
+              : todayWeekendOff
+              ? "holiday"
+              : "unmarked";
+
+            const statusMeta =
+              todayStatus === "present"
+                ? { label: "Present", cardClass: "is-present", badgeClass: "trainer-status-pill present" }
+                : todayStatus === "absent"
+                ? { label: "Absent", cardClass: "is-absent", badgeClass: "trainer-status-pill absent" }
+                : todayStatus === "late"
+                ? { label: "Late", cardClass: "is-late", badgeClass: "trainer-status-pill late" }
+                : todayStatus === "holiday"
+                ? { label: todayWeekendOff ? "Holiday (Weekend)" : "Holiday", cardClass: "is-holiday", badgeClass: "trainer-status-pill holiday" }
+                : { label: "Unmarked", cardClass: "is-unmarked", badgeClass: "trainer-status-pill unmarked" };
+
+            return (
+              <article
+                key={student.id}
+                className={`card trainer-ov-student-card ${statusMeta.cardClass}`}
               >
-                <Users size={14} /> Full Student Directory
-              </button>
-            </div>
-          </div>
+                {/* Card Top: Identity + Present/Absent Status Pill */}
+                <div className="trainer-ov-student-head">
+                  <div className="trainer-ov-student-id">
+                    <span className={`student-avatar trainer-ov-avatar ${statusMeta.cardClass}`}>
+                      {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
+                    </span>
+                    <div className="trainer-ov-student-copy">
+                      <strong className="trainer-ov-student-name">
+                        {student.full_name || "Student"}
+                      </strong>
+                      <small className="trainer-ov-student-email" title={student.email}>
+                        {student.email}
+                      </small>
+                    </div>
+                  </div>
 
-          <div className="trainer-overview-students-grid">
-            {myAssignedStudents
-              .filter((student) => {
-                const q = (overviewStudentSearch || query || "").trim().toLowerCase();
-                if (!q) return true;
-                const sCourses = getTrainerStudentEnrollments(student.id)
-                  .map((e) => coursesById[e.course_id]?.code + " " + (coursesById[e.course_id]?.name || ""))
-                  .join(" ");
-                return `${student.full_name || ""} ${student.email || ""} ${student.timing || ""} ${sCourses}`
-                  .toLowerCase()
-                  .includes(q);
-              })
-              .map((student) => {
-              const studentEnrollments = getTrainerStudentEnrollments(student.id);
-              const classComp = getStudentCompletionSummary(studentEnrollments, student);
-              const studentCourses = studentEnrollments.map((e) => ({
-                ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
-                is_completed: Boolean(e.is_completed),
-              }));
+                  <span className={statusMeta.badgeClass} title={`Today's attendance: ${statusMeta.label}`}>
+                    {todayStatus === "present" && <Check size={12} strokeWidth={3} />}
+                    {todayStatus === "absent" && <X size={12} strokeWidth={3} />}
+                    {todayStatus === "late" && <Clock3 size={12} />}
+                    <span>{statusMeta.label}</span>
+                  </span>
+                </div>
 
-              const studentAtt = attendanceRecords.filter((r) => r.student_id === student.id);
-              const totalPresent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "present").length;
-              const totalAbsent = studentAtt.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
-              const todayAtt = studentAtt.find((r) => r.attendance_date === todayStr);
-              const todayStatus = todayAtt ? normalizeAttendanceStatus(todayAtt) : "unmarked";
+                {/* Simple Timing, Attendance Totals & Course Codes */}
+                <div className="trainer-ov-student-meta">
+                  <span
+                    className="trainer-ov-chip"
+                    style={{
+                      background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
+                      color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
+                    }}
+                  >
+                    {getBatchScheduleLabel(student)}
+                  </span>
+                  <span className="trainer-ov-chip">
+                    <Clock3 size={12} />
+                    <span>{student.timing || "Standard"}</span>
+                  </span>
+                  <span className="trainer-att-pill present" title="Total Present sessions">
+                    Present: {totalPresent}
+                  </span>
+                  <span className="trainer-att-pill absent" title="Total Absent sessions">
+                    Absent: {totalAbsent}
+                  </span>
+                  {classComp.isAllCompleted && (
+                    <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                      <CheckCircle2 size={11} /> Classes Completed
+                    </span>
+                  )}
+                  {classComp.isPartialCompleted && (
+                    <span className="badge amber" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                      {classComp.completedCount}/{classComp.totalCount} Done
+                    </span>
+                  )}
+                  {studentCourses.slice(0, 3).map((c) => (
+                    <span
+                      key={c.id}
+                      className="course-code-badge"
+                      style={{
+                        fontSize: "10.5px",
+                        padding: "2px 7px",
+                        background: c.is_completed ? "#dcfce7" : undefined,
+                        color: c.is_completed ? "#166534" : undefined,
+                        borderColor: c.is_completed ? "#86efac" : undefined,
+                      }}
+                      title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
+                    >
+                      {c.is_completed ? `✓ ${c.code}` : c.code}
+                    </span>
+                  ))}
+                  {studentCourses.length > 3 && (
+                    <span className="trainer-ov-chip">+{studentCourses.length - 3} more</span>
+                  )}
+                </div>
 
-              const statusMeta =
-                todayStatus === "present"
-                  ? { label: "Present", cardClass: "is-present", badgeClass: "trainer-status-pill present" }
-                  : todayStatus === "absent"
-                  ? { label: "Absent", cardClass: "is-absent", badgeClass: "trainer-status-pill absent" }
-                  : todayStatus === "late"
-                  ? { label: "Late", cardClass: "is-late", badgeClass: "trainer-status-pill late" }
-                  : todayStatus === "holiday"
-                  ? { label: "Holiday", cardClass: "is-holiday", badgeClass: "trainer-status-pill holiday" }
-                  : { label: "Unmarked", cardClass: "is-unmarked", badgeClass: "trainer-status-pill unmarked" };
+                {/* Clean Responsive Actions */}
+                <div className="trainer-ov-student-actions">
+                  <button
+                    className="button compact"
+                    type="button"
+                    onClick={() => setSelectedStudentDetail(student)}
+                    title="View Student Profile"
+                  >
+                    <Eye size={13} /> Profile
+                  </button>
+                  <button
+                    className="button compact"
+                    type="button"
+                    onClick={() => {
+                      setNewMsgStudentId(student.id);
+                      setShowNewMsgModal(true);
+                      setActiveTab("Messages");
+                    }}
+                    title="Message Student"
+                  >
+                    <Mail size={13} /> Message
+                  </button>
+                  <button
+                    className="button compact"
+                    type="button"
+                    onClick={() => {
+                      setTaskSelectedStudents([student.id]);
+                      setTaskCategory("Task");
+                      setShowTaskForm(true);
+                      setActiveTab("Tasks");
+                    }}
+                    title={`Assign task individually to ${student.full_name || "student"}`}
+                  >
+                    <CheckCircle2 size={13} /> Assign Task
+                  </button>
+                  <button
+                    className="button compact"
+                    type="button"
+                    onClick={() => {
+                      setTestTargetStudentIds([student.id]);
+                      setShowAssignTestModal(true);
+                      setActiveTab("Tests");
+                    }}
+                  >
+                    <ClipboardList size={13} /> Assign Test
+                  </button>
+                  <button
+                    className="button compact"
+                    type="button"
+                    disabled={enrollBusy}
+                    style={{
+                      background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                      color: "#166534",
+                      borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                    }}
+                    onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                    title={
+                      classComp.isAllCompleted
+                        ? "Classes marked completed. Click to mark active again."
+                        : "Mark classes as completed for this student"
+                    }
+                  >
+                    <CheckCircle2 size={13} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
+                  </button>
+                </div>
+              </article>
+            );
+          };
 
-              return (
-                <article
-                  key={student.id}
-                  className={`card trainer-ov-student-card ${statusMeta.cardClass}`}
-                >
-                  {/* Card Top: Identity + Present/Absent Status Pill */}
-                  <div className="trainer-ov-student-head">
-                    <div className="trainer-ov-student-id">
-                      <span className={`student-avatar trainer-ov-avatar ${statusMeta.cardClass}`}>
-                        {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
+          const overviewGroups = [
+            { key: "current", title: "Current Students", tone: "blue", items: partitionedOverview.current },
+            { key: "remaining", title: "Remaining Students", tone: "amber", items: partitionedOverview.remaining },
+            { key: "completed", title: "Completed Students", tone: "green", items: partitionedOverview.completed },
+          ].filter((g) => g.items.length > 0);
+
+          return (
+            <section className="card panel" style={{ marginTop: "24px" }}>
+              <div className="panel-heading">
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <h2>My Assigned Students</h2>
+                    <span className="badge green" style={{ fontWeight: 700 }}>
+                      {partitionedOverview.current.length} Current
+                    </span>
+                    {partitionedOverview.completed.length > 0 && (
+                      <span className="badge blue" style={{ fontWeight: 700 }}>
+                        {partitionedOverview.completed.length} Completed
                       </span>
-                      <div className="trainer-ov-student-copy">
-                        <strong className="trainer-ov-student-name">
-                          {student.full_name || "Student"}
-                        </strong>
-                        <small className="trainer-ov-student-email" title={student.email}>
-                          {student.email}
-                        </small>
+                    )}
+                  </div>
+                  <p>Current active students shown first, followed by remaining and completed students.</p>
+                </div>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  <label className="search-box" style={{ minWidth: "200px", flex: "1 1 200px", margin: 0 }}>
+                    <Search size={14} />
+                    <input
+                      type="search"
+                      placeholder="Search students or courses…"
+                      value={overviewStudentSearch}
+                      onChange={(e) => setOverviewStudentSearch(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    className="button compact"
+                    type="button"
+                    onClick={() => {
+                      setStudentScopeFilter("assigned");
+                      setActiveTab("Students");
+                    }}
+                  >
+                    <Users size={14} /> Full Student Directory
+                  </button>
+                </div>
+              </div>
+
+              {!myAssignedStudents.length ? (
+                <div className="trainer-overview-students-grid">
+                  <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
+                    <Users size={24} />
+                    <strong>No students currently assigned to you</strong>
+                    <span>Contact your LearnForge administrator to assign students to your trainer profile.</span>
+                  </div>
+                </div>
+              ) : !filteredOverviewStudents.length ? (
+                <div className="trainer-overview-students-grid">
+                  <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
+                    <Users size={24} />
+                    <strong>No students match your search</strong>
+                    <span>Try clearing the search query above.</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="student-section-stack">
+                  {overviewGroups.map((group) => (
+                    <div key={group.key} className="student-section-group">
+                      <div className="student-section-header">
+                        <span className={`student-section-pill tone-${group.tone}`}>
+                          {group.title} ({group.items.length})
+                        </span>
+                      </div>
+                      <div className="trainer-overview-students-grid">
+                        {group.items.map(renderOverviewStudentCard)}
                       </div>
                     </div>
-
-                    <span className={statusMeta.badgeClass} title={`Today's attendance: ${statusMeta.label}`}>
-                      {todayStatus === "present" && <Check size={12} strokeWidth={3} />}
-                      {todayStatus === "absent" && <X size={12} strokeWidth={3} />}
-                      {todayStatus === "late" && <Clock3 size={12} />}
-                      <span>{statusMeta.label}</span>
-                    </span>
-                  </div>
-
-                  {/* Simple Timing, Attendance Totals & Course Codes */}
-                  <div className="trainer-ov-student-meta">
-                    <span
-                      className="trainer-ov-chip"
-                      style={{
-                        background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
-                        color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
-                      }}
-                    >
-                      {getBatchScheduleLabel(student)}
-                    </span>
-                    <span className="trainer-ov-chip">
-                      <Clock3 size={12} />
-                      <span>{student.timing || "Standard"}</span>
-                    </span>
-                    <span className="trainer-att-pill present" title="Total Present sessions">
-                      Present: {totalPresent}
-                    </span>
-                    <span className="trainer-att-pill absent" title="Total Absent sessions">
-                      Absent: {totalAbsent}
-                    </span>
-                    {classComp.isAllCompleted && (
-                      <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
-                        <CheckCircle2 size={11} /> Classes Completed
-                      </span>
-                    )}
-                    {classComp.isPartialCompleted && (
-                      <span className="badge amber" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
-                        {classComp.completedCount}/{classComp.totalCount} Done
-                      </span>
-                    )}
-                    {studentCourses.slice(0, 3).map((c) => (
-                      <span
-                        key={c.id}
-                        className="course-code-badge"
-                        style={{
-                          fontSize: "10.5px",
-                          padding: "2px 7px",
-                          background: c.is_completed ? "#dcfce7" : undefined,
-                          color: c.is_completed ? "#166534" : undefined,
-                          borderColor: c.is_completed ? "#86efac" : undefined,
-                        }}
-                        title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
-                      >
-                        {c.is_completed ? `✓ ${c.code}` : c.code}
-                      </span>
-                    ))}
-                    {studentCourses.length > 3 && (
-                      <span className="trainer-ov-chip">+{studentCourses.length - 3} more</span>
-                    )}
-                  </div>
-
-                  {/* Clean Responsive Actions */}
-                  <div className="trainer-ov-student-actions">
-                    <button
-                      className="button compact"
-                      type="button"
-                      onClick={() => setSelectedStudentDetail(student)}
-                      title="View Student Profile"
-                    >
-                      <Eye size={13} /> Profile
-                    </button>
-                    <button
-                      className="button compact"
-                      type="button"
-                      onClick={() => {
-                        setNewMsgStudentId(student.id);
-                        setShowNewMsgModal(true);
-                        setActiveTab("Messages");
-                      }}
-                      title="Message Student"
-                    >
-                      <Mail size={13} /> Message
-                    </button>
-                    <button
-                      className="button compact"
-                      type="button"
-                      onClick={() => {
-                        setTaskSelectedStudents([student.id]);
-                        setTaskCategory("Task");
-                        setShowTaskForm(true);
-                        setActiveTab("Tasks");
-                      }}
-                      title={`Assign task individually to ${student.full_name || "student"}`}
-                    >
-                      <CheckCircle2 size={13} /> Assign Task
-                    </button>
-                    <button
-                      className="button compact"
-                      type="button"
-                      onClick={() => {
-                        setTestTargetStudentIds([student.id]);
-                        setShowAssignTestModal(true);
-                        setActiveTab("Tests");
-                      }}
-                    >
-                      <ClipboardList size={13} /> Assign Test
-                    </button>
-                    <button
-                      className="button compact"
-                      type="button"
-                      disabled={enrollBusy}
-                      style={{
-                        background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
-                        color: "#166534",
-                        borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
-                      }}
-                      onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
-                      title={
-                        classComp.isAllCompleted
-                          ? "Classes marked completed. Click to mark active again."
-                          : "Mark classes as completed for this student"
-                      }
-                    >
-                      <CheckCircle2 size={13} /> {classComp.isAllCompleted ? "Completed ✓" : "Complete Classes"}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-
-            {!myAssignedStudents.length && (
-              <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
-                <Users size={24} />
-                <strong>No students currently assigned to you</strong>
-                <span>Contact your LearnForge administrator to assign students to your trainer profile.</span>
-              </div>
-            )}
-          </div>
-        </section>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })()}
       </div>
     );
   }
@@ -3428,7 +3509,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       (s) => !isTrainerAttendanceLocked(s.id) && isScheduledAttendanceDay(s, attendanceDate)
     ).length;
     const nonCompletedStudents = attendanceStudents.filter((s) => !isTrainerAttendanceLocked(s.id));
-    const activeAttendanceStudents = nonCompletedStudents.filter((s) => isScheduledAttendanceDay(s, attendanceDate));
+    const scheduledAttendanceStudents = nonCompletedStudents.filter((s) => isScheduledAttendanceDay(s, attendanceDate));
+    const weekendHolidayStudents = nonCompletedStudents.filter((s) => isWeekendStudentOffDay(s, attendanceDate));
+    const activeAttendanceStudents = [...scheduledAttendanceStudents, ...weekendHolidayStudents];
     const offDayBatchCount = nonCompletedStudents.length - activeAttendanceStudents.length;
     const dow = getDayOfWeekFromIso(attendanceDate);
     const dayName = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][dow] || "";
@@ -3584,6 +3667,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   const note = attendanceState[student.id]?.note || "";
                   const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
                   const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments, student).isAllCompleted;
+                  const isWeekendHolidayOff = !isLockedCompleted && isWeekendStudentOffDay(student, attendanceDate);
                   const studentCourses = relevantEnrollments.map((e) => ({
                     ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                     is_completed: Boolean(e.is_completed),
@@ -3652,79 +3736,92 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         {isLockedCompleted ? (
                           renderLockedAttendancePill(status)
                         ) : (() => {
-                          const isPresent = (status || "").toLowerCase() === "present";
-                          const isLate = (status || "").toLowerCase() === "late";
-                          const isAbsent = (status || "").toLowerCase() === "absent";
-                          const isHoliday = (status || "").toLowerCase() === "holiday";
+                          const isPresent = !isWeekendHolidayOff && (status || "").toLowerCase() === "present";
+                          const isLate = !isWeekendHolidayOff && (status || "").toLowerCase() === "late";
+                          const isAbsent = !isWeekendHolidayOff && (status || "").toLowerCase() === "absent";
+                          const isHoliday = isWeekendHolidayOff || (status || "").toLowerCase() === "holiday";
                           return (
-                            <div style={{ display: "inline-flex", gap: "6px", background: "#f1f5f9", padding: "4px", borderRadius: "8px" }}>
-                              <button
-                                type="button"
-                                className={`button compact ${isPresent ? "primary" : ""}`}
-                                style={{
-                                  background: isPresent ? "#16a34a" : "transparent",
-                                  color: isPresent ? "#fff" : "var(--ink)",
-                                  border: "none",
-                                  minHeight: "28px",
-                                  padding: "2px 10px",
-                                  fontSize: "12px",
-                                  fontWeight: isPresent ? 700 : 500,
-                                }}
-                                onClick={() => setStudentAttendance(student.id, "Present")}
-                              >
-                                Present
-                              </button>
+                            <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                              <div style={{ display: "inline-flex", gap: "6px", background: "#f1f5f9", padding: "4px", borderRadius: "8px" }}>
+                                <button
+                                  type="button"
+                                  disabled={isWeekendHolidayOff}
+                                  className={`button compact ${isPresent ? "primary" : ""}`}
+                                  style={{
+                                    background: isPresent ? "#16a34a" : "transparent",
+                                    color: isPresent ? "#fff" : isWeekendHolidayOff ? "#94a3b8" : "var(--ink)",
+                                    border: "none",
+                                    minHeight: "28px",
+                                    padding: "2px 10px",
+                                    fontSize: "12px",
+                                    fontWeight: isPresent ? 700 : 500,
+                                    opacity: isWeekendHolidayOff ? 0.45 : 1,
+                                  }}
+                                  onClick={() => setStudentAttendance(student.id, "Present")}
+                                >
+                                  Present
+                                </button>
 
-                              <button
-                                type="button"
-                                className={`button compact ${isLate ? "primary" : ""}`}
-                                style={{
-                                  background: isLate ? "#d97706" : "transparent",
-                                  color: isLate ? "#fff" : "var(--ink)",
-                                  border: "none",
-                                  minHeight: "28px",
-                                  padding: "2px 10px",
-                                  fontSize: "12px",
-                                  fontWeight: isLate ? 700 : 500,
-                                }}
-                                onClick={() => setStudentAttendance(student.id, "Late")}
-                              >
-                                Late
-                              </button>
+                                <button
+                                  type="button"
+                                  disabled={isWeekendHolidayOff}
+                                  className={`button compact ${isLate ? "primary" : ""}`}
+                                  style={{
+                                    background: isLate ? "#d97706" : "transparent",
+                                    color: isLate ? "#fff" : isWeekendHolidayOff ? "#94a3b8" : "var(--ink)",
+                                    border: "none",
+                                    minHeight: "28px",
+                                    padding: "2px 10px",
+                                    fontSize: "12px",
+                                    fontWeight: isLate ? 700 : 500,
+                                    opacity: isWeekendHolidayOff ? 0.45 : 1,
+                                  }}
+                                  onClick={() => setStudentAttendance(student.id, "Late")}
+                                >
+                                  Late
+                                </button>
 
-                              <button
-                                type="button"
-                                className={`button compact ${isAbsent ? "primary" : ""}`}
-                                style={{
-                                  background: isAbsent ? "#dc2626" : "transparent",
-                                  color: isAbsent ? "#fff" : "var(--ink)",
-                                  border: "none",
-                                  minHeight: "28px",
-                                  padding: "2px 10px",
-                                  fontSize: "12px",
-                                  fontWeight: isAbsent ? 700 : 500,
-                                }}
-                                onClick={() => setStudentAttendance(student.id, "Absent")}
-                              >
-                                Absent
-                              </button>
+                                <button
+                                  type="button"
+                                  disabled={isWeekendHolidayOff}
+                                  className={`button compact ${isAbsent ? "primary" : ""}`}
+                                  style={{
+                                    background: isAbsent ? "#dc2626" : "transparent",
+                                    color: isAbsent ? "#fff" : isWeekendHolidayOff ? "#94a3b8" : "var(--ink)",
+                                    border: "none",
+                                    minHeight: "28px",
+                                    padding: "2px 10px",
+                                    fontSize: "12px",
+                                    fontWeight: isAbsent ? 700 : 500,
+                                    opacity: isWeekendHolidayOff ? 0.45 : 1,
+                                  }}
+                                  onClick={() => setStudentAttendance(student.id, "Absent")}
+                                >
+                                  Absent
+                                </button>
 
-                              <button
-                                type="button"
-                                className={`button compact ${isHoliday ? "primary" : ""}`}
-                                style={{
-                                  background: isHoliday ? "#7c3aed" : "transparent",
-                                  color: isHoliday ? "#fff" : "var(--ink)",
-                                  border: "none",
-                                  minHeight: "28px",
-                                  padding: "2px 10px",
-                                  fontSize: "12px",
-                                  fontWeight: isHoliday ? 700 : 500,
-                                }}
-                                onClick={() => setStudentAttendance(student.id, "Holiday")}
-                              >
-                                Holiday
-                              </button>
+                                <button
+                                  type="button"
+                                  className={`button compact ${isHoliday ? "primary" : ""}`}
+                                  style={{
+                                    background: isHoliday ? "#7c3aed" : "transparent",
+                                    color: isHoliday ? "#fff" : "var(--ink)",
+                                    border: "none",
+                                    minHeight: "28px",
+                                    padding: "2px 10px",
+                                    fontSize: "12px",
+                                    fontWeight: isHoliday ? 700 : 500,
+                                  }}
+                                  onClick={() => setStudentAttendance(student.id, "Holiday")}
+                                >
+                                  Holiday
+                                </button>
+                              </div>
+                              {isWeekendHolidayOff && (
+                                <small style={{ fontSize: "10.5px", color: "#6d28d9", fontWeight: 600 }}>
+                                  Holiday due to Weekend (Sat–Sun Batch)
+                                </small>
+                              )}
                             </div>
                           );
                         })()}
@@ -3778,15 +3875,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               const note = attendanceState[student.id]?.note || "";
               const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
               const isLockedCompleted = getStudentCompletionSummary(relevantEnrollments, student).isAllCompleted;
+              const isWeekendHolidayOff = !isLockedCompleted && isWeekendStudentOffDay(student, attendanceDate);
               const studentCourses = relevantEnrollments.map((e) => ({
                 ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
                 is_completed: Boolean(e.is_completed),
               }));
               const lowerStatus = (status || "").toLowerCase();
-              const isPresent = lowerStatus === "present";
-              const isLate = lowerStatus === "late";
-              const isAbsent = lowerStatus === "absent";
-              const isHoliday = lowerStatus === "holiday";
+              const isPresent = !isWeekendHolidayOff && lowerStatus === "present";
+              const isLate = !isWeekendHolidayOff && lowerStatus === "late";
+              const isAbsent = !isWeekendHolidayOff && lowerStatus === "absent";
+              const isHoliday = isWeekendHolidayOff || lowerStatus === "holiday";
 
               return (
                 <article
@@ -3840,24 +3938,27 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     <div className="trainer-att-status-grid">
                       <button
                         type="button"
+                        disabled={isWeekendHolidayOff}
                         className={`button compact ${isPresent ? "primary" : ""}`}
-                        style={isPresent ? { background: "#16a34a", borderColor: "#16a34a", color: "#fff" } : {}}
+                        style={isPresent ? { background: "#16a34a", borderColor: "#16a34a", color: "#fff" } : isWeekendHolidayOff ? { opacity: 0.45 } : {}}
                         onClick={() => setStudentAttendance(student.id, "Present")}
                       >
                         Present
                       </button>
                       <button
                         type="button"
+                        disabled={isWeekendHolidayOff}
                         className={`button compact ${isLate ? "primary" : ""}`}
-                        style={isLate ? { background: "#d97706", borderColor: "#d97706", color: "#fff" } : {}}
+                        style={isLate ? { background: "#d97706", borderColor: "#d97706", color: "#fff" } : isWeekendHolidayOff ? { opacity: 0.45 } : {}}
                         onClick={() => setStudentAttendance(student.id, "Late")}
                       >
                         Late
                       </button>
                       <button
                         type="button"
+                        disabled={isWeekendHolidayOff}
                         className={`button compact ${isAbsent ? "primary" : ""}`}
-                        style={isAbsent ? { background: "#dc2626", borderColor: "#dc2626", color: "#fff" } : {}}
+                        style={isAbsent ? { background: "#dc2626", borderColor: "#dc2626", color: "#fff" } : isWeekendHolidayOff ? { opacity: 0.45 } : {}}
                         onClick={() => setStudentAttendance(student.id, "Absent")}
                       >
                         Absent
@@ -3871,6 +3972,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         Holiday
                       </button>
                     </div>
+                  )}
+                  {isWeekendHolidayOff && (
+                    <small style={{ fontSize: "11px", color: "#6d28d9", fontWeight: 600 }}>
+                      Holiday due to Weekend (Sat–Sun Batch)
+                    </small>
                   )}
 
                   <input
@@ -6904,239 +7010,275 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
         </div>
 
-        {trainerStudentViewMode === "cards" ? (
-          <div className="trainer-students-card-grid">
-            {filteredStudents.map((student) => {
-              const studentEnrollments = getTrainerStudentEnrollments(student.id);
-              const classComp = getStudentCompletionSummary(studentEnrollments, student);
-              const studentCourses = studentEnrollments.map((e) => ({
-                ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
-                is_completed: Boolean(e.is_completed),
-              }));
-              const isAssigned = myAssignedStudentIds.has(student.id);
-              const todayAtt = attendanceRecords.find(
-                (r) => r.student_id === student.id && r.attendance_date === todayStr
-              );
+        {(() => {
+          const partitionedDirectory = partitionStudentsByCompletion(
+            filteredStudents,
+            (s) => getTrainerStudentEnrollments(s.id)
+          );
 
-              return (
-                <article key={student.id} className="card trainer-student-card">
-                  {/* Card Header */}
-                  <div className="trainer-student-card-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
-                      <span
-                        className="student-avatar"
-                        style={{
-                          width: "42px",
-                          height: "42px",
-                          fontSize: "15px",
-                          background: "#16a34a",
-                          color: "#ffffff",
-                          flexShrink: 0,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
-                      </span>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <strong style={{ fontSize: "15px", color: "var(--ink)" }}>
-                            {student.full_name || "Student"}
-                          </strong>
-                          {isAssigned && (
-                            <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
-                              Assigned
-                            </span>
-                          )}
-                          {classComp.isAllCompleted && (
-                            <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
-                              <CheckCircle2 size={10} /> Classes Completed
-                            </span>
-                          )}
-                          {classComp.isPartialCompleted && (
-                            <span className="badge amber" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
-                              {classComp.completedCount}/{classComp.totalCount} Done
-                            </span>
-                          )}
-                        </div>
-                        <span style={{ color: "var(--muted)", fontSize: "12.5px", wordBreak: "break-all", display: "block" }}>
-                          {student.email}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+          const renderDirectoryStudentCard = (student) => {
+            const studentEnrollments = getTrainerStudentEnrollments(student.id);
+            const classComp = getStudentCompletionSummary(studentEnrollments, student);
+            const studentCourses = studentEnrollments.map((e) => ({
+              ...(coursesById[e.course_id] || { id: e.course_id, code: "COURSE", name: "Enrolled Course" }),
+              is_completed: Boolean(e.is_completed),
+            }));
+            const isAssigned = myAssignedStudentIds.has(student.id);
+            const todayAtt = attendanceRecords.find(
+              (r) => r.student_id === student.id && r.attendance_date === todayStr
+            );
 
-                  {/* Program Timing & Attendance Pills */}
-                  <div className="trainer-student-card-meta">
+            return (
+              <article key={student.id} className="card trainer-student-card">
+                {/* Card Header */}
+                <div className="trainer-student-card-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
                     <span
-                      className="student-timing-chip"
+                      className="student-avatar"
                       style={{
-                        fontSize: "11.5px",
-                        background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
-                        color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
-                        borderColor: getStudentBatchType(student) === "weekend" ? "#fde68a" : "#c7d2fe",
+                        width: "42px",
+                        height: "42px",
+                        fontSize: "15px",
+                        background: "#16a34a",
+                        color: "#ffffff",
+                        flexShrink: 0,
+                        fontWeight: 700,
                       }}
                     >
-                      <CalendarClock size={12} />
-                      <span>{getBatchScheduleLabel(student)}</span>
+                      {(student.full_name || student.email || "S").slice(0, 1).toUpperCase()}
                     </span>
-                    <span className="student-timing-chip" style={{ fontSize: "12px" }}>
-                      <Clock3 size={13} style={{ color: "var(--brand)" }} />
-                      <span>{student.timing || "Standard timing"}</span>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: "15px", color: "var(--ink)" }}>
+                          {student.full_name || "Student"}
+                        </strong>
+                        {isAssigned && (
+                          <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                            Assigned
+                          </span>
+                        )}
+                        {classComp.isAllCompleted && (
+                          <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                            <CheckCircle2 size={10} /> Classes Completed
+                          </span>
+                        )}
+                        {classComp.isPartialCompleted && (
+                          <span className="badge amber" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                            {classComp.completedCount}/{classComp.totalCount} Done
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ color: "var(--muted)", fontSize: "12.5px", wordBreak: "break-all", display: "block" }}>
+                        {student.email}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Program Timing & Attendance Pills */}
+                <div className="trainer-student-card-meta">
+                  <span
+                    className="student-timing-chip"
+                    style={{
+                      fontSize: "11.5px",
+                      background: getStudentBatchType(student) === "weekend" ? "#fef3c7" : "#eef2ff",
+                      color: getStudentBatchType(student) === "weekend" ? "#92400e" : "#3730a3",
+                      borderColor: getStudentBatchType(student) === "weekend" ? "#fde68a" : "#c7d2fe",
+                    }}
+                  >
+                    <CalendarClock size={12} />
+                    <span>{getBatchScheduleLabel(student)}</span>
+                  </span>
+                  <span className="student-timing-chip" style={{ fontSize: "12px" }}>
+                    <Clock3 size={13} style={{ color: "var(--brand)" }} />
+                    <span>{student.timing || "Standard timing"}</span>
+                  </span>
+                  {todayAtt ? (() => {
+                    const norm = normalizeAttendanceStatus(todayAtt);
+                    const label = norm === "present" ? "Present" : norm === "late" ? "Late" : norm === "holiday" ? "Holiday" : "Absent";
+                    return (
+                      <span
+                        className={`badge ${norm === "present" ? "green" : norm === "late" ? "amber" : norm === "holiday" ? "blue" : "rose"}`}
+                        style={{ fontSize: "11px", fontWeight: 700 }}
+                      >
+                        Today: {label}
+                      </span>
+                    );
+                  })() : isWeekendStudentOffDay(student, todayStr) ? (
+                    <span
+                      className="badge"
+                      style={{ fontSize: "11px", fontWeight: 700, background: "#ede9fe", color: "#6d28d9" }}
+                      title="Weekend batch student (Sat–Sun) — Holiday due to Weekend"
+                    >
+                      Today: Holiday (Weekend)
                     </span>
-                    {todayAtt ? (() => {
-                      const norm = normalizeAttendanceStatus(todayAtt);
-                      const label = norm === "present" ? "Present" : norm === "late" ? "Late" : norm === "holiday" ? "Holiday" : "Absent";
-                      return (
-                        <span
-                          className={`badge ${norm === "present" ? "green" : norm === "late" ? "amber" : norm === "holiday" ? "blue" : "rose"}`}
-                          style={{ fontSize: "11px", fontWeight: 700 }}
-                        >
-                          Today: {label}
-                        </span>
-                      );
-                    })() : (
-                      <span className="badge" style={{ fontSize: "11px", color: "var(--muted)" }}>
-                        Today: Unmarked
+                  ) : (
+                    <span className="badge" style={{ fontSize: "11px", color: "var(--muted)" }}>
+                      Today: Unmarked
+                    </span>
+                  )}
+                </div>
+
+                {/* Enrolled Courses */}
+                <div style={{ margin: "10px 0" }}>
+                  <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--muted)", marginBottom: "5px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                    Enrolled Courses ({studentCourses.length})
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {studentCourses.map((c) => (
+                      <span
+                        key={c.id}
+                        className={`badge ${c.is_completed ? "green" : "blue"}`}
+                        style={{ fontSize: "11px", padding: "2px 7px" }}
+                        title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
+                      >
+                        {c.is_completed && "✓ "}<strong>{c.code}</strong> · {c.name}
+                      </span>
+                    ))}
+                    {!studentCourses.length && (
+                      <span style={{ color: "var(--muted)", fontSize: "12px", fontStyle: "italic" }}>
+                        No active courses
                       </span>
                     )}
                   </div>
+                </div>
 
-                  {/* Enrolled Courses */}
-                  <div style={{ margin: "10px 0" }}>
-                    <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--muted)", marginBottom: "5px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                      Enrolled Courses ({studentCourses.length})
-                    </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                      {studentCourses.map((c) => (
-                        <span
-                          key={c.id}
-                          className={`badge ${c.is_completed ? "green" : "blue"}`}
-                          style={{ fontSize: "11px", padding: "2px 7px" }}
-                          title={`${c.code} · ${c.name}${c.is_completed ? " (Completed)" : ""}`}
-                        >
-                          {c.is_completed && "✓ "}<strong>{c.code}</strong> · {c.name}
-                        </span>
-                      ))}
-                      {!studentCourses.length && (
-                        <span style={{ color: "var(--muted)", fontSize: "12px", fontStyle: "italic" }}>
-                          No active courses
-                        </span>
-                      )}
-                    </div>
+                {/* Actions Grid */}
+                <div className="trainer-student-card-actions">
+                  <div className="trainer-student-actions-primary">
+                    <button
+                      className="button primary compact"
+                      type="button"
+                      onClick={() => setSelectedStudentDetail(student)}
+                      title="View student profile & stats"
+                    >
+                      <Eye size={13} /> View Profile
+                    </button>
+                    <button
+                      className="button compact"
+                      type="button"
+                      style={{ background: "#7c3aed", color: "#fff", borderColor: "#7c3aed" }}
+                      onClick={() => {
+                        setSelectedTestToAssign(assessments[0] || null);
+                        setTestTargetStudentIds([student.id]);
+                        setShowAssignTestModal(true);
+                        setActiveTab("Tests");
+                      }}
+                      title="Assign test to this student"
+                    >
+                      <ClipboardList size={13} /> Assign Test
+                    </button>
                   </div>
 
-                  {/* Actions Grid */}
-                  <div className="trainer-student-card-actions">
-                    <div className="trainer-student-actions-primary">
-                      <button
-                        className="button primary compact"
-                        type="button"
-                        onClick={() => setSelectedStudentDetail(student)}
-                        title="View student profile & stats"
-                      >
-                        <Eye size={13} /> View Profile
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        style={{ background: "#7c3aed", color: "#fff", borderColor: "#7c3aed" }}
-                        onClick={() => {
-                          setSelectedTestToAssign(assessments[0] || null);
-                          setTestTargetStudentIds([student.id]);
-                          setShowAssignTestModal(true);
-                          setActiveTab("Tests");
-                        }}
-                        title="Assign test to this student"
-                      >
-                        <ClipboardList size={13} /> Assign Test
-                      </button>
-                    </div>
-
-                    <div className="trainer-student-actions-secondary">
-                      <button
-                        className="button compact"
-                        type="button"
-                        style={{ background: "#ecfdf5", color: "#065f46", borderColor: "#a7f3d0" }}
-                        onClick={() => {
-                          setSelectedAssignmentToAssign(myTrainerAssignments[0] || null);
-                          setAssignmentAssignTargetStudentIds([student.id]);
-                          setShowAssignAssignmentModal(true);
-                        }}
-                        title="Assign coursework assignment"
-                      >
-                        <BookOpen size={12} /> Assignment
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        onClick={() => {
-                          setTaskSelectedStudents([student.id]);
-                          setShowTaskForm(true);
-                          setActiveTab("Tasks");
-                        }}
-                        title="Add note or task"
-                      >
-                        <CheckCircle2 size={12} /> Note/Task
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        onClick={() => {
-                          setNewMsgStudentId(student.id);
-                          setShowNewMsgModal(true);
-                          setActiveTab("Messages");
-                        }}
-                        title="Message student"
-                      >
-                        <Mail size={12} /> Message
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        disabled={enrollBusy}
-                        style={{
-                          background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
-                          color: "#166534",
-                          borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
-                        }}
-                        onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
-                        title={
-                          classComp.isAllCompleted
-                            ? "Classes marked completed. Click to reopen."
-                            : "Mark classes as completed"
-                        }
-                      >
-                        <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Classes Completed ✓" : "Complete Classes"}
-                      </button>
-                    </div>
+                  <div className="trainer-student-actions-secondary">
+                    <button
+                      className="button compact"
+                      type="button"
+                      style={{ background: "#ecfdf5", color: "#065f46", borderColor: "#a7f3d0" }}
+                      onClick={() => {
+                        setSelectedAssignmentToAssign(myTrainerAssignments[0] || null);
+                        setAssignmentAssignTargetStudentIds([student.id]);
+                        setShowAssignAssignmentModal(true);
+                      }}
+                      title="Assign coursework assignment"
+                    >
+                      <BookOpen size={12} /> Assignment
+                    </button>
+                    <button
+                      className="button compact"
+                      type="button"
+                      onClick={() => {
+                        setTaskSelectedStudents([student.id]);
+                        setShowTaskForm(true);
+                        setActiveTab("Tasks");
+                      }}
+                      title="Add note or task"
+                    >
+                      <CheckCircle2 size={12} /> Note/Task
+                    </button>
+                    <button
+                      className="button compact"
+                      type="button"
+                      onClick={() => {
+                        setNewMsgStudentId(student.id);
+                        setShowNewMsgModal(true);
+                        setActiveTab("Messages");
+                      }}
+                      title="Message student"
+                    >
+                      <Mail size={12} /> Message
+                    </button>
+                    <button
+                      className="button compact"
+                      type="button"
+                      disabled={enrollBusy}
+                      style={{
+                        background: classComp.isAllCompleted ? "#dcfce7" : "#ecfdf5",
+                        color: "#166534",
+                        borderColor: classComp.isAllCompleted ? "#86efac" : "#a7f3d0",
+                      }}
+                      onClick={() => handleToggleClassCompletion(student, !classComp.isAllCompleted)}
+                      title={
+                        classComp.isAllCompleted
+                          ? "Classes marked completed. Click to reopen."
+                          : "Mark classes as completed"
+                      }
+                    >
+                      <CheckCircle2 size={12} /> {classComp.isAllCompleted ? "Classes Completed ✓" : "Complete Classes"}
+                    </button>
                   </div>
-                </article>
-              );
-            })}
-            {!filteredStudents.length && (
-              <div className="card empty-state" style={{ gridColumn: "1 / -1", padding: "36px 16px" }}>
-                <Users size={28} style={{ color: "var(--muted)", margin: "0 auto 10px" }} />
-                <strong>No students match your filter</strong>
-                <span>Try clearing your search query or timing filter.</span>
+                </div>
+              </article>
+            );
+          };
+
+          const directoryGroups = [
+            { key: "current", title: "Current Students", tone: "blue", items: partitionedDirectory.current },
+            { key: "remaining", title: "Remaining Students", tone: "amber", items: partitionedDirectory.remaining },
+            { key: "completed", title: "Completed Students", tone: "green", items: partitionedDirectory.completed },
+          ].filter((g) => g.items.length > 0);
+
+          return trainerStudentViewMode === "cards" ? (
+            !filteredStudents.length ? (
+              <div className="trainer-students-card-grid">
+                <div className="card empty-state" style={{ gridColumn: "1 / -1", padding: "36px 16px" }}>
+                  <Users size={28} style={{ color: "var(--muted)", margin: "0 auto 10px" }} />
+                  <strong>No students match your filter</strong>
+                  <span>Try clearing your search query or timing filter.</span>
+                </div>
               </div>
-            )}
-          </div>
-        ) : (
-          /* Table View (Cleaned, No Student ID) */
-          <div className="card" style={{ padding: "6px" }}>
-            <div className="table-scroll">
-              <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead>
-                  <tr>
-                    <th style={{ textAlign: "left", padding: "12px 16px" }}>Student</th>
-                    <th style={{ textAlign: "left", padding: "12px 16px" }}>Program / Timing</th>
-                    <th style={{ textAlign: "left", padding: "12px 16px" }}>Enrolled Courses</th>
-                    <th style={{ textAlign: "left", padding: "12px 16px" }}>Today's Check-in</th>
-                    <th style={{ textAlign: "right", padding: "12px 16px" }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredStudents.map((student) => {
+            ) : (
+              <div className="student-section-stack">
+                {directoryGroups.map((group) => (
+                  <div key={group.key} className="student-section-group">
+                    <div className="student-section-header">
+                      <span className={`student-section-pill tone-${group.tone}`}>
+                        {group.title} ({group.items.length})
+                      </span>
+                    </div>
+                    <div className="trainer-students-card-grid">
+                      {group.items.map(renderDirectoryStudentCard)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            /* Table View (Current students at top, remaining & completed at bottom) */
+            <div className="card" style={{ padding: "6px" }}>
+              <div className="table-scroll">
+                <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: "left", padding: "12px 16px" }}>Student</th>
+                      <th style={{ textAlign: "left", padding: "12px 16px" }}>Program / Timing</th>
+                      <th style={{ textAlign: "left", padding: "12px 16px" }}>Enrolled Courses</th>
+                      <th style={{ textAlign: "left", padding: "12px 16px" }}>Today's Check-in</th>
+                      <th style={{ textAlign: "right", padding: "12px 16px" }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {partitionedDirectory.ordered.map((student) => {
                     const studentEnrollments = getTrainerStudentEnrollments(student.id);
                     const classComp = getStudentCompletionSummary(studentEnrollments, student);
                     const studentCourses = studentEnrollments.map((e) => ({
@@ -7206,7 +7348,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                                 {label}
                               </span>
                             );
-                          })() : (
+                          })() : isWeekendStudentOffDay(student, todayStr) ? (
+                            <span
+                              className="badge"
+                              style={{ fontSize: "11px", fontWeight: 700, background: "#ede9fe", color: "#6d28d9" }}
+                              title="Weekend batch student (Sat–Sun) — Holiday due to Weekend"
+                            >
+                              Holiday (Weekend)
+                            </span>
+                          ) : (
                             <span className="badge" style={{ fontSize: "11px", color: "var(--muted)" }}>
                               Unmarked
                             </span>
@@ -7297,7 +7447,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </table>
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
     );
   }

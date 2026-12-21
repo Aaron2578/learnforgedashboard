@@ -249,5 +249,22 @@ export function isScheduledAttendanceDay(student, dateIso) {
   return dow >= 1 && dow <= 6;
 }
 
+/**
+ * Returns true when a Weekend Batch (Sat-Sun) student is viewed on Monday-Friday.
+ */
+export function isWeekendStudentOffDay(student, dateIso) {
+  return getStudentBatchType(student) === "weekend" && !isScheduledAttendanceDay(student, dateIso);
+}
+
+/**
+ * Default holiday note for an off-schedule day based on student batch type.
+ */
+export function getDefaultOffDayHolidayNote(student, dateIso) {
+  if (isWeekendStudentOffDay(student, dateIso)) {
+    return "Holiday due to Weekend";
+  }
+  return "Campus Holiday";
+}
+
 
 
