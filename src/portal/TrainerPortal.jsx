@@ -2634,6 +2634,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
                     <span className="badge green">Present: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "present").length}</span>
+                    <span className="badge rose">Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "leave").length}</span>
                     <span className="badge blue">Week Off: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "week_off").length}</span>
                     <span className="badge rose">Sick Leave: {mySessions.filter((s) => getTrainerSessionStatusMeta(s).id === "sick_leave").length}</span>
                     <span className="badge amber">Other Leaves: {mySessions.filter((s) => ["casual_leave", "half_day", "permission"].includes(getTrainerSessionStatusMeta(s).id)).length}</span>

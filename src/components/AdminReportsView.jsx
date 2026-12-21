@@ -740,6 +740,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
             <span className="badge green">Present: {filteredSessions.filter((r) => r.statusKey === "present").length}</span>
+            <span className="badge rose">Leave: {filteredSessions.filter((r) => r.statusKey === "leave").length}</span>
             <span className="badge blue">Week Off: {filteredSessions.filter((r) => r.statusKey === "week_off").length}</span>
             <span className="badge rose">Sick Leave: {filteredSessions.filter((r) => r.statusKey === "sick_leave").length}</span>
             <span className="badge amber">Casual Leave: {filteredSessions.filter((r) => r.statusKey === "casual_leave").length}</span>
@@ -911,6 +912,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
             <span className="badge green">Present: {filteredSessions.filter((r) => r.statusKey === "present").length}</span>
+            <span className="badge rose">Leave: {filteredSessions.filter((r) => r.statusKey === "leave").length}</span>
             <span className="badge blue">Week Off: {filteredSessions.filter((r) => r.statusKey === "week_off").length}</span>
             <span className="badge rose">Sick Leave: {filteredSessions.filter((r) => r.statusKey === "sick_leave").length}</span>
             <span className="badge amber">Casual Leave: {filteredSessions.filter((r) => r.statusKey === "casual_leave").length}</span>
@@ -1074,6 +1076,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
             <span className="badge green">Present: {filteredSessions.filter((r) => r.statusKey === "present").length}</span>
+            <span className="badge rose">Leave: {filteredSessions.filter((r) => r.statusKey === "leave").length}</span>
             <span className="badge blue">Week Off: {filteredSessions.filter((r) => r.statusKey === "week_off").length}</span>
             <span className="badge rose">Sick Leave: {filteredSessions.filter((r) => r.statusKey === "sick_leave").length}</span>
             <span className="badge amber">Casual Leave: {filteredSessions.filter((r) => r.statusKey === "casual_leave").length}</span>

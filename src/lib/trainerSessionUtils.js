@@ -2,6 +2,7 @@
 
 export const TRAINER_SESSION_STATUSES = [
   { id: "present", label: "Present", badge: "green", isLeave: false },
+  { id: "leave", label: "Leave", badge: "rose", isLeave: true },
   { id: "half_day", label: "Half Day", badge: "amber", isLeave: false },
   { id: "permission", label: "Permission", badge: "amber", isLeave: false },
   { id: "week_off", label: "Week Off", badge: "blue", isLeave: true },
