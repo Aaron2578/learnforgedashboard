@@ -59,6 +59,7 @@ import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup";
+import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, partitionStudentsByCompletion } from "../lib/courseUtils.js";
@@ -3440,7 +3441,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   <p>Current active students shown first, followed by remaining and completed students.</p>
                 </div>
                 <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                  <label className="search-box" style={{ minWidth: "200px", flex: "1 1 200px", margin: 0 }}>
+                  <label className="search-box" style={{ minWidth: 0, flex: "1 1 200px", width: "100%", margin: 0 }}>
                     <Search size={14} />
                     <input
                       type="search"
@@ -7546,7 +7547,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <h2>Internship Programs ({filteredInternTracks.length})</h2>
               <p>Tracks assigned to you with quick access to assignments, syllabus, attendance, and lab tools.</p>
             </div>
-            <label className="search-box" style={{ minWidth: "220px", flex: "0 1 280px", margin: 0 }}>
+            <label className="search-box" style={{ minWidth: 0, flex: "1 1 220px", maxWidth: "280px", width: "100%", margin: 0 }}>
               <Search size={14} />
               <input
                 type="search"
@@ -8058,7 +8059,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             onSubmit={handleTrainerPasswordSubmit}
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
               gap: "12px",
               alignItems: "end",
             }}
@@ -8475,6 +8476,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               )}
             </div>
 
+            <ColorModeToggle className="topbar-theme-btn" />
             <span
               className="top-avatar"
               style={{ cursor: "pointer" }}

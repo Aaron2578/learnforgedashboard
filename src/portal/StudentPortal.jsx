@@ -2,8 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ArrowLeft, ArrowRight, Award, BookOpen, Briefcase, CalendarCheck, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
   Copy, Download, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
-  Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Paperclip, Plus, Send,
-  Shield, ShieldCheck, Sparkles, Star, Trash2, Unlock, Upload, Users, X,
+  Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Moon, Paperclip, Plus, RotateCcw, Send,
+  Settings, Shield, ShieldCheck, Sparkles, Star, Sun, Trash2, Unlock, Upload, User, Users, X,
 } from "lucide-react";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import AttendanceCalendar from "../components/AttendanceCalendar";
@@ -11,9 +11,12 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import ToastPopup from "../components/ToastPopup.jsx";
+import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import { useColorMode } from "../lib/colorMode.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, getBatchScheduleLabel, getStudentBatchType } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
+import { formatStudentCode } from "../lib/exportUtils.js";
 import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
 import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
@@ -38,6 +41,7 @@ const STUDENT_NAV = [
   { label: "My Trainer", icon: Users },
   { label: "Updates", icon: Mail },
   { label: "Messages", icon: MessageSquare },
+  { label: "Profile", icon: User },
 ];
 const ALLOWED_FILE_TYPES = new Set([
   "application/pdf",
@@ -108,6 +112,10 @@ function getInitialStudentView() {
     const saved = localStorage.getItem("student_active_view");
     if (saved && STUDENT_NAV.some((item) => item.label === saved)) {
       return saved;
+    }
+    const defaultView = localStorage.getItem("student_default_view");
+    if (defaultView && STUDENT_NAV.some((item) => item.label === defaultView)) {
+      return defaultView;
     }
   } catch {}
   return "My learning";
@@ -236,6 +244,68 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [showStudentPasswordInput, setShowStudentPasswordInput] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState("");
+  const { colorMode, setColorMode } = useColorMode();
+  const [copiedProfileKey, setCopiedProfileKey] = useState("");
+  const [studentPrefs, setStudentPrefs] = useState(() => {
+    try {
+      const raw = localStorage.getItem("student_portal_prefs");
+      const parsed = raw ? JSON.parse(raw) : {};
+      return {
+        defaultView: parsed?.defaultView && STUDENT_NAV.some((item) => item.label === parsed.defaultView) ? parsed.defaultView : "My learning",
+        compactMode: Boolean(parsed?.compactMode),
+        emailDigestReminders: parsed?.emailDigestReminders !== false,
+        deadlineAlerts: parsed?.deadlineAlerts !== false,
+      };
+    } catch {
+      return {
+        defaultView: "My learning",
+        compactMode: false,
+        emailDigestReminders: true,
+        deadlineAlerts: true,
+      };
+    }
+  });
+
+  function updateStudentPref(key, value) {
+    setStudentPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      try {
+        localStorage.setItem("student_portal_prefs", JSON.stringify(next));
+        if (key === "defaultView") {
+          localStorage.setItem("student_default_view", String(value));
+        }
+      } catch {}
+      return next;
+    });
+    setNotice("Preference saved.");
+  }
+
+  function resetStudentPrefs() {
+    const defaults = {
+      defaultView: "My learning",
+      compactMode: false,
+      emailDigestReminders: true,
+      deadlineAlerts: true,
+    };
+    setStudentPrefs(defaults);
+    try {
+      localStorage.setItem("student_portal_prefs", JSON.stringify(defaults));
+      localStorage.removeItem("student_default_view");
+    } catch {}
+    setNotice("Preferences reset to defaults.");
+  }
+
+  function copyProfileValue(key, text, label) {
+    if (!text) return;
+    try {
+      navigator.clipboard.writeText(String(text));
+      setCopiedProfileKey(key);
+      setNotice(`${label} copied to clipboard.`);
+      setTimeout(() => setCopiedProfileKey((prev) => (prev === key ? "" : prev)), 1800);
+    } catch {
+      setNotice(`Unable to copy ${label.toLowerCase()}.`);
+    }
+  }
 
   async function handleStudentPasswordSubmit(event) {
     event.preventDefault();
@@ -3539,6 +3609,16 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 <Clock3 size={13} /> Class Timing: <strong>{activeStudent.timing}</strong>
               </div>
             )}
+            <button
+              type="button"
+              className="student-timing-chip student-profile-copy-chip"
+              onClick={() => copyProfileValue("overview-id", formatStudentCode(activeStudent), "Student ID")}
+              title="Click to copy your LearnForge Student ID"
+              style={{ width: "fit-content" }}
+            >
+              {copiedProfileKey === "overview-id" ? <Check size={12} /> : <Copy size={12} />}
+              <span>Student ID: <strong>{formatStudentCode(activeStudent)}</strong></span>
+            </button>
             {classCompletionSummary.completedCount > 0 && (
               <button
                 type="button"
@@ -4469,6 +4549,506 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     );
   }
 
+  function renderProfile() {
+    const activeCourses = courses.filter((c) => enrolledCourseIds.has(c.id));
+    const fullName = activeStudent?.full_name || "Student";
+    const email = activeStudent?.email || effectiveUser?.email || "—";
+    const initials = fullName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "ST";
+    const batchSource = !isAdminPreview && studentBatchTypeGlobal
+      ? { ...(activeStudent || {}), batch_type: studentBatchTypeGlobal }
+      : activeStudent;
+    const batchLabel = getBatchScheduleLabel(batchSource);
+    const isWeekendBatch = getStudentBatchType(batchSource) === "weekend";
+    const portalUrl = typeof window !== "undefined" ? window.location.origin : "";
+    const lastSignInRaw = !isAdminPreview ? effectiveUser?.last_sign_in_at : null;
+    const authProvider = !isAdminPreview ? (effectiveUser?.app_metadata?.provider || "email") : "email";
+    const unreadNotifsCount = notifications.filter((n) => !n.read_at).length;
+    const studentIdCode = formatStudentCode(activeStudent);
+    const joinedDate = activeStudent?.created_at || (!isAdminPreview ? effectiveUser?.created_at : null);
+
+    const passwordTooShort = newStudentPassword.length > 0 && newStudentPassword.length < 6;
+    const passwordsMismatch = confirmStudentPassword.length > 0 && newStudentPassword !== confirmStudentPassword;
+    const passwordsMatch = newStudentPassword.length >= 6 && confirmStudentPassword === newStudentPassword;
+
+    return (
+      <div className="student-profile-view">
+        {/* 1. Digital Student ID Card */}
+        <section className="student-profile-hero student-id-card" aria-label="Student ID Card">
+          <div className="student-id-card-top">
+            <span className="student-id-brand">
+              <GraduationCap size={16} />
+              <span>LearnForge</span>
+              <small>OFFICIAL STUDENT ID</small>
+            </span>
+            <button
+              type="button"
+              className="student-id-code-pill"
+              onClick={() => copyProfileValue("id", studentIdCode, "Student ID")}
+              title="Click to copy Student ID"
+            >
+              <span>{studentIdCode}</span>
+              {copiedProfileKey === "id" ? <Check size={13} /> : <Copy size={13} />}
+            </button>
+          </div>
+
+          <div className="student-id-card-body">
+            <div className="student-profile-hero-main">
+              <span className="student-profile-hero-avatar" aria-hidden="true">{initials}</span>
+              <div className="student-profile-hero-copy">
+                <div className="student-profile-hero-title-row">
+                  <h2>{fullName}</h2>
+                  <span className={`student-id-status ${activeStudent?.is_approved === false ? "is-pending" : "is-active"}`}>
+                    <i />
+                    {activeStudent?.is_approved === false ? "Pending Approval" : "Active Student"}
+                  </span>
+                  {isAdminPreview && (
+                    <span className="student-id-status is-preview">Admin Preview</span>
+                  )}
+                </div>
+                <p className="student-profile-hero-email">{email}</p>
+              </div>
+            </div>
+
+            <div className="student-profile-hero-actions">
+              <button
+                type="button"
+                className="student-id-action-btn"
+                onClick={() => copyProfileValue("email", email !== "—" ? email : "", "Email")}
+              >
+                {copiedProfileKey === "email" ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedProfileKey === "email" ? "Copied" : "Copy Email"}</span>
+              </button>
+              <button
+                type="button"
+                className="student-id-action-btn is-primary"
+                onClick={() => navigate("Messages")}
+              >
+                <MessageSquare size={13} />
+                <span>Support</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="student-id-card-meta">
+            <div className="student-id-meta-item">
+              <span>Student ID</span>
+              <strong>{studentIdCode}</strong>
+            </div>
+            <div className="student-id-meta-item">
+              <span>Batch</span>
+              <strong>{batchLabel}</strong>
+            </div>
+            <div className="student-id-meta-item">
+              <span>Class Timing</span>
+              <strong>{activeStudent?.timing || "Not assigned"}</strong>
+            </div>
+            <div className="student-id-meta-item">
+              <span>Status</span>
+              <strong>{classCompletionSummary.isAllCompleted ? "Completed" : (isWeekendBatch ? "Weekend Track" : "Weekday Track")}</strong>
+            </div>
+          </div>
+        </section>
+
+        {/* Quick Summary Strip */}
+        <section className="metrics student-metrics student-profile-stats">
+          <article className="card metric-card">
+            <div className="metric-top"><span>Enrolled Courses</span><span className="metric-icon blue"><GraduationCap size={17} /></span></div>
+            <div className="metric-value">{activeCourses.length}</div>
+          </article>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Classes Completed</span><span className="metric-icon green"><CheckCircle2 size={17} /></span></div>
+            <div className="metric-value">
+              {classCompletionSummary.totalCount > 0
+                ? `${classCompletionSummary.completedCount}/${classCompletionSummary.totalCount}`
+                : (classCompletionSummary.isAllCompleted ? "Done" : "0")}
+            </div>
+          </article>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Assigned Trainers</span><span className="metric-icon amber"><Users size={17} /></span></div>
+            <div className="metric-value">{myTrainers.length}</div>
+          </article>
+          <article className="card metric-card">
+            <div className="metric-top"><span>Unread Updates</span><span className="metric-icon rose"><Mail size={17} /></span></div>
+            <div className="metric-value">{unreadNotifsCount}</div>
+          </article>
+        </section>
+
+        {/* 2. Basic Details & Course Login Side-by-Side on Desktop */}
+        <div className="student-profile-grid">
+          {/* Basic Details Card */}
+          <section className="card panel student-profile-panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="student-profile-section-title">
+                  <User size={17} /> Basic Details
+                </h2>
+                <p>Your student profile and enrollment information.</p>
+              </div>
+            </div>
+            <dl className="student-profile-dl">
+              <div>
+                <dt>Student ID</dt>
+                <dd>{studentIdCode}</dd>
+              </div>
+              <div>
+                <dt>Full Name</dt>
+                <dd>{fullName}</dd>
+              </div>
+              <div>
+                <dt>Login Email</dt>
+                <dd className="student-profile-break">{email}</dd>
+              </div>
+              <div>
+                <dt>Role</dt>
+                <dd>Student</dd>
+              </div>
+              <div>
+                <dt>Batch Schedule</dt>
+                <dd>{batchLabel}</dd>
+              </div>
+              <div>
+                <dt>Class Timing</dt>
+                <dd>{activeStudent?.timing || "Not assigned yet"}</dd>
+              </div>
+              <div>
+                <dt>Account Status</dt>
+                <dd>{activeStudent?.is_approved === false ? "Pending approval" : "Approved & Active"}</dd>
+              </div>
+              <div>
+                <dt>Assigned Trainer{myTrainers.length === 1 ? "" : "s"}</dt>
+                <dd>{myTrainers.length > 0 ? myTrainers.map((t) => t.full_name || "Trainer").join(", ") : "Not assigned yet"}</dd>
+              </div>
+              <div>
+                <dt>Member Since</dt>
+                <dd>{joinedDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(joinedDate)) : "—"}</dd>
+              </div>
+            </dl>
+            <div className="student-profile-note">
+              <ShieldCheck size={14} />
+              <span>Need to update your name, batch, or timing? Reach out via <strong>Messages</strong> and your admin will update it.</span>
+            </div>
+          </section>
+
+          {/* Course Login & Access Card */}
+          <section className="card panel student-profile-panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="student-profile-section-title">
+                  <Monitor size={17} /> Course Login &amp; Access
+                </h2>
+                <p>Your portal sign-in credentials and session details.</p>
+              </div>
+            </div>
+
+            <div className="student-profile-cred-list">
+              <div className="student-profile-cred-row">
+                <div>
+                  <span className="student-profile-cred-label">Portal URL</span>
+                  <strong className="student-profile-break">{portalUrl || "—"}</strong>
+                </div>
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => copyProfileValue("url", portalUrl, "Portal URL")}
+                >
+                  {copiedProfileKey === "url" ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedProfileKey === "url" ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+
+              <div className="student-profile-cred-row">
+                <div>
+                  <span className="student-profile-cred-label">Login Username / Email</span>
+                  <strong className="student-profile-break">{email}</strong>
+                </div>
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => copyProfileValue("login", email !== "—" ? email : "", "Login email")}
+                >
+                  {copiedProfileKey === "login" ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedProfileKey === "login" ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+
+              <div className="student-profile-cred-row">
+                <div>
+                  <span className="student-profile-cred-label">Sign-in Method</span>
+                  <strong style={{ textTransform: "capitalize" }}>{authProvider} &amp; Password</strong>
+                </div>
+                <span className="badge blue">Secured</span>
+              </div>
+
+              <div className="student-profile-cred-row">
+                <div>
+                  <span className="student-profile-cred-label">Last Sign In</span>
+                  <strong>{lastSignInRaw ? dateLabel(lastSignInRaw, "Current session") : (isAdminPreview ? "Viewing as Admin" : "Current session")}</strong>
+                </div>
+                <span className={`badge ${hasItLabAccess ? "green" : "slate"}`}>
+                  {hasItLabAccess ? "Code Lab ON" : "Standard"}
+                </span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Enrolled Courses Login & Quick Access */}
+        <section className="card panel student-profile-panel">
+          <div className="panel-heading">
+            <div>
+              <h2 className="student-profile-section-title">
+                <GraduationCap size={17} /> Enrolled Courses ({activeCourses.length})
+              </h2>
+              <p>Quick access to your active courses, schedules, syllabus, and practice labs.</p>
+            </div>
+            <button type="button" className="button compact" onClick={() => navigate("Courses")}>
+              <span>View All Courses</span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+
+          {activeCourses.length > 0 ? (
+            <div className="student-profile-courses-grid">
+              {activeCourses.map((course) => {
+                const enr = enrollmentByCourseId.get(course.id);
+                const isDone = Boolean(enr?.classes_completed || studentClassesCompletedGlobal || activeStudent?.classes_completed);
+                const labEligible = isLabEligibleCourse(course);
+                return (
+                  <article className="student-profile-course-card" key={course.id}>
+                    <div className="student-profile-course-head">
+                      <span className="course-code-badge">{course.code || "COURSE"}</span>
+                      <span className={`badge ${isDone ? "green" : "blue"}`}>
+                        {isDone ? "Completed" : "Active"}
+                      </span>
+                    </div>
+                    <strong>{course.name || "Untitled Course"}</strong>
+                    <div className="student-profile-course-meta">
+                      <span><Clock3 size={12} /> {course.schedule || activeStudent?.timing || "Schedule by trainer"}</span>
+                      {course.instructor && <span><Users size={12} /> {course.instructor}</span>}
+                    </div>
+                    <div className="student-profile-course-actions">
+                      <button type="button" className="button compact" onClick={() => navigate("Syllabus")}>
+                        <FileSpreadsheet size={12} /> Syllabus
+                      </button>
+                      {labEligible ? (
+                        <button type="button" className="button primary compact" onClick={() => navigate("Code Lab")}>
+                          <Code2 size={12} /> {isAbapLabCourse(course) ? "ABAP Lab" : "Code Lab"}
+                        </button>
+                      ) : (
+                        <button type="button" className="button compact" onClick={() => navigate("Drive & Files")}>
+                          <HardDrive size={12} /> Materials
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-empty compact" style={{ padding: "20px" }}>
+              <GraduationCap size={20} />
+              <span>No courses enrolled yet. Contact your administrator to get enrolled.</span>
+            </div>
+          )}
+        </section>
+
+        {/* 3. Password & Security + 4. Settings & Preferences */}
+        <div className="student-profile-grid">
+          {/* Password & Security */}
+          <section className="card panel student-profile-panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="student-profile-section-title">
+                  <KeyRound size={17} /> Password &amp; Security
+                </h2>
+                <p>
+                  {isAdminPreview
+                    ? `Set a new portal password for ${fullName}.`
+                    : "Change your LearnForge login password anytime."}
+                </p>
+              </div>
+            </div>
+
+            <form className="student-profile-password-form" onSubmit={handleStudentPasswordSubmit}>
+              <label className="form-field" style={{ margin: 0 }}>
+                <span>New Password (min 6 characters)</span>
+                <div className="cred-modal-input-row">
+                  <input
+                    type={showStudentPasswordInput ? "text" : "password"}
+                    minLength={6}
+                    required
+                    value={newStudentPassword}
+                    onChange={(e) => {
+                      setNewStudentPassword(e.target.value);
+                      if (passwordError) setPasswordError("");
+                    }}
+                    placeholder="Enter new password"
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    className="button compact"
+                    onClick={() => setShowStudentPasswordInput((prev) => !prev)}
+                    aria-label={showStudentPasswordInput ? "Hide password" : "Show password"}
+                    title={showStudentPasswordInput ? "Hide password" : "Show password"}
+                  >
+                    {showStudentPasswordInput ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </div>
+              </label>
+
+              <label className="form-field" style={{ margin: 0 }}>
+                <span>Confirm Password</span>
+                <input
+                  type={showStudentPasswordInput ? "text" : "password"}
+                  minLength={6}
+                  required
+                  value={confirmStudentPassword}
+                  onChange={(e) => {
+                    setConfirmStudentPassword(e.target.value);
+                    if (passwordError) setPasswordError("");
+                  }}
+                  placeholder="Re-enter new password"
+                  autoComplete="new-password"
+                />
+              </label>
+
+              {(passwordTooShort || passwordsMismatch || passwordsMatch) && (
+                <div className={`student-profile-pw-hint ${passwordsMatch ? "ok" : "warn"}`}>
+                  {passwordTooShort
+                    ? "Password must be at least 6 characters."
+                    : passwordsMismatch
+                    ? "Passwords do not match."
+                    : "Passwords match — ready to update."}
+                </div>
+              )}
+
+              {passwordError && (
+                <div className="form-error" role="alert">
+                  {passwordError}
+                </div>
+              )}
+
+              <div className="student-profile-security-actions">
+                <button type="submit" className="button primary" disabled={savingPassword}>
+                  <KeyRound size={14} /> {savingPassword ? "Updating…" : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Portal Settings & Preferences */}
+          <section className="card panel student-profile-panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="student-profile-section-title">
+                  <Settings size={17} /> Settings &amp; Preferences
+                </h2>
+                <p>Customize how the Student Portal behaves on this device.</p>
+              </div>
+            </div>
+
+            <div className="student-profile-settings-list">
+              <div className="student-profile-setting-row student-profile-setting-theme">
+                <div>
+                  <strong>Appearance</strong>
+                  <small>Switch between Light and Dark mode across the portal.</small>
+                </div>
+                <div className="theme-segmented-control" role="group" aria-label="Theme mode">
+                  <button
+                    type="button"
+                    className={`theme-seg-btn ${colorMode === "light" ? "active" : ""}`}
+                    onClick={() => setColorMode("light")}
+                    aria-pressed={colorMode === "light"}
+                  >
+                    <Sun size={13} /> Light
+                  </button>
+                  <button
+                    type="button"
+                    className={`theme-seg-btn ${colorMode === "dark" ? "active" : ""}`}
+                    onClick={() => setColorMode("dark")}
+                    aria-pressed={colorMode === "dark"}
+                  >
+                    <Moon size={13} /> Dark
+                  </button>
+                </div>
+              </div>
+
+              <label className="student-profile-setting-row student-profile-setting-select">
+                <div>
+                  <strong>Default Landing Tab</strong>
+                  <small>Tab opened first when you sign in.</small>
+                </div>
+                <select
+                  value={studentPrefs.defaultView}
+                  onChange={(e) => updateStudentPref("defaultView", e.target.value)}
+                >
+                  {visibleStudentNav.map((item) => (
+                    <option key={`pref-nav-${item.label}`} value={item.label}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="student-profile-setting-row">
+                <div>
+                  <strong>Compact Layout</strong>
+                  <small>Slightly tighter card spacing for smaller screens.</small>
+                </div>
+                <input
+                  type="checkbox"
+                  className="student-profile-switch"
+                  checked={studentPrefs.compactMode}
+                  onChange={(e) => updateStudentPref("compactMode", e.target.checked)}
+                />
+              </label>
+
+              <label className="student-profile-setting-row">
+                <div>
+                  <strong>Deadline Reminders</strong>
+                  <small>Highlight upcoming assignment and test reminders.</small>
+                </div>
+                <input
+                  type="checkbox"
+                  className="student-profile-switch"
+                  checked={studentPrefs.deadlineAlerts}
+                  onChange={(e) => updateStudentPref("deadlineAlerts", e.target.checked)}
+                />
+              </label>
+
+              <label className="student-profile-setting-row">
+                <div>
+                  <strong>Course Update Alerts</strong>
+                  <small>Keep update badges visible in navigation.</small>
+                </div>
+                <input
+                  type="checkbox"
+                  className="student-profile-switch"
+                  checked={studentPrefs.emailDigestReminders}
+                  onChange={(e) => updateStudentPref("emailDigestReminders", e.target.checked)}
+                />
+              </label>
+            </div>
+
+            <div className="student-profile-settings-footer">
+              <button type="button" className="button compact" onClick={resetStudentPrefs}>
+                <RotateCcw size={13} /> Reset Defaults
+              </button>
+              {isAdminPreview ? (
+                <button type="button" className="button primary compact" onClick={onExitToAdmin || onSignOut}>
+                  <ArrowLeft size={13} /> Back to Admin
+                </button>
+              ) : onSignOut ? (
+                <button type="button" className="button danger compact" onClick={onSignOut}>
+                  <LogOut size={13} /> Sign Out
+                </button>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
   const pageTitles = {
     "My learning": ["Student portal", "My learning", "Your coursework and campus conversations."],
     "Drive & Files": ["My campus", "Drive & Files", "Protected study materials, lecture PDFs, and Drive documents."],
@@ -4484,11 +5064,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     Attendance: ["My campus", "Attendance", "Your recorded attendance."],
     Updates: ["My campus", "Updates", "Assignment and test notifications from your administrator."],
     Messages: ["Campus community", "Messages", "Send a private message to your institution’s support team."],
+    Profile: ["Account & Settings", "My Profile", "Manage your basic details, course login info, password, and portal preferences."],
   };
   const heading = pageTitles[activeView] || pageTitles["My learning"];
   const unreadConversations = new Set(messages.filter((message) => message.sender_id !== effectiveUser?.id && !message.read_at).map((message) => message.conversation_id)).size;
 
-  return <div className="app-shell student-app">
+  return <div className={`app-shell student-app ${studentPrefs.compactMode ? "compact-mode" : ""}`}>
     {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
     <aside className={`sidebar student-sidebar ${mobileNavOpen ? "mobile-open" : ""}`} aria-label="Student navigation">
       {mobileNavOpen && <button className="drawer-close icon-button" type="button" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)}><X size={16} /></button>}
@@ -4497,7 +5078,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <nav className="side-nav">{visibleStudentNav.map((item) => <button key={item.label} className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" onClick={() => navigate(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}><item.icon className="nav-icon" size={18} /><span>{item.label}</span>{item.label === "Messages" && unreadConversations > 0 && <span className="nav-count">{unreadConversations}</span>}{item.label === "Updates" && notifications.filter((notification) => !notification.read_at).length > 0 && <span className="nav-count">{notifications.filter((notification) => !notification.read_at).length}</span>}</button>)}</nav>
       <div className="sidebar-spacer" />
       <div className="student-support"><ShieldCheck size={16} /><span><strong>Your work is private</strong><small>Only you and your institution can view your submissions.</small></span></div>
-      <div className="profile">
+      <div
+        className="profile"
+        role="button"
+        tabIndex={0}
+        onClick={() => navigate("Profile")}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate("Profile"); } }}
+        style={{ cursor: "pointer" }}
+        title="Open Profile & Settings"
+      >
         <span className="profile-avatar">{(activeStudent?.full_name || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "ST"}</span>
         <span className="profile-copy">
           <strong>{activeStudent?.full_name || "Student"}</strong>
@@ -4596,29 +5185,25 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <button
-            className="button compact"
-            type="button"
-            onClick={() => {
-              setPasswordError("");
-              setNewStudentPassword("");
-              setConfirmStudentPassword("");
-              setPasswordModalOpen(true);
-            }}
-            title="Set or change password"
+          <ColorModeToggle className="topbar-theme-btn" />
+          <span
+            className="top-avatar"
+            role="button"
+            tabIndex={0}
+            onClick={() => navigate("Profile")}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate("Profile"); } }}
+            style={{ cursor: "pointer" }}
+            title={`${activeStudent?.full_name || "Student"} — Open Profile & Settings`}
           >
-            <KeyRound size={14} />
-            <span>Set Password</span>
-          </button>
-          <span className="top-avatar" title={activeStudent?.full_name || "Student"}>
             {(activeStudent?.full_name || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "ST"}
           </span>
           {isAdminPreview && (
             <button
-              className="button primary compact"
+              className="button primary compact student-topbar-exit-btn"
               type="button"
               onClick={onExitToAdmin || onSignOut}
               title="Return to Admin Workspace"
+              aria-label="Exit Preview"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -4637,6 +5222,25 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         </div>
       </header>
+
+      {isAdminPreview && studentsList.length > 0 && (
+        <div className="student-mobile-admin-bar" aria-label="Switch student preview">
+          <span className="badge blue" style={{ fontSize: "10.5px", display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+            <Shield size={11} /> Admin Mode
+          </span>
+          <select
+            aria-label="Select student to view"
+            value={activeStudentId}
+            onChange={(e) => setSelectedStudentId(e.target.value)}
+          >
+            {studentsList.map((s) => (
+              <option key={`mob-st-${s.id}`} value={s.id}>
+                {s.full_name || s.email} {s.timing ? `(${s.timing})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {isAdminPreview && (
         <aside className="admin-student-preview-banner" aria-label="Student Preview Controls">
@@ -4709,7 +5313,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <div className="content">
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 

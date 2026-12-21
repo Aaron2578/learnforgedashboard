@@ -164,7 +164,7 @@ export default function AssignTrainerStudentsModal({
 
         {/* Search & Bulk Selection Toolbar */}
         <div style={{ display: "flex", gap: "10px", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", marginBottom: "12px" }}>
-          <div className="search-box" style={{ flex: 1, minWidth: "220px" }}>
+          <div className="search-box" style={{ flex: "1 1 200px", minWidth: 0, width: "100%" }}>
             <Search size={15} />
             <input
               type="search"

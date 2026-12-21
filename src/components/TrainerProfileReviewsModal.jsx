@@ -505,7 +505,7 @@ export default function TrainerProfileReviewsModal({
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "8px", maxHeight: "170px", overflowY: "auto" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 240px), 1fr))", gap: "8px", maxHeight: "170px", overflowY: "auto" }}>
               {assignedStudents.map((s) => {
                 const allowed = Boolean(s._reviewUnlocked);
                 const isBusy = togglingPermissionId === s.id || togglingPermissionId === "all";

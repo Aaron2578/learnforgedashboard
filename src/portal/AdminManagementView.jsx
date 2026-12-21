@@ -3339,7 +3339,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 placeholder="Search student by name or email…"
                 value={noteStudentSearch}
                 onChange={(e) => setNoteStudentSearch(e.target.value)}
-                style={{ flex: 1, minWidth: "180px", height: "32px", fontSize: "12px", padding: "0 10px", borderRadius: "6px", border: "1px solid var(--line)", background: "#fff" }}
+                style={{ flex: "1 1 180px", minWidth: 0, height: "32px", fontSize: "12px", padding: "0 10px", borderRadius: "6px", border: "1px solid var(--line)", background: "#fff" }}
               />
               <button
                 type="button"
@@ -4331,7 +4331,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </div>
           </div>
         </div>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", flex: "0 1 auto" }}>
+        <div className="trainer-seed-banner-actions">
           <button
             type="button"
             className="button compact"
@@ -4353,8 +4353,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       </div>
 
       <section className="card student-admin-directory">
-        <div className="student-admin-toolbar admin-trainers-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-          <div className="search-box admin-toolbar-search" style={{ maxWidth: "360px", flex: "1 1 240px", minWidth: 0 }}>
+        <div className="student-admin-toolbar admin-trainers-toolbar">
+          <div className="search-box admin-toolbar-search">
             <Search size={15} />
             <input
               type="search"
@@ -4374,7 +4374,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               </button>
             )}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <div className="admin-trainers-toolbar-actions">
             <button
               type="button"
               className="button"
@@ -4409,20 +4409,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               return (
                 <article className="card student-card-item trainer-card-item" key={trainer.id}>
                   {/* Top Profile Header */}
-                  <div className="student-item-top">
+                  <div className="student-item-top trainer-card-header">
                     <div className="student-item-profile">
                       <span
-                        className="student-avatar"
-                        style={{
-                          width: "44px",
-                          height: "44px",
-                          fontSize: "16px",
-                          flexShrink: 0,
-                          background: "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)",
-                          color: "#ffffff",
-                          fontWeight: 750,
-                          cursor: "pointer",
-                        }}
+                        className="student-avatar trainer-card-avatar"
                         onClick={() => setEditingTrainer(trainer)}
                         title="Click to edit trainer profile"
                       >
@@ -4444,7 +4434,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         </div>
                         <span className="student-item-email">{trainer.email}</span>
                         {trainer.created_at && (
-                          <small className="student-item-date" style={{ marginTop: "2px" }}>
+                          <small className="student-item-date">
                             Joined {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(trainer.created_at))}
                           </small>
                         )}
@@ -4455,15 +4445,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       className="button compact admin-trainer-edit-btn"
                       onClick={() => setEditingTrainer(trainer)}
                       title="Edit trainer profile and shift timing"
-                      style={{ gap: "5px", padding: "4px 10px", fontSize: "12px", marginLeft: "auto" }}
                     >
-                      <Pencil size={12} />
+                      <Pencil size={13} />
                       <span>Edit Profile</span>
                     </button>
                   </div>
 
                   {/* Meta Information Container */}
-                  <div className="student-item-meta">
+                  <div className="student-item-meta trainer-card-meta">
                     <span className="student-timing-chip">
                       <GraduationCap size={12} /> Role: <strong>Trainer</strong>
                     </span>
@@ -4474,7 +4463,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         onClick={() => setEditingTrainer(trainer)}
                         title="Click to edit shift timing"
                       >
-                        <Clock3 size={12} /> Shift: <strong>{trainer.timing}</strong> <Pencil size={10} style={{ marginLeft: "3px", opacity: 0.6 }} />
+                        <Clock3 size={12} /> Shift: <strong>{trainer.timing}</strong> <Pencil size={10} style={{ marginLeft: "2px", opacity: 0.6 }} />
                       </span>
                     ) : (
                       <span
@@ -4483,7 +4472,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         onClick={() => setEditingTrainer(trainer)}
                         title="Click to set shift timing"
                       >
-                        <Clock3 size={12} /> Shift: <em>Unassigned</em> <Pencil size={10} style={{ marginLeft: "3px", opacity: 0.6 }} />
+                        <Clock3 size={12} /> Shift: <em>Unassigned</em> <Pencil size={10} style={{ marginLeft: "2px", opacity: 0.6 }} />
                       </span>
                     )}
                     {(() => {
@@ -4521,14 +4510,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             <span>({tRevs.length} review{tRevs.length === 1 ? "" : "s"})</span>
                           </span>
                           <span
-                            className={`badge ${todayMeta ? todayMeta.badge : "amber"}`}
-                            style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                            className={`badge trainer-today-badge ${todayMeta ? todayMeta.badge : "amber"}`}
                             onClick={() => openTrainerSessionModal(todayLatest, trainer.id)}
                             title="Click to mark or update today's attendance, Week Off, or Leave"
                           >
                             <Clock3 size={11} />
-                            Today: {todayMeta ? todayMeta.label : "Not Marked"}
-                            {todayLatest?.login_at ? ` · ${formatClockTime(todayLatest.login_at)}` : ""}
+                            <span>
+                              Today: {todayMeta ? todayMeta.label : "Not Marked"}
+                              {todayLatest?.login_at ? ` · ${formatClockTime(todayLatest.login_at)}` : ""}
+                            </span>
                           </span>
                         </>
                       );
@@ -4536,90 +4526,65 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                   </div>
 
                   {/* Assigned Students Details Panel */}
-                  <div style={{ marginTop: "6px", marginBottom: "14px", padding: "12px 14px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
-                      <strong style={{ fontSize: "12.5px", color: "var(--ink)", display: "flex", alignItems: "center", gap: "5px" }}>
-                        <Users size={13} style={{ color: "#2563eb" }} /> Assigned Students ({assignedList.length}):
+                  <div className="trainer-assigned-box">
+                    <div className="trainer-assigned-head">
+                      <strong>
+                        <Users size={13} style={{ color: "#2563eb" }} /> Assigned Students ({assignedList.length})
                       </strong>
                       <button
                         type="button"
-                        className="button compact"
-                        style={{ padding: "2px 8px", fontSize: "11px" }}
+                        className="button compact trainer-assigned-add-btn"
                         onClick={() => setAssigningTrainer(trainer)}
                       >
-                        + Assign / Edit
+                        <Plus size={12} /> Assign / Edit
                       </button>
                     </div>
 
                     {assignedList.length > 0 ? (
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 230px), 1fr))", gap: "6px" }}>
+                      <div className="trainer-assigned-grid">
                         {assignedList.map((s) => {
                           const reviewUnlocked = isStudentReviewUnlocked(s);
                           return (
-                            <div
-                              key={s.id}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: "8px",
-                                padding: "6px 10px",
-                                background: "#ffffff",
-                                border: "1px solid var(--line)",
-                                borderRadius: "6px",
-                                fontSize: "12px",
-                                minWidth: 0,
-                              }}
-                            >
-                              <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                            <div className="trainer-assigned-student-row" key={s.id}>
+                              <div className="trainer-assigned-student-info">
                                 <span
-                                  className="student-avatar"
-                                  style={{ width: "24px", height: "24px", fontSize: "10px", flexShrink: 0 }}
+                                  className="student-avatar trainer-assigned-student-avatar"
                                 >
                                   {(s.full_name || s.email).slice(0, 1).toUpperCase()}
                                 </span>
-                                <div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  <strong style={{ color: "var(--ink)" }}>{s.full_name || "Student"}</strong>
-                                  <small style={{ color: "var(--muted)", marginLeft: "4px" }}>({s.email})</small>
+                                <div className="trainer-assigned-student-text">
+                                  <strong>{s.full_name || "Student"}</strong>
+                                  <small>{s.email}</small>
                                 </div>
                               </div>
                               <button
                                 type="button"
-                                className="button compact"
+                                className={`button compact trainer-rating-pill-btn ${reviewUnlocked ? "is-on" : "is-off"}`}
                                 disabled={busy}
                                 onClick={() => toggleStudentReviewPermission(s, !reviewUnlocked)}
-                                style={{
-                                  fontSize: "10.5px",
-                                  padding: "2px 7px",
-                                  minHeight: "22px",
-                                  flexShrink: 0,
-                                  background: reviewUnlocked ? "#dcfce7" : "#fefce8",
-                                  color: reviewUnlocked ? "#166534" : "#92400e",
-                                  borderColor: reviewUnlocked ? "#86efac" : "#fde68a",
-                                }}
                                 title={
                                   reviewUnlocked
                                     ? "Rating is ON for this student. Click to turn OFF."
                                     : "Rating is OFF for this student. Click to turn ON."
                                 }
                               >
-                                <Star size={10} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
-                                {reviewUnlocked ? "Rating: ON" : "Rating: OFF"}
+                                <Star size={11} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b", flexShrink: 0 }} />
+                                <span>{reviewUnlocked ? "Rating: ON" : "Rating: OFF"}</span>
                               </button>
                             </div>
                           );
                         })}
                       </div>
                     ) : (
-                      <div style={{ fontSize: "12px", color: "var(--muted)", fontStyle: "italic", padding: "4px 0" }}>
-                        No students assigned yet. Click "+ Assign / Edit" to assign students.
+                      <div className="trainer-assigned-empty">
+                        No students assigned yet. Click "Assign / Edit" to assign students.
                       </div>
                     )}
                   </div>
 
-                  {/* Actions Bar */}
-                  <div className="student-item-actions">
-                    <div className="student-actions-row-primary">
+                  {/* Actions Footer */}
+                  <div className="trainer-card-actions">
+                    <div className="trainer-card-actions-top">
                       {(() => {
                         const runningRow = trainerSessions.find(
                           (s) => s.trainer_id === trainer.id && isSessionRunning(s)
@@ -4627,7 +4592,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         const loggedToday = hasLoggedInOnDate(trainerSessions, trainer.id, todayDayIso);
                         const isPunching = punchingTrainerSessionId === trainer.id;
                         return (
-                          <>
+                          <div className="trainer-card-session-group">
                             <TrainerSessionToggleButton
                               compact
                               isLoggedIn={Boolean(runningRow)}
@@ -4646,58 +4611,51 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                               onClick={() => openTrainerSessionModal(null, trainer.id)}
                               title={`Mark Week Off / Leave for ${trainer.full_name || trainer.email}`}
                             >
-                              <CalendarClock size={12} />
+                              <CalendarClock size={13} />
                               <span>Week Off / Leave</span>
                             </button>
-                          </>
+                          </div>
                         );
                       })()}
-                      <button
-                        className="button primary compact"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setAssigningTrainer(trainer)}
-                        title={`Assign students to ${trainer.full_name || trainer.email}`}
-                      >
-                        <Users size={13} />
-                        <span>Assign Students ({trainerStudents.filter((ts) => ts.trainer_id === trainer.id).length})</span>
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setViewingTrainerReviews(trainer)}
-                        title="View student ratings, feedback, and manage rating permissions"
-                      >
-                        <Star size={13} style={{ color: "#f59e0b" }} />
-                        <span>Ratings &amp; Permissions</span>
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setEditingTrainer(trainer)}
-                        title="Edit trainer profile and details"
-                      >
-                        <Pencil size={13} />
-                        <span>Edit Profile</span>
-                      </button>
-                      <button
-                        className="button compact"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          navigator.clipboard.writeText(`Trainer Account: ${trainer.email}\nPortal URL: ${window.location.origin}`);
-                          onToast(`Login details copied for ${trainer.email}`);
-                        }}
-                        title="Copy login info"
-                      >
-                        <Copy size={13} />
-                        <span>Copy Info</span>
-                      </button>
+
+                      <div className="trainer-card-primary-group">
+                        <button
+                          className="button primary compact trainer-card-assign-btn"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setAssigningTrainer(trainer)}
+                          title={`Assign students to ${trainer.full_name || trainer.email}`}
+                        >
+                          <Users size={13} />
+                          <span>Assign Students ({trainerStudents.filter((ts) => ts.trainer_id === trainer.id).length})</span>
+                        </button>
+                        <button
+                          className="button compact"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setViewingTrainerReviews(trainer)}
+                          title="View student ratings, feedback, and manage rating permissions"
+                        >
+                          <Star size={13} style={{ color: "#f59e0b" }} />
+                          <span>Ratings &amp; Permissions</span>
+                        </button>
+                        <button
+                          className="button compact"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            navigator.clipboard.writeText(`Trainer Account: ${trainer.email}\nPortal URL: ${window.location.origin}`);
+                            onToast(`Login details copied for ${trainer.email}`);
+                          }}
+                          title="Copy login info"
+                        >
+                          <Copy size={13} />
+                          <span>Copy Info</span>
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="student-actions-row-secondary">
+                    <div className="trainer-card-actions-secondary">
                       <button
                         className={`button compact ${trainer.is_approved ? "" : "button-approve-accent"}`}
                         type="button"
@@ -4720,7 +4678,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       </button>
 
                       <button
-                        className="button compact danger-icon"
+                        className="button compact danger-icon trainer-card-delete-btn"
                         type="button"
                         disabled={busy}
                         onClick={() => deleteTrainer(trainer)}

@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabase.js";
 import StudentPortal from "./StudentPortal.jsx";
 import TrainerPortal from "./TrainerPortal.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
+import ColorModeToggle from "../components/ColorModeToggle.jsx";
 
 const pendingStudentPasswords = new Map();
 
@@ -88,6 +89,9 @@ function AuthScreen() {
 
   return (
     <main className="auth-split-page min-h-screen flex items-center justify-center p-3 sm:p-6 lg:p-8">
+      <div className="auth-theme-toggle-wrap">
+        <ColorModeToggle showLabel />
+      </div>
       <div className="auth-split-card w-full max-w-[1080px] grid grid-cols-1 lg:grid-cols-[1.08fr_1fr]">
         {/* Left Column: Login Places */}
         <section className="auth-split-form-col p-5 sm:p-8 lg:p-10">

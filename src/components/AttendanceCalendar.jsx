@@ -550,7 +550,7 @@ export default function AttendanceCalendar({
                             .join("")
                             .toUpperCase()}
                         </span>
-                        <div>
+                        <div className="inspector-student-copy">
                           <strong>{student?.full_name || student?.email || "Student"}</strong>
                           <small>{student?.email || ""}</small>
                         </div>

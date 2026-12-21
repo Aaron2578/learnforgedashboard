@@ -334,7 +334,7 @@ export default function AssignMaterialModal({
               className="assign-quick-tray-grid"
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))",
                 gap: "8px",
                 maxHeight: "140px",
                 overflowY: "auto",
@@ -455,7 +455,7 @@ export default function AssignMaterialModal({
           </div>
 
           {/* Search box */}
-          <div className="assign-search-box" style={{ position: "relative", minWidth: "220px", flex: 1, maxWidth: "340px" }}>
+          <div className="assign-search-box" style={{ position: "relative", minWidth: 0, flex: "1 1 220px", maxWidth: "340px", width: "100%" }}>
             <Search size={14} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
             <input
               type="text"

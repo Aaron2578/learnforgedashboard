@@ -42,6 +42,7 @@ import AdminCalendarView from "./components/AdminCalendarView.jsx";
 import AdminReportsView from "./components/AdminReportsView.jsx";
 import AdminStorageView from "./components/AdminStorageView.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
+import ColorModeToggle from "./components/ColorModeToggle.jsx";
 import TrainerPortal from "./portal/TrainerPortal.jsx";
 import StudentPortal from "./portal/StudentPortal.jsx";
 import { downloadCsv } from "./lib/exportUtils.js";
@@ -799,6 +800,7 @@ function App({ user, profile, supabase, onSignOut }) {
                 <kbd>⌘ K</kbd>
               )}
             </label>
+            <ColorModeToggle className="topbar-theme-btn" />
             <div className="notification-wrap" ref={notificationRef}>
               <button className="icon-button notification-button" type="button" aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`} aria-expanded={notificationOpen} onClick={() => setNotificationOpen((open) => !open)}><Bell size={16} />{unreadCount > 0 && <span className="notification-dot" />}</button>
               {notificationOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button type="button" onClick={markAllRead} disabled={!unreadCount}>Mark all read</button></div>

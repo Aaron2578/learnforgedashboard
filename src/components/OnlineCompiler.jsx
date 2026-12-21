@@ -481,19 +481,19 @@ export default function OnlineCompiler({
           <span className="compiler-brand-icon">
             <Code2 size={20} />
           </span>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <strong style={{ fontSize: "16px", color: "var(--ink)" }}>LearnForge Code &amp; SAP ABAP Lab</strong>
-              <span className="badge blue" style={{ fontSize: "11px" }}>
+          <div className="compiler-header-copy">
+            <div className="compiler-header-title-row">
+              <strong>LearnForge Code &amp; SAP ABAP Lab</strong>
+              <span className="badge blue">
                 {roleLabel} Workspace
               </span>
               {enrolledItCourses.map((c) => (
-                <span key={c.id} className="course-code-badge" style={{ fontSize: "11px" }}>
+                <span key={c.id} className="course-code-badge">
                   {c.code} · {c.name}
                 </span>
               ))}
             </div>
-            <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
+            <p className="compiler-header-desc">
               {activeMode.description}
             </p>
           </div>
@@ -613,7 +613,7 @@ export default function OnlineCompiler({
                 {copied ? <Check size={13} /> : <Copy size={13} />}
                 <span>{copied ? "Copied" : "Copy"}</span>
               </button>
-              <button type="button" className="button compact" onClick={handleDownloadSource} title="Download source file">
+              <button type="button" className="button compact compiler-icon-btn" onClick={handleDownloadSource} title="Download source file" aria-label="Download source file">
                 <Download size={13} />
               </button>
               <button
@@ -700,7 +700,7 @@ export default function OnlineCompiler({
               <div className="compiler-codemirror-wrap" style={{ fontSize: `${fontSize}px` }}>
                 <CodeMirror
                   value={currentEditorValue}
-                  height="430px"
+                  height="100%"
                   theme={darkEditor ? oneDark : "light"}
                   extensions={getCodeMirrorExtension(currentEditorLang)}
                   onChange={handleEditorChange}
