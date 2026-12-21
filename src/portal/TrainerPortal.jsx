@@ -347,10 +347,40 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   const [enrollingCourseId, setEnrollingCourseId] = useState("");
   const [enrollBusy, setEnrollBusy] = useState(false);
 
-  // Students Directory State
+  // Students & Global Search State
   const [trainerStudentSearch, setTrainerStudentSearch] = useState("");
   const [trainerStudentTimingFilter, setTrainerStudentTimingFilter] = useState("all");
   const [trainerStudentViewMode, setTrainerStudentViewMode] = useState("cards");
+  const [overviewStudentSearch, setOverviewStudentSearch] = useState("");
+  const [attendanceSearch, setAttendanceSearch] = useState("");
+  const [internshipSearch, setInternshipSearch] = useState("");
+  const [messageSearch, setMessageSearch] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchWrapRef = useRef(null);
+  const topSearchInputRef = useRef(null);
+
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        topSearchInputRef.current?.focus();
+        setSearchFocused(true);
+      } else if (e.key === "Escape") {
+        setSearchFocused(false);
+      }
+    }
+    function handleClickOutside(e) {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target)) {
+        setSearchFocused(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
 
   // Messages Tab State
   const [conversations, setConversations] = useState([]);
@@ -1136,8 +1166,198 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const enrolledIds = new Set(enrollments.filter((e) => e.course_id === attendanceCourseId).map((e) => e.student_id));
       pool = pool.filter((s) => enrolledIds.has(s.id));
     }
+    const q = (attendanceSearch || query || "").trim().toLowerCase();
+    if (q) {
+      pool = pool.filter((s) => {
+        const sCourses = enrollments
+          .filter((e) => e.student_id === s.id)
+          .map((e) => {
+            const c = coursesById[e.course_id];
+            return c ? `${c.code} ${c.name}` : "";
+          })
+          .join(" ");
+        return `${s.full_name || ""} ${s.email || ""} ${s.timing || ""} ${sCourses}`.toLowerCase().includes(q);
+      });
+    }
     return pool;
-  }, [myAssignedStudents, attendanceCourseId, enrollments]);
+  }, [myAssignedStudents, attendanceCourseId, enrollments, attendanceSearch, query, coursesById]);
+
+  const globalSearchResults = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const items = [];
+
+    for (const s of myAssignedStudents) {
+      const sCourses = enrollments
+        .filter((e) => e.student_id === s.id)
+        .map((e) => coursesById[e.course_id]?.code || "")
+        .filter(Boolean)
+        .join(", ");
+      const hay = `${s.full_name || ""} ${s.email || ""} ${s.timing || ""} ${sCourses}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `stu-${s.id}`,
+          category: "Student",
+          badge: "green",
+          title: s.full_name || s.email || "Student",
+          subtitle: [s.email, sCourses, s.timing].filter(Boolean).join(" · "),
+          onSelect: () => {
+            setSelectedStudentDetail(s);
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    for (const c of myTrainerCourses) {
+      const hay = `${c.code || ""} ${c.name || ""} ${c.department || ""} ${c.schedule || ""} ${c.description || ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        const isIntern = isInternshipCourse(c);
+        items.push({
+          id: `crs-${c.id}`,
+          category: isIntern ? "Internship" : "Course",
+          badge: "blue",
+          title: `${c.code} · ${c.name}`,
+          subtitle: [c.department, c.schedule].filter(Boolean).join(" · ") || "Assigned course",
+          onSelect: () => {
+            if (isIntern) {
+              setActiveTab("Internships");
+            } else {
+              setSyllabusCourseFilter(c.id);
+              setSyllabusCourseId(c.id);
+              setActiveTab("Syllabus");
+            }
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    for (const t of tasks) {
+      if (!(myAssignedStudentIds.has(t.student_id) || t.created_by === activeTrainerId)) continue;
+      const stu = studentsById[t.student_id];
+      const hay = `${t.title || ""} ${t.body || ""} ${t.category || ""} ${stu?.full_name || ""} ${stu?.email || ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        const noteItem = isNoteRecord(t);
+        items.push({
+          id: `tsk-${t.id}`,
+          category: noteItem ? "Note" : "Task",
+          badge: noteItem ? "blue" : "amber",
+          title: t.title || (noteItem ? "Note" : "Task"),
+          subtitle: `${t.category || (noteItem ? "Class Notes" : "Task")}${stu?.full_name ? ` · ${stu.full_name}` : ""}`,
+          onSelect: () => {
+            setActiveTab(noteItem ? "Notes" : "Tasks");
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    for (const a of myTrainerAssignments) {
+      const c = coursesById[a.course_id];
+      const hay = `${a.title || ""} ${a.description || ""} ${c?.code || ""} ${c?.name || ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `asgn-${a.id}`,
+          category: "Assignment",
+          badge: "purple",
+          title: a.title || "Assignment",
+          subtitle: c ? `${c.code} · ${c.name}` : "Coursework assignment",
+          onSelect: () => {
+            setActiveTab("Assignments");
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    for (const test of myTrainerAssessments) {
+      const c = coursesById[test.course_id];
+      const hay = `${test.title || ""} ${test.description || ""} ${c?.code || ""} ${c?.name || ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `tst-${test.id}`,
+          category: "Test",
+          badge: "purple",
+          title: test.title || "Test",
+          subtitle: c ? `${c.code} · ${c.name}` : "Assessment",
+          onSelect: () => {
+            setActiveTab("Tests");
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    for (const m of materials) {
+      if (!(myTrainerCourseIds.has(m.course_id) || m.uploaded_by === activeTrainerId)) continue;
+      const c = coursesById[m.course_id];
+      const hay = `${m.title || ""} ${m.description || ""} ${m.category || ""} ${m.file_name || ""} ${c?.code || ""} ${c?.name || ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        const isSyl = (m.category || "").toLowerCase() === "syllabus";
+        items.push({
+          id: `mat-${m.id}`,
+          category: isSyl ? "Syllabus" : "Material",
+          badge: isSyl ? "blue" : "gray",
+          title: m.title || m.file_name || "Material",
+          subtitle: [m.category || "Resource", c?.code].filter(Boolean).join(" · "),
+          onSelect: () => {
+            if (isSyl) {
+              setSyllabusCourseFilter(m.course_id || "all");
+              setActiveTab("Syllabus");
+            } else {
+              setActiveTab("Materials & Drive");
+            }
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    for (const conv of conversations) {
+      if (!(myAssignedStudentIds.has(conv.student_id) || conv.trainer_id === activeTrainerId)) continue;
+      const stu = studentsById[conv.student_id];
+      const hay = `${conv.subject || ""} ${stu?.full_name || ""} ${stu?.email || ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `msg-${conv.id}`,
+          category: "Message",
+          badge: "gray",
+          title: conv.subject || "Conversation",
+          subtitle: stu?.full_name || stu?.email || "Student thread",
+          onSelect: () => {
+            setSelectedConversationId(conv.id);
+            setActiveTab("Messages");
+            setSearchFocused(false);
+          },
+        });
+      }
+      if (items.length >= 28) break;
+    }
+
+    return items;
+  }, [
+    query,
+    myAssignedStudents,
+    myTrainerCourses,
+    tasks,
+    myTrainerAssignments,
+    myTrainerAssessments,
+    materials,
+    conversations,
+    enrollments,
+    coursesById,
+    studentsById,
+    myAssignedStudentIds,
+    myTrainerCourseIds,
+    activeTrainerId,
+  ]);
 
   const getAttendanceEnrollmentsForStudent = useCallback(
     (studentId) => {
@@ -2802,7 +3022,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             <div className="trainer-course-list">
-              {myTrainerCourses.map((course) => {
+              {myTrainerCourses
+                .filter((course) => {
+                  const q = query.trim().toLowerCase();
+                  if (!q) return true;
+                  return `${course.code || ""} ${course.name || ""} ${course.department || ""} ${course.schedule || ""} ${course.room || ""}`
+                    .toLowerCase()
+                    .includes(q);
+                })
+                .map((course) => {
                 const enrolledCount = enrollments.filter((e) => e.course_id === course.id && myAssignedStudentIds.has(e.student_id)).length;
                 const courseSyllabiCount = materials.filter(
                   (m) => m.category === "Syllabus" && m.course_id === course.id
@@ -3185,7 +3413,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </div>
               <p>Students specifically assigned to your mentorship and training programs with live course enrollments.</p>
             </div>
-            <div style={{ display: "flex", gap: "8px" }}>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <label className="search-box" style={{ minWidth: "200px", flex: "1 1 200px", margin: 0 }}>
+                <Search size={14} />
+                <input
+                  type="search"
+                  placeholder="Search students or courses…"
+                  value={overviewStudentSearch}
+                  onChange={(e) => setOverviewStudentSearch(e.target.value)}
+                />
+              </label>
               <button
                 className="button compact"
                 type="button"
@@ -3200,7 +3437,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           <div className="trainer-overview-students-grid">
-            {myAssignedStudents.map((student) => {
+            {myAssignedStudents
+              .filter((student) => {
+                const q = (overviewStudentSearch || query || "").trim().toLowerCase();
+                if (!q) return true;
+                const sCourses = getTrainerStudentEnrollments(student.id)
+                  .map((e) => coursesById[e.course_id]?.code + " " + (coursesById[e.course_id]?.name || ""))
+                  .join(" ");
+                return `${student.full_name || ""} ${student.email || ""} ${student.timing || ""} ${sCourses}`
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .map((student) => {
               const studentEnrollments = getTrainerStudentEnrollments(student.id);
               const classComp = getStudentCompletionSummary(studentEnrollments, student);
               const studentCourses = studentEnrollments.map((e) => ({
@@ -3445,6 +3693,19 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
                 <Users size={14} /> My Assigned Students ({myAssignedStudents.length})
               </div>
+
+              <label className="form-field" style={{ margin: 0, minWidth: 0, flex: "1 1 210px" }}>
+                <span style={{ fontSize: "12px", fontWeight: 700 }}>Search Student</span>
+                <div className="search-box" style={{ height: "36px", margin: 0 }}>
+                  <Search size={14} />
+                  <input
+                    type="search"
+                    placeholder="Search student, email, or course…"
+                    value={attendanceSearch}
+                    onChange={(e) => setAttendanceSearch(e.target.value)}
+                  />
+                </div>
+              </label>
 
               <label className="form-field" style={{ margin: 0, minWidth: 0, flex: "1 1 150px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700 }}>Attendance Date</span>
@@ -4765,8 +5026,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         const inCourse = enrollments.some((e) => e.student_id === s.id && e.course_id === gradebookCourseFilter);
         if (!inCourse) return false;
       }
-      if (!gradebookSearch.trim()) return true;
-      const q = gradebookSearch.trim().toLowerCase();
+      const q = (gradebookSearch || query || "").trim().toLowerCase();
+      if (!q) return true;
       return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
     });
 
@@ -6491,9 +6752,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Tab 6: Messages & Chat
   // ----------------------------------------------------
   function renderMessages() {
-    const myConversations = conversations.filter(
-      (c) => myAssignedStudentIds.has(c.student_id) || c.trainer_id === activeTrainerId
-    );
+    const msgQ = (messageSearch || query || "").trim().toLowerCase();
+    const myConversations = conversations.filter((c) => {
+      if (!(myAssignedStudentIds.has(c.student_id) || c.trainer_id === activeTrainerId)) return false;
+      if (!msgQ) return true;
+      const stu = studentsById[c.student_id];
+      return `${c.subject || ""} ${stu?.full_name || ""} ${stu?.email || ""}`.toLowerCase().includes(msgQ);
+    });
 
     return (
       <div className="trainer-messages-view">
@@ -6521,6 +6786,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <div className="thread-list-heading" style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
               <strong>Student Threads</strong>
               <span className="day-label">{myConversations.length} total</span>
+            </div>
+            <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--line)", background: "#fafafa" }}>
+              <label className="search-box" style={{ margin: 0, height: "34px" }}>
+                <Search size={14} />
+                <input
+                  type="search"
+                  placeholder="Search threads or student…"
+                  value={messageSearch}
+                  onChange={(e) => setMessageSearch(e.target.value)}
+                />
+              </label>
             </div>
 
             <div className="trainer-thread-scroll" style={{ overflowY: "auto", maxHeight: "480px" }}>
@@ -7236,6 +7512,24 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   // Tab: Internships Session Workspace
   // ----------------------------------------------------
   function renderInternships() {
+    const internQ = (internshipSearch || query || "").trim().toLowerCase();
+    const filteredInternTracks = myTrainerInternships.filter((c) => {
+      if (!internQ) return true;
+      return `${c.code || ""} ${c.name || ""} ${c.department || ""} ${c.description || ""} ${c.schedule || ""}`
+        .toLowerCase()
+        .includes(internQ);
+    });
+    const filteredInternStudents = myInternStudents.filter((intern) => {
+      if (!internQ) return true;
+      const internCoursesStr = enrollments
+        .filter((e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id))
+        .map((e) => {
+          const c = coursesById[e.course_id];
+          return c ? `${c.code} ${c.name}` : "";
+        })
+        .join(" ");
+      return `${intern.full_name || ""} ${intern.email || ""} ${internCoursesStr}`.toLowerCase().includes(internQ);
+    });
     const internAssigns = myTrainerAssignments.filter((a) => myTrainerInternshipIds.has(a.course_id));
     const internAssignIds = new Set(internAssigns.map((a) => a.id));
     const internSubs = assignmentSubmissions.filter((s) => internAssignIds.has(s.assignment_id));
@@ -7302,16 +7596,25 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         {/* Internship Tracks */}
         <section className="card panel" style={{ marginBottom: "22px" }}>
-          <div className="panel-heading">
+          <div className="panel-heading" style={{ flexWrap: "wrap", gap: "12px" }}>
             <div>
-              <h2>Internship Programs ({myTrainerInternships.length})</h2>
+              <h2>Internship Programs ({filteredInternTracks.length})</h2>
               <p>Tracks assigned to you with quick access to assignments, syllabus, attendance, and lab tools.</p>
             </div>
+            <label className="search-box" style={{ minWidth: "220px", flex: "0 1 280px", margin: 0 }}>
+              <Search size={14} />
+              <input
+                type="search"
+                placeholder="Search internships or interns…"
+                value={internshipSearch}
+                onChange={(e) => setInternshipSearch(e.target.value)}
+              />
+            </label>
           </div>
 
-          {myTrainerInternships.length > 0 ? (
+          {filteredInternTracks.length > 0 ? (
             <div className="trainer-responsive-grid">
-              {myTrainerInternships.map((course) => {
+              {filteredInternTracks.map((course) => {
                 const enrolledCount = enrollments.filter((e) => e.course_id === course.id).length;
                 const cAssigns = internAssigns.filter((a) => a.course_id === course.id);
                 const cMats = internMaterials.filter((m) => m.course_id === course.id);
@@ -7396,14 +7699,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <section className="card panel">
           <div className="panel-heading">
             <div>
-              <h2>My Interns ({myInternStudents.length})</h2>
+              <h2>My Interns ({filteredInternStudents.length})</h2>
               <p>Track attendance, tasks, project submissions, and communicate directly with interns.</p>
             </div>
           </div>
 
-          {myInternStudents.length > 0 ? (
+          {filteredInternStudents.length > 0 ? (
             <div className="trainer-responsive-grid">
-              {myInternStudents.map((intern) => {
+              {filteredInternStudents.map((intern) => {
                 const internEnrollments = enrollments.filter(
                   (e) => e.student_id === intern.id && myTrainerInternshipIds.has(e.course_id)
                 );
@@ -7688,15 +7991,81 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           </div>
 
           <div className="top-actions">
-            <label className="search-box">
-              <Search size={15} />
-              <input
-                type="search"
-                placeholder={`Search ${activeTab.toLowerCase()}…`}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
+            <div className="trainer-search-wrap" ref={searchWrapRef}>
+              <label className="search-box">
+                <Search size={15} />
+                <input
+                  ref={topSearchInputRef}
+                  type="search"
+                  aria-label="Search trainer workspace"
+                  placeholder="Search students, courses, tasks, notes, tests, files…"
+                  value={query}
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    className="trainer-search-clear-btn"
+                    onClick={() => {
+                      setQuery("");
+                      topSearchInputRef.current?.focus();
+                    }}
+                    title="Clear search"
+                    aria-label="Clear search"
+                  >
+                    <X size={12} />
+                  </button>
+                ) : (
+                  <kbd>⌘ K</kbd>
+                )}
+              </label>
+
+              {searchFocused && query.trim().length > 0 && (
+                <div className="trainer-global-search-dropdown" role="region" aria-label="Search results">
+                  <div className="trainer-global-search-header">
+                    <span>
+                      <strong>{globalSearchResults.length}</strong> match{globalSearchResults.length === 1 ? "" : "es"} for &ldquo;{query.trim()}&rdquo;
+                    </span>
+                    <button
+                      type="button"
+                      className="text-link"
+                      style={{ fontSize: "11.5px" }}
+                      onClick={() => setSearchFocused(false)}
+                    >
+                      Close (Esc)
+                    </button>
+                  </div>
+                  <div className="trainer-global-search-list">
+                    {globalSearchResults.length > 0 ? (
+                      globalSearchResults.map((res) => (
+                        <button
+                          key={res.id}
+                          type="button"
+                          className="trainer-global-search-item"
+                          onClick={res.onSelect}
+                        >
+                          <div className="trainer-global-search-item-main">
+                            <strong>{res.title}</strong>
+                            {res.subtitle && <small>{res.subtitle}</small>}
+                          </div>
+                          <span className={`badge ${res.badge}`} style={{ fontSize: "10.5px", flexShrink: 0 }}>
+                            {res.category}
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <div style={{ padding: "18px 12px", textAlign: "center", fontSize: "12.5px", color: "var(--muted)" }}>
+                        No students, courses, tasks, notes, tests, or materials matched &ldquo;{query.trim()}&rdquo;.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <span className="top-avatar" title={activeTrainer?.email || user?.email}>
               {(activeTrainer?.full_name || "TR").slice(0, 2).toUpperCase()}

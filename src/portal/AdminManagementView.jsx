@@ -4188,7 +4188,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         <section className="admin-work-list student-cards-grid trainer-cards-grid">
           {trainers
             .filter((t) => {
-              const q = trainerSearch.trim().toLowerCase();
+              const q = (trainerSearch || query || "").trim().toLowerCase();
               if (!q) return true;
               return [t.full_name, t.email, t.timing].some((v) => v && v.toLowerCase().includes(q));
             })
