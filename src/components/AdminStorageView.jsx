@@ -20,7 +20,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { parseStorageLocation, resolveStorageSignedUrl, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { getSubmissionFileName, parseStorageLocation, resolveStorageSignedUrl, triggerDocumentDownload } from "../lib/driveUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 
 const TABLE_CONFIGS = [
@@ -228,7 +228,7 @@ function summarizeDbRow(tableName, row, lookUps) {
 }
 
 export default function AdminStorageView({ supabase, query = "", onToast = () => {} }) {
-  const [sectionTab, setSectionTab] = useState("tables"); // tables | explorer | files
+  const [sectionTab, setSectionTab] = useState("tables"); // tables | explorer | files | student_uploads
   const [localSearch, setLocalSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -554,6 +554,93 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
     });
   }, [allFileResources, fileCategory, bucketFilter, effectiveSearch]);
 
+  const studentUploadedFiles = useMemo(() => {
+    const items = [];
+    const seenBucketPaths = new Set();
+
+    for (const sub of submissions) {
+      if (!sub.file_path) continue;
+      const student = profilesById[sub.student_id];
+      const assignment = assignmentsById[sub.assignment_id];
+      const course = assignment?.course_id ? coursesById[assignment.course_id] : null;
+      const isDataUri = sub.file_path.startsWith("data:");
+      const isExternalUrl = !isDataUri && sub.file_path.startsWith("http");
+      const parsed = !isDataUri && !isExternalUrl
+        ? parseStorageLocation(sub.file_path, "assignment-files")
+        : null;
+      const bucketObj = parsed
+        ? bucketFiles.find((f) => f.bucket === parsed.bucket && f.path === parsed.path)
+        : null;
+
+      if (parsed?.bucket && parsed?.path) {
+        seenBucketPaths.add(`${parsed.bucket}:${parsed.path}`);
+      }
+
+      const resolvedBytes = bucketObj?.size || (isDataUri ? estimateDataUriBytes(sub.file_path) : 0);
+      const cleanName = bucketObj?.name || getSubmissionFileName(sub.file_path, "student-upload");
+
+      items.push({
+        key: `student-sub:${sub.id}`,
+        kind: "submission",
+        id: sub.id,
+        bucket: parsed?.bucket || "",
+        path: parsed?.path || "",
+        externalUrl: isDataUri || isExternalUrl ? sub.file_path : "",
+        isDataUri,
+        fileName: cleanName,
+        title: assignment?.title || cleanName,
+        subtitle: formatResourceSubtitle(sub.file_path),
+        courseName: course?.name || "Assignment",
+        studentName: student?.full_name || student?.email || "Student",
+        studentEmail: student?.email || "",
+        sizeBytes: resolvedBytes,
+        sizeLabel: resolvedBytes > 0 ? formatBytes(resolvedBytes) : isExternalUrl ? "External Link" : "Stored File",
+        createdAt: sub.submitted_at || bucketObj?.createdAt,
+      });
+    }
+
+    for (const file of bucketFiles) {
+      if (file.bucket !== "assignment-files") continue;
+      if (String(file.path || "").startsWith("assignment_questions/")) continue;
+      if (seenBucketPaths.has(`${file.bucket}:${file.path}`)) continue;
+
+      const folderStudentId = String(file.path || "").split("/")[0];
+      const student = profilesById[folderStudentId];
+      items.push({
+        key: `student-bucket:${file.bucket}:${file.path}`,
+        kind: "bucket",
+        bucket: file.bucket,
+        path: file.path,
+        fileName: file.name,
+        title: file.name,
+        subtitle: file.path,
+        courseName: "Assignment Bucket",
+        studentName: student?.full_name || student?.email || "Student",
+        studentEmail: student?.email || "",
+        sizeBytes: file.size || 0,
+        sizeLabel: formatBytes(file.size || 0),
+        createdAt: file.createdAt,
+      });
+    }
+
+    return items.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  }, [submissions, bucketFiles, profilesById, assignmentsById, coursesById]);
+
+  const filteredStudentUploads = useMemo(() => {
+    if (!effectiveSearch) return studentUploadedFiles;
+    return studentUploadedFiles.filter((item) =>
+      `${item.fileName} ${item.title} ${item.subtitle} ${item.courseName} ${item.studentName} ${item.studentEmail}`
+        .toLowerCase()
+        .includes(effectiveSearch)
+    );
+  }, [studentUploadedFiles, effectiveSearch]);
+
+  function toggleAllStudentUploadsSelection() {
+    const keys = filteredStudentUploads.map((r) => r.key);
+    const allSel = keys.length > 0 && keys.every((k) => selectedKeys.has(k));
+    setSelectedKeys(allSel ? new Set() : new Set(keys));
+  }
+
   function toggleSelection(key) {
     setSelectedKeys((prev) => {
       const next = new Set(prev);
@@ -698,6 +785,12 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
         const res = await cleanAllFileStorage(supabase);
         onToast(`Purged ${res.removedFilesCount} storage file(s).`);
         await loadStorageOverview();
+      } else if (confirmModal.mode === "clear_student_uploads") {
+        for (const item of confirmModal.items || []) {
+          await deleteFileItem(item);
+        }
+        onToast(`Deleted ${confirmModal.items?.length || 0} student uploaded file(s).`);
+        await loadStorageOverview();
       }
       setConfirmModal(null);
       setSelectedKeys(new Set());
@@ -725,7 +818,7 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
         </div>
         <div className="heading-actions storage-heading-actions flex flex-col lg:flex-row lg:flex-wrap items-stretch lg:items-center gap-2.5 w-full xl:w-auto xl:justify-end">
           <div
-            className="storage-section-switcher grid grid-cols-1 sm:grid-cols-3 lg:inline-grid gap-1.5 w-full lg:w-auto"
+            className="storage-section-switcher grid grid-cols-1 sm:grid-cols-2 lg:inline-grid lg:grid-cols-4 gap-1.5 w-full lg:w-auto"
             role="group"
             aria-label="Storage section view"
           >
@@ -750,6 +843,17 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             >
               <Table2 size={14} className="shrink-0" />
               <span>Browse DB Records</span>
+            </button>
+            <button
+              type="button"
+              className={`storage-section-btn ${sectionTab === "student_uploads" ? "active" : ""}`}
+              onClick={() => {
+                setSectionTab("student_uploads");
+                setSelectedKeys(new Set());
+              }}
+            >
+              <Upload size={14} className="shrink-0" />
+              <span>Student Uploads ({studentUploadedFiles.length})</span>
             </button>
             <button
               type="button"
@@ -1594,6 +1698,208 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
         </section>
       )}
 
+      {/* SECTION 4: DEDICATED STUDENT UPLOADED FILES */}
+      {sectionTab === "student_uploads" && (
+        <section className="card data-panel full-panel">
+          <div className="panel-heading report-panel-header">
+            <div>
+              <h2>Student Uploaded Files (Separate Bucket)</h2>
+              <p>
+                Student assignment uploads stored in <code>assignment-files</code>. Files stay saved until an admin manually deletes them.
+              </p>
+            </div>
+            <div className="heading-actions">
+              {selectedKeys.size > 0 && (
+                <button
+                  type="button"
+                  className="button danger"
+                  disabled={busyDeleting}
+                  onClick={() =>
+                    setConfirmModal({
+                      mode: "files",
+                      items: filteredStudentUploads.filter((r) => selectedKeys.has(r.key)),
+                    })
+                  }
+                >
+                  <Trash2 size={14} /> Delete Selected ({selectedKeys.size})
+                </button>
+              )}
+              {studentUploadedFiles.length > 0 && (
+                <button
+                  type="button"
+                  className="button danger-outline"
+                  disabled={busyDeleting}
+                  onClick={() =>
+                    setConfirmModal({
+                      mode: "clear_student_uploads",
+                      items: studentUploadedFiles,
+                    })
+                  }
+                >
+                  <Trash2 size={14} /> Clear All Student Uploads
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="admin-filter-bar grid grid-cols-1 lg:flex lg:items-center gap-2.5 mb-4">
+            <label className="admin-filter-search w-full lg:flex-1">
+              <Search size={15} />
+              <input
+                type="search"
+                value={localSearch}
+                onChange={(e) => setLocalSearch(e.target.value)}
+                placeholder="Search student name, email, assignment, or file name…"
+              />
+            </label>
+          </div>
+
+          {/* Mobile Student Uploads Cards (< md) */}
+          <div className="md:hidden">
+            {filteredStudentUploads.length === 0 ? (
+              <div className="py-8 text-center text-sm opacity-75">
+                No student uploaded files found.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {filteredStudentUploads.map((item) => {
+                  const checked = selectedKeys.has(item.key);
+                  const canOpen = Boolean((item.bucket && item.path) || item.externalUrl);
+                  return (
+                    <article key={`mob-stu-up-${item.key}`} className="storage-mobile-card">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <span className="badge amber mb-1.5">
+                            {item.bucket || "Student Upload"}
+                          </span>
+                          <strong className="block text-sm font-semibold break-words">{item.fileName}</strong>
+                          <small className="block text-xs opacity-75 break-words mt-0.5">
+                            {item.title} · {item.courseName}
+                          </small>
+                          <small className="block text-xs opacity-75 break-all mt-0.5">
+                            {item.studentName}{item.studentEmail ? ` (${item.studentEmail})` : ""}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="quiet-icon shrink-0"
+                          onClick={() => toggleSelection(item.key)}
+                          aria-label="Select student upload"
+                        >
+                          {checked ? <CheckSquare size={16} /> : <Square size={16} />}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs opacity-80">
+                        <span className="report-duration-chip"><HardDrive size={12} /> {item.sizeLabel}</span>
+                        <span>
+                          {item.createdAt ? new Date(item.createdAt).toLocaleString("en-IN") : "—"}
+                        </span>
+                      </div>
+                      <div className="storage-mobile-actions">
+                        {canOpen && (
+                          <button type="button" className="button compact flex-1 justify-center" onClick={() => handleOpenFile(item)}>
+                            {item.externalUrl && !item.isDataUri ? <ExternalLink size={13} /> : <Download size={13} />}
+                            {item.externalUrl && !item.isDataUri ? "Open" : "Download"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button compact danger flex-1 justify-center"
+                          onClick={() => setConfirmModal({ mode: "files", items: [item] })}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="table-wrap hidden md:block">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: "36px" }}>
+                    <button type="button" className="quiet-icon" onClick={toggleAllStudentUploadsSelection} aria-label="Select all student uploads">
+                      <CheckSquare size={16} />
+                    </button>
+                  </th>
+                  <th>File &amp; Assignment</th>
+                  <th>Student</th>
+                  <th>Bucket</th>
+                  <th>Size</th>
+                  <th>Submitted</th>
+                  <th style={{ textAlign: "right" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredStudentUploads.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: "center", padding: "32px" }}>
+                      No student uploaded files found.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredStudentUploads.map((item) => {
+                    const checked = selectedKeys.has(item.key);
+                    const canOpen = Boolean((item.bucket && item.path) || item.externalUrl);
+                    return (
+                      <tr key={item.key}>
+                        <td>
+                          <button type="button" className="quiet-icon" onClick={() => toggleSelection(item.key)} aria-label="Select student upload">
+                            {checked ? <CheckSquare size={16} /> : <Square size={16} />}
+                          </button>
+                        </td>
+                        <td>
+                          <div className="cred-student-cell">
+                            <strong>{item.fileName}</strong>
+                            <small>{item.title} · {item.courseName}</small>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="cred-student-cell">
+                            <strong>{item.studentName}</strong>
+                            {item.studentEmail && <small>{item.studentEmail}</small>}
+                          </div>
+                        </td>
+                        <td>
+                          <span className="badge amber">{item.bucket || "inline"}</span>
+                        </td>
+                        <td>
+                          <span className="report-duration-chip"><HardDrive size={12} /> {item.sizeLabel}</span>
+                        </td>
+                        <td>
+                          {item.createdAt ? new Date(item.createdAt).toLocaleString("en-IN") : "—"}
+                        </td>
+                        <td>
+                          <div className="cred-row-actions">
+                            {canOpen && (
+                              <button type="button" className="button compact" onClick={() => handleOpenFile(item)}>
+                                {item.externalUrl && !item.isDataUri ? <ExternalLink size={13} /> : <Download size={13} />}
+                                {item.externalUrl && !item.isDataUri ? "Open" : "Download"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="button compact danger"
+                              onClick={() => setConfirmModal({ mode: "files", items: [item] })}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Inspect Full DB Row Modal */}
       {inspectingRow && (
         <div
@@ -1650,6 +1956,8 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
                       ? `Clear ${confirmModal.tableName}?`
                       : confirmModal.mode === "purge_buckets"
                       ? "Purge All Bucket Files?"
+                      : confirmModal.mode === "clear_student_uploads"
+                      ? `Delete All ${confirmModal.items?.length || 0} Student Upload(s)?`
                       : `Delete ${confirmModal.items?.length || 1} Item(s)?`}
                   </h2>
                   <p>
@@ -1657,6 +1965,8 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
                       ? `Deletes all ${confirmModal.rowCount} row(s) from public.${confirmModal.tableName}.`
                       : confirmModal.mode === "purge_buckets"
                       ? "Removes all uploaded files from course-materials & assignment-files storage buckets."
+                      : confirmModal.mode === "clear_student_uploads"
+                      ? "Manually removes all student uploaded assignment files from storage and clears their submission file paths. Course materials are not affected."
                       : "This action permanently deletes the selected item(s) from Supabase."}
                   </p>
                 </div>
