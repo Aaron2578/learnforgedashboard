@@ -3538,6 +3538,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Overview" ? <>
       <FestivalBanner
         role="admin"
+        showThemeControl={false}
         onOpenCalendar={() => onNavigate("Calendar")}
         onOpenAttendance={() => onNavigate("Attendance")}
       />

@@ -1,12 +1,34 @@
+import { useEffect, useState } from "react";
 import { Bell, CalendarClock, Gift, Sparkles, X } from "lucide-react";
 import { FESTIVAL_ORDER, FESTIVAL_THEMES, useFestivalTheme } from "../lib/festivalTheme.js";
 
+function FestivalThemeSelect({ override, autoFestival, onChange, compact = false }) {
+  return (
+    <select
+      className={`festival-theme-select${compact ? " compact" : ""}`}
+      value={override}
+      onChange={onChange}
+      aria-label="Global festival theme selector"
+      title="Set the festival theme for everyone"
+    >
+      <option value="auto">Auto ({autoFestival ? autoFestival.name : "No Festival"})</option>
+      {FESTIVAL_ORDER.map((key) => {
+        const fest = FESTIVAL_THEMES[key];
+        return <option key={key} value={key}>{fest.emoji} {fest.name}</option>;
+      })}
+      <option value="none">Theme Off</option>
+    </select>
+  );
+}
+
 /**
- * Displays a seasonal festival reminder & theme selector across Admin, Trainer, and Student portals.
+ * Gives admins a shared festival theme control and displays reminders across portals.
  */
 export default function FestivalBanner({
   role = "admin",
   compact = false,
+  showReminder = true,
+  showThemeControl = true,
   onOpenCalendar = null,
   onOpenAttendance = null,
 }) {
@@ -15,32 +37,78 @@ export default function FestivalBanner({
     activeFestival,
     autoFestival,
     dismissedToday,
+    settingsError,
     setFestivalOverride,
     dismissBannerToday,
     restoreBanner,
   } = useFestivalTheme();
+  const [themeSaveError, setThemeSaveError] = useState("");
 
-  if (!activeFestival && override === "none") {
-    if (compact) return null;
+  useEffect(() => {
+    setThemeSaveError("");
+  }, [override]);
+
+  const saveTheme = async (value) => {
+    setThemeSaveError("");
+    try {
+      await setFestivalOverride(value);
+    } catch (error) {
+      setThemeSaveError(error.message || "Could not save the shared festival theme.");
+    }
+  };
+  const handleThemeChange = (event) => {
+    void saveTheme(event.target.value);
+  };
+  const themeError = themeSaveError || settingsError;
+
+  const themeControl = role === "admin" && showThemeControl
+    ? <FestivalThemeSelect override={override} autoFestival={autoFestival} onChange={handleThemeChange} compact={compact} />
+    : role !== "admin"
+    ? <span className="festival-theme-static">{activeFestival ? `${activeFestival.emoji} ${activeFestival.name} theme set by admin` : "Festival theme set by admin"}</span>
+    : null;
+
+  if (!showReminder) {
+    if (role !== "admin" || !showThemeControl) return null;
     return (
-      <div className="festival-minimized-row">
-        <button
-          type="button"
-          className="festival-restore-pill"
-          onClick={() => setFestivalOverride("auto")}
-          title="Enable automatic festival reminder & theme"
-        >
-          <Sparkles size={13} />
-          <span>Festival Theme Off · Enable {autoFestival ? autoFestival.name : "Auto"}</span>
-        </button>
+      <div className={`festival-minimized-row festival-theme-settings-row${compact ? " compact" : ""}`}>
+        <div className="festival-global-theme-control">
+          <Sparkles size={14} />
+          <span>Global festival theme</span>
+          {themeControl}
+        </div>
+        {themeError && <div className="festival-theme-error" role="alert">{themeError}</div>}
       </div>
     );
   }
 
-  if (!activeFestival) return null;
+  if (!activeFestival) {
+    if (role !== "admin" || !showThemeControl) return null;
+    return (
+      <div className={`festival-minimized-row festival-theme-settings-row${compact ? " compact" : ""}`}>
+        <div className="festival-global-theme-control">
+          <Sparkles size={14} />
+          <span>Global festival theme</span>
+          {themeControl}
+        </div>
+        {compact && themeError && <div className="festival-theme-error" role="alert">{themeError}</div>}
+      </div>
+    );
+  }
 
   if (dismissedToday) {
-    if (compact) return null;
+    if (compact) {
+      if (role !== "admin") return null;
+      return (
+        <div className="festival-minimized-row festival-theme-settings-row compact">
+          <div className="festival-global-theme-control">
+            <Sparkles size={14} />
+            <span>Global festival theme</span>
+            {themeControl}
+          </div>
+          {themeError && <div className="festival-theme-error" role="alert">{themeError}</div>}
+        </div>
+      );
+    }
     return (
       <div className="festival-minimized-row">
         <button
@@ -76,26 +144,7 @@ export default function FestivalBanner({
           <span className="festival-compact-text">{reminderMessage}</span>
         </div>
         <div className="festival-compact-actions">
-          <select
-            className="festival-theme-select compact"
-            value={override}
-            onChange={(e) => setFestivalOverride(e.target.value)}
-            aria-label="Festival theme selector"
-            title="Switch festival theme"
-          >
-            <option value="auto">
-              Auto ({autoFestival ? autoFestival.name : "No Festival"})
-            </option>
-            {FESTIVAL_ORDER.map((key) => {
-              const fest = FESTIVAL_THEMES[key];
-              return (
-                <option key={key} value={key}>
-                  {fest.emoji} {fest.name}
-                </option>
-              );
-            })}
-            <option value="none">Theme Off</option>
-          </select>
+          {themeControl}
           <button
             type="button"
             className="festival-close-btn"
@@ -106,6 +155,7 @@ export default function FestivalBanner({
             <X size={14} />
           </button>
         </div>
+        {role === "admin" && themeError && <div className="festival-theme-error" role="alert">{themeError}</div>}
       </div>
     );
   }
@@ -174,28 +224,12 @@ export default function FestivalBanner({
         )}
 
         <div className="festival-controls">
-          <label className="festival-theme-select-wrap" title="Switch or preview festival theme">
-            <span className="sr-only">Festival theme</span>
-            <select
-              className="festival-theme-select"
-              value={override}
-              onChange={(e) => setFestivalOverride(e.target.value)}
-              aria-label="Festival theme selector"
-            >
-              <option value="auto">
-                Auto ({autoFestival ? autoFestival.name : "No Festival"})
-              </option>
-              {FESTIVAL_ORDER.map((key) => {
-                const fest = FESTIVAL_THEMES[key];
-                return (
-                  <option key={key} value={key}>
-                    {fest.emoji} {fest.name} Theme
-                  </option>
-                );
-              })}
-              <option value="none">Turn Off Festival Theme</option>
-            </select>
-          </label>
+          {role === "admin" && showThemeControl ? (
+            <label className="festival-theme-select-wrap" title="Set the global festival theme">
+              <span className="sr-only">Global festival theme</span>
+              {themeControl}
+            </label>
+          ) : role !== "admin" ? themeControl : null}
 
           <button
             type="button"

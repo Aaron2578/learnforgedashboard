@@ -200,10 +200,8 @@ export function ThemeProvider({ children }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.setAttribute("data-theme", activeTheme);
     root.setAttribute("data-weather", weatherData.type);
-    root.style.colorScheme = activeTheme === "night" ? "dark" : "light";
-  }, [activeTheme, weatherData.type]);
+  }, [weatherData.type]);
 
   const value = useMemo(
     () => ({

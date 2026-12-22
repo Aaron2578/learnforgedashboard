@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { supabase } from "./supabase.js";
 
 const OVERRIDE_KEY = "learnforge_festival_override";
 const DISMISS_KEY = "learnforge_festival_dismissed";
 const CHANGE_EVENT = "learnforge-festival-change";
+let themeChannelId = 0;
 
 export const FESTIVAL_THEMES = {
   christmas: {
@@ -129,6 +131,18 @@ export const FESTIVAL_ORDER = [
   "diwali",
 ];
 
+function isValidFestivalOverride(value) {
+  return value === "auto" || value === "none" || Boolean(FESTIVAL_THEMES[value]);
+}
+
+function formatSettingsError(action, error) {
+  const message = error?.message || "Unknown error";
+  if (error?.code === "PGRST205" || /campus_theme_settings|schema cache/i.test(message)) {
+    return "Shared festival settings are not installed. Apply 20261222020000_global_festival_theme.sql in Supabase.";
+  }
+  return `Could not ${action} the shared festival theme: ${message}`;
+}
+
 /**
  * Automatically determines the active festival for a given Date.
  * Covers major annual festivals + yearly windows so every portal updates automatically by date.
@@ -169,12 +183,13 @@ export function detectFestivalForDate(date = new Date()) {
 
 export function getSavedFestivalOverride() {
   try {
+    // The local value is a fast-start cache; Supabase remains the shared source of truth.
     const val = localStorage.getItem(OVERRIDE_KEY);
-    if (val && (val === "auto" || val === "none" || FESTIVAL_THEMES[val])) {
+    if (isValidFestivalOverride(val)) {
       return val;
     }
   } catch {}
-  return "auto";
+  return "none";
 }
 
 export function getDismissedDateIso() {
@@ -202,6 +217,9 @@ export function resolveFestival(override = getSavedFestivalOverride(), date = ne
 }
 
 export function applyFestivalTheme(override) {
+  if (!isValidFestivalOverride(override)) {
+    throw new Error("Invalid festival theme selection.");
+  }
   const active = resolveFestival(override);
   const festivalId = active?.id || "none";
   try {
@@ -230,6 +248,65 @@ export function useFestivalTheme() {
     return getDismissedDateIso() === getTodayIso();
   });
   const [todayKey, setTodayKey] = useState(() => getTodayIso());
+  const [settingsError, setSettingsError] = useState("");
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    let active = true;
+
+    supabase
+      .from("campus_theme_settings")
+      .select("festival_override")
+      .eq("id", 1)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setSettingsError(formatSettingsError("load", error));
+          return;
+        }
+        if (!data || !isValidFestivalOverride(data.festival_override)) {
+          setSettingsError("The shared festival theme is unavailable. Apply the latest database migration.");
+          return;
+        }
+
+        applyFestivalTheme(data.festival_override);
+        setOverrideState(data.festival_override);
+        setSettingsError("");
+      })
+      .catch((error) => {
+        if (active) {
+          setSettingsError(formatSettingsError("load", error));
+        }
+      });
+
+    const channel = supabase
+      .channel(`campus-festival-theme-${++themeChannelId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "campus_theme_settings" },
+        (payload) => {
+          const nextOverride = payload.new?.festival_override;
+          if (!isValidFestivalOverride(nextOverride)) {
+            setSettingsError("The shared festival theme has an invalid value.");
+            return;
+          }
+          applyFestivalTheme(nextOverride);
+          setOverrideState(nextOverride);
+          setSettingsError("");
+        },
+      )
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setSettingsError("Live festival theme updates are unavailable. Reload to check for changes.");
+        }
+      });
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   useEffect(() => {
     const syncDom = (nextOverride) => {
@@ -242,9 +319,10 @@ export function useFestivalTheme() {
 
     const onChange = (event) => {
       const nextOverride = event?.detail?.override;
-      if (nextOverride) {
+      if (isValidFestivalOverride(nextOverride)) {
         setOverrideState(nextOverride);
         syncDom(nextOverride);
+        setSettingsError("");
       }
       setDismissedToday(getDismissedDateIso() === getTodayIso());
     };
@@ -254,6 +332,7 @@ export function useFestivalTheme() {
         syncDom(nextOverride);
         setOverrideState(nextOverride);
         setDismissedToday(getDismissedDateIso() === getTodayIso());
+        setSettingsError("");
       }
     };
 
@@ -280,13 +359,34 @@ export function useFestivalTheme() {
   const activeFestival = resolveFestival(override);
   const autoFestival = detectFestivalForDate();
 
-  const setFestivalOverride = (nextOverride) => {
-    applyFestivalTheme(nextOverride);
-    setOverrideState(nextOverride);
+  const setFestivalOverride = async (nextOverride) => {
+    if (!isValidFestivalOverride(nextOverride)) {
+      throw new Error("Invalid festival theme selection.");
+    }
+    if (!supabase) {
+      throw new Error("Cannot save the shared festival theme because Supabase is not configured.");
+    }
+
+    const { data, error } = await supabase
+      .from("campus_theme_settings")
+      .update({ festival_override: nextOverride, updated_at: new Date().toISOString() })
+      .eq("id", 1)
+      .select("festival_override")
+      .single();
+    if (error) {
+      throw new Error(formatSettingsError("save", error));
+    }
+    if (!data || !isValidFestivalOverride(data.festival_override)) {
+      throw new Error("The shared festival theme could not be confirmed after saving.");
+    }
+
     try {
       localStorage.removeItem(DISMISS_KEY);
     } catch {}
+    applyFestivalTheme(data.festival_override);
+    setOverrideState(data.festival_override);
     setDismissedToday(false);
+    setSettingsError("");
   };
 
   const dismissBannerToday = () => {
@@ -311,6 +411,7 @@ export function useFestivalTheme() {
     activeFestival,
     autoFestival,
     dismissedToday,
+    settingsError,
     setFestivalOverride,
     dismissBannerToday,
     restoreBanner,

@@ -929,11 +929,9 @@ function App({ user, profile, supabase, onSignOut }) {
         </nav>
 
         <div className={`content ${activeView === "Code Lab" ? "code-lab-content" : ""}`} key={activeView}>
-          {activeView !== "Overview" &&
-            activeView !== "Code Lab" &&
-            activeView !== "Trainer Portal" &&
+          {activeView !== "Trainer Portal" &&
             activeView !== "Student Portal" && (
-              <FestivalBanner role="admin" compact={true} />
+              <FestivalBanner role="admin" compact={true} showReminder={false} />
             )}
           {(viewContent[activeView] || renderAdminManagementView)()}
         </div>

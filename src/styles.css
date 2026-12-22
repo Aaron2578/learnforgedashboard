@@ -3584,7 +3584,7 @@ html[data-theme="dark"] .trainer-assign-pill-btn {
 .auth-split-image-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(9, 14, 26, 0.35) 0%, rgba(9, 14, 26, 0.88) 100%);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.04) 0%, rgba(15, 23, 42, 0.12) 48%, rgba(15, 23, 42, 0.46) 100%);
   z-index: 1;
 }
 
@@ -3605,9 +3605,9 @@ html[data-theme="dark"] .trainer-assign-pill-btn {
   gap: 8px;
   padding: 6px 14px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(15, 23, 42, 0.72);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.4);
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
@@ -3615,7 +3615,7 @@ html[data-theme="dark"] .trainer-assign-pill-btn {
 }
 
 .auth-split-showcase-box {
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.86);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 18px;
@@ -26602,6 +26602,42 @@ html[data-theme="dark"] .auth-spinner-ring::after {
   margin-bottom: 14px;
 }
 
+.festival-theme-settings-row {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+.festival-global-theme-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  box-shadow: var(--shadow-xs);
+}
+
+.festival-global-theme-control > span,
+.festival-theme-static {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.festival-theme-error {
+  max-width: 100%;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+}
+
+html[data-theme="dark"] .festival-theme-error {
+  color: #fda4af;
+}
+
 .festival-restore-pill {
   display: inline-flex;
   align-items: center;
@@ -27256,7 +27292,7 @@ html[data-festival]:not([data-festival="none"]) .app-shell .button:not(.primary)
 }
 
 /* Unified Stylish Festival Cards across ALL Pages (Light & Dark Modes) */
-html[data-festival]:not([data-festival="none"]) .app-shell .card,
+html[data-festival]:not([data-festival="none"]) .app-shell .card:not(.trainer-hero-banner):not(.student-id-card),
 html[data-festival]:not([data-festival="none"]) .app-shell .panel,
 html[data-festival]:not([data-festival="none"]) .app-shell .data-panel,
 html[data-festival]:not([data-festival="none"]) .app-shell .metric-card,

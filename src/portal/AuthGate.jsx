@@ -7,6 +7,8 @@ import TrainerPortal from "./TrainerPortal.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
+import { useColorMode } from "../lib/colorMode.js";
+import AuthHeroArt from "../components/AuthHeroArt.jsx";
 
 const pendingStudentPasswords = new Map();
 
@@ -27,7 +29,7 @@ async function syncEncryptedStudentCredential(client, { accessToken = "", email 
   }
 }
 
-function AuthScreen() {
+function AuthScreen({ activeFestival }) {
   const [mode, setMode] = useState("sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -153,10 +155,13 @@ function AuthScreen() {
 
         {/* Right Column: Visual Showcase related to LearnForge */}
         <section className="auth-split-image-col">
-          <img src="/learnforge-showcase.jpg" alt="LearnForge Academic Collaboration" className="auth-split-image-bg" />
+          <AuthHeroArt activeFestival={activeFestival} />
           <div className="auth-split-image-overlay" />
           <div className="auth-split-image-content">
-            <div className="auth-split-tag"><Sparkles size={14} /> Next-Gen Academic Cloud</div>
+            <div className="auth-split-tag">
+              <Sparkles size={14} />
+              {activeFestival ? `${activeFestival.emoji} ${activeFestival.name}` : `${new Intl.DateTimeFormat("en", { weekday: "long" }).format(new Date())} · Campus learning`}
+            </div>
             <div className="auth-split-showcase-box">
               <h2>Empowering Education with Real-Time Learning</h2>
               <p>Seamless course management, automated attendance, protected material embeds, and live evaluation analytics unified in one state-of-the-art campus dashboard.</p>
@@ -197,7 +202,8 @@ function SetupScreen() {
 }
 
 export default function AuthGate() {
-  useFestivalTheme();
+  const { activeFestival } = useFestivalTheme();
+  useColorMode();
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(Boolean(supabase));
@@ -310,7 +316,7 @@ export default function AuthGate() {
       </main>
     );
   }
-  if (!session) return <AuthScreen />;
+  if (!session) return <AuthScreen activeFestival={activeFestival} />;
   if (profileError || !profile) {
     return <main className="auth-page p-4 sm:p-6"><section className="auth-card w-full max-w-[500px] p-6 sm:p-8"><div className="eyebrow">Account setup</div><h1>We couldn’t load your campus profile</h1><p className="form-error" role="alert">{profileError || "Your profile is missing. Apply the Supabase database migration and sign in again."}</p><button className="button" onClick={() => supabase.auth.signOut()}>Sign out</button></section></main>;
   }
