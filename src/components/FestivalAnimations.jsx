@@ -1,0 +1,234 @@
+import { useEffect, useState } from "react";
+import { Sparkles, X } from "lucide-react";
+import { useFestivalTheme } from "../lib/festivalTheme.js";
+
+const PARTICLE_PRESETS = {
+  christmas: ["❄", "❅", "✦", "❄", "✨", "❅", "❄", "✦", "❅", "❄", "✨", "❄"],
+  new_year: ["✨", "🎆", "✦", "🎉", "⭐", "✨", "🎇", "✦", "🎉", "⭐", "✨", "🎆"],
+  pongal: ["🌾", "✨", "☀️", "🌼", "✨", "🌾", "✦", "🌼", "✨", "🌾"],
+  republic_day: ["✦", "✿", "✨", "✦", "✿", "✨", "✦", "✿", "✨", "✦"],
+  holi: ["●", "✦", "●", "✨", "●", "✦", "●", "✨", "●", "✦", "●", "✨"],
+  independence_day: ["✦", "✿", "✨", "✦", "✿", "✨", "✦", "✿", "✨", "✦"],
+  diwali: ["🪔", "✨", "✦", "💫", "✨", "🪔", "✦", "✨", "💫", "🪔", "✨", "✦"],
+};
+
+const FESTIVAL_WISHES = {
+  christmas: {
+    headline: "Ho Ho Ho! Merry Christmas!",
+    subline: "Wishing you warmth, joy & festive cheer!",
+    pill: "🎅 Merry Christmas!",
+  },
+  new_year: {
+    headline: "Happy New Year!",
+    subline: "Wishing you a bright & successful year ahead!",
+    pill: "🎆 Happy New Year!",
+  },
+  pongal: {
+    headline: "Happy Pongal!",
+    subline: "May this harvest bring abundance & happiness!",
+    pill: "🌾 Happy Pongal!",
+  },
+  republic_day: {
+    headline: "Happy Republic Day!",
+    subline: "Celebrating pride, unity & progress!",
+    pill: "🇮🇳 Happy Republic Day!",
+  },
+  holi: {
+    headline: "Happy Holi!",
+    subline: "Wishing you a vibrant & joyful festival of colors!",
+    pill: "🎨 Happy Holi!",
+  },
+  independence_day: {
+    headline: "Happy Independence Day!",
+    subline: "Celebrating freedom, spirit & achievement!",
+    pill: "🇮🇳 Happy Independence Day!",
+  },
+  diwali: {
+    headline: "Happy Diwali!",
+    subline: "May the festival of lights brighten every step!",
+    pill: "🪔 Happy Diwali!",
+  },
+};
+
+function SantaClausSvg() {
+  return (
+    <svg
+      className="festival-santa-svg"
+      viewBox="0 0 120 120"
+      width="74"
+      height="74"
+      aria-hidden="true"
+    >
+      {/* Soft glow behind Santa */}
+      <circle cx="60" cy="64" r="48" fill="rgba(220, 38, 38, 0.14)" />
+
+      {/* Waving left arm */}
+      <g className="festival-santa-arm">
+        <path
+          d="M32 68 C20 58, 16 44, 22 36"
+          fill="none"
+          stroke="#dc2626"
+          strokeWidth="12"
+          strokeLinecap="round"
+        />
+        <circle cx="22" cy="35" r="7" fill="#ffffff" />
+        <circle cx="22" cy="33" r="5.5" fill="#fde2c4" />
+      </g>
+
+      {/* Gift bag on right */}
+      <ellipse cx="93" cy="84" rx="14" ry="17" fill="#15803d" stroke="#166534" strokeWidth="2" />
+      <path d="M84 70 Q93 64 102 70" fill="none" stroke="#facc15" strokeWidth="2.5" strokeLinecap="round" />
+
+      {/* Body / Red coat */}
+      <path
+        d="M34 66 C34 52, 86 52, 86 66 L90 102 C90 107, 30 107, 30 102 Z"
+        fill="#dc2626"
+      />
+      {/* White coat trim & belt */}
+      <rect x="33" y="84" width="54" height="8" rx="3" fill="#1e293b" />
+      <rect x="53" y="83" width="14" height="10" rx="2" fill="#facc15" stroke="#b45309" strokeWidth="1.5" />
+      <rect x="56" y="64" width="8" height="39" rx="4" fill="#ffffff" />
+
+      {/* Right arm resting */}
+      <path
+        d="M84 68 C94 74, 96 84, 90 90"
+        fill="none"
+        stroke="#b91c1c"
+        strokeWidth="11"
+        strokeLinecap="round"
+      />
+      <circle cx="89" cy="91" r="6" fill="#ffffff" />
+
+      {/* Face */}
+      <circle cx="60" cy="46" r="19" fill="#fde2c4" />
+      {/* Rosy cheeks */}
+      <circle cx="49" cy="49" r="3.5" fill="#fca5a5" opacity="0.7" />
+      <circle cx="71" cy="49" r="3.5" fill="#fca5a5" opacity="0.7" />
+      {/* Eyes */}
+      <circle cx="53" cy="43" r="2.2" fill="#0f172a" />
+      <circle cx="67" cy="43" r="2.2" fill="#0f172a" />
+      {/* Nose */}
+      <circle cx="60" cy="47" r="3.2" fill="#ef4444" />
+
+      {/* Fluffy beard & mustache */}
+      <path
+        d="M41 49 C40 66, 50 75, 60 75 C70 75, 80 66, 79 49 C74 54, 67 55, 60 54 C53 55, 46 54, 41 49 Z"
+        fill="#ffffff"
+      />
+      <path
+        d="M48 51 Q54 47 60 51 Q66 47 72 51 Q66 56 60 53 Q54 56 48 51 Z"
+        fill="#f8fafc"
+      />
+
+      {/* Santa Hat */}
+      <path d="M39 36 C42 15, 70 11, 84 26 L79 37 Z" fill="#dc2626" />
+      <rect x="37" y="33" width="46" height="8" rx="4" fill="#ffffff" />
+      <circle cx="86" cy="27" r="6" fill="#ffffff" />
+    </svg>
+  );
+}
+
+/**
+ * Global animated festival overlay (falling particles + animated character greeting).
+ * Activates automatically whenever an admin turns on a festival theme.
+ */
+export default function FestivalAnimations() {
+  const { activeFestival } = useFestivalTheme();
+  const [minimized, setMinimized] = useState(false);
+  const [flyKey, setFlyKey] = useState(0);
+
+  useEffect(() => {
+    setMinimized(false);
+    setFlyKey((k) => k + 1);
+  }, [activeFestival?.id]);
+
+  if (!activeFestival) return null;
+
+  const festId = activeFestival.id;
+  const particles = PARTICLE_PRESETS[festId] || PARTICLE_PRESETS.christmas;
+  const wish = FESTIVAL_WISHES[festId] || {
+    headline: activeFestival.greeting,
+    subline: activeFestival.badge,
+    pill: `${activeFestival.emoji} ${activeFestival.greeting}`,
+  };
+
+  return (
+    <div className={`festival-fx-root festival-fx-${festId}`} aria-live="polite">
+      {/* Ambient falling / floating particles */}
+      <div className="festival-fx-particles" aria-hidden="true">
+        {particles.map((symbol, idx) => (
+          <span
+            key={`${festId}-p-${idx}`}
+            className={`festival-fx-particle p-${(idx % 6) + 1}`}
+            style={{
+              left: `${4 + idx * 8}%`,
+              animationDelay: `${(idx % 5) * 1.15}s`,
+              animationDuration: `${6.5 + (idx % 4) * 1.6}s`,
+            }}
+          >
+            {symbol}
+          </span>
+        ))}
+      </div>
+
+      {/* Christmas Sleigh Flyby Banner */}
+      {festId === "christmas" && !minimized && (
+        <div key={`fly-${flyKey}`} className="festival-santa-flyby" aria-hidden="true">
+          <span className="festival-santa-flyby-trail">✨❄️</span>
+          <span className="festival-santa-flyby-sleigh">🦌🛷🎅</span>
+          <span className="festival-santa-flyby-tag">Merry Christmas!</span>
+        </div>
+      )}
+
+      {/* Animated Character / Greeting Card */}
+      {minimized ? (
+        <button
+          type="button"
+          className={`festival-mascot-pill festival-pill-${festId}`}
+          onClick={() => {
+            setMinimized(false);
+            setFlyKey((k) => k + 1);
+          }}
+          title="Show festival greeting animation"
+        >
+          <span>{wish.pill}</span>
+        </button>
+      ) : (
+        <aside className={`festival-mascot-card festival-mascot-${festId}`} aria-label={wish.headline}>
+          <button
+            type="button"
+            className="festival-mascot-close"
+            onClick={() => setMinimized(true)}
+            aria-label="Minimize festival greeting"
+            title="Minimize"
+          >
+            <X size={13} />
+          </button>
+
+          <div
+            className="festival-mascot-avatar"
+            onClick={() => setFlyKey((k) => k + 1)}
+            title="Click to replay festive animation"
+          >
+            {festId === "christmas" ? (
+              <SantaClausSvg />
+            ) : (
+              <span className="festival-mascot-emoji" aria-hidden="true">
+                {activeFestival.emoji}
+              </span>
+            )}
+          </div>
+
+          <div className="festival-mascot-bubble">
+            <div className="festival-mascot-tag">
+              <Sparkles size={11} />
+              <span>{activeFestival.name}</span>
+            </div>
+            <strong className="festival-mascot-title">{wish.headline}</strong>
+            <p className="festival-mascot-sub">{wish.subline}</p>
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}

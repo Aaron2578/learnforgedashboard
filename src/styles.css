@@ -25033,6 +25033,370 @@ html[data-theme="dark"] .lf-review-verified-icon svg {
 }
 
 /* =====================================================================
+   FESTIVAL ANIMATIONS (SANTA CLAUS, FALLING PARTICLES & WISH CARDS)
+   ===================================================================== */
+@keyframes festivalSnowDrift {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(24px, 108vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+
+@keyframes festivalSantaWave {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-18deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+  75% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes festivalMascotPop {
+  0% {
+    transform: translate3d(0, 28px, 0) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes festivalMascotBob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes festivalSleighFlyby {
+  0% {
+    transform: translate3d(-260px, 10px, 0) scale(0.92);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  50% {
+    transform: translate3d(42vw, -10px, 0) scale(1);
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 260px), 6px, 0) scale(0.94);
+    opacity: 0;
+  }
+}
+
+.festival-fx-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+  overflow: hidden;
+}
+
+.festival-fx-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.festival-fx-particle {
+  position: absolute;
+  top: -8vh;
+  font-size: 16px;
+  line-height: 1;
+  user-select: none;
+  opacity: 0;
+  animation-name: festivalSnowDrift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.festival-fx-christmas .festival-fx-particle {
+  color: #60a5fa;
+  text-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+}
+
+html[data-theme="dark"] .festival-fx-christmas .festival-fx-particle {
+  color: #e0f2fe;
+  text-shadow: 0 0 8px rgba(186, 230, 253, 0.5);
+}
+
+.festival-fx-new_year .festival-fx-particle,
+.festival-fx-diwali .festival-fx-particle,
+.festival-fx-pongal .festival-fx-particle {
+  color: #f59e0b;
+}
+
+.festival-fx-holi .festival-fx-particle.p-1,
+.festival-fx-holi .festival-fx-particle.p-4 {
+  color: #ec4899;
+}
+
+.festival-fx-holi .festival-fx-particle.p-2,
+.festival-fx-holi .festival-fx-particle.p-5 {
+  color: #06b6d4;
+}
+
+.festival-fx-holi .festival-fx-particle.p-3,
+.festival-fx-holi .festival-fx-particle.p-6 {
+  color: #f59e0b;
+}
+
+.festival-fx-republic_day .festival-fx-particle.p-1,
+.festival-fx-independence_day .festival-fx-particle.p-1,
+.festival-fx-republic_day .festival-fx-particle.p-4,
+.festival-fx-independence_day .festival-fx-particle.p-4 {
+  color: #f97316;
+}
+
+.festival-fx-republic_day .festival-fx-particle.p-2,
+.festival-fx-independence_day .festival-fx-particle.p-2,
+.festival-fx-republic_day .festival-fx-particle.p-5,
+.festival-fx-independence_day .festival-fx-particle.p-5 {
+  color: #22c55e;
+}
+
+.festival-fx-republic_day .festival-fx-particle.p-3,
+.festival-fx-independence_day .festival-fx-particle.p-3,
+.festival-fx-republic_day .festival-fx-particle.p-6,
+.festival-fx-independence_day .festival-fx-particle.p-6 {
+  color: #3b82f6;
+}
+
+.festival-santa-flyby {
+  position: fixed;
+  top: 72px;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.94), rgba(185, 28, 28, 0.94));
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 750;
+  box-shadow: 0 12px 26px -10px rgba(220, 38, 38, 0.6);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: festivalSleighFlyby 8.5s ease-in-out 1 forwards;
+}
+
+.festival-santa-flyby-sleigh {
+  font-size: 18px;
+}
+
+.festival-mascot-card {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  max-width: min(340px, calc(100vw - 24px));
+  padding: 10px 14px 10px 10px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: festivalMascotPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.festival-mascot-christmas {
+  border-color: rgba(220, 38, 38, 0.34);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(254, 242, 242, 0.96));
+}
+
+html[data-theme="dark"] .festival-mascot-card {
+  background: rgba(15, 23, 42, 0.95) !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+  box-shadow: 0 20px 44px -12px rgba(2, 6, 23, 0.78) !important;
+}
+
+html[data-theme="dark"] .festival-mascot-christmas {
+  border-color: rgba(248, 113, 113, 0.42) !important;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(69, 10, 10, 0.65)) !important;
+}
+
+.festival-mascot-close {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.festival-mascot-close:hover {
+  background: rgba(148, 163, 184, 0.28);
+  color: var(--ink);
+}
+
+.festival-mascot-avatar {
+  flex-shrink: 0;
+  cursor: pointer;
+  animation: festivalMascotBob 2.8s ease-in-out infinite;
+}
+
+.festival-santa-svg {
+  display: block;
+}
+
+.festival-santa-arm {
+  transform-origin: 32px 68px;
+  animation: festivalSantaWave 1.6s ease-in-out infinite;
+}
+
+.festival-mascot-emoji {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  font-size: 30px;
+  border-radius: 14px;
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.festival-mascot-bubble {
+  min-width: 0;
+  padding-right: 16px;
+}
+
+.festival-mascot-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #dc2626;
+}
+
+html[data-theme="dark"] .festival-mascot-tag {
+  color: #fca5a5;
+}
+
+.festival-mascot-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.25;
+  margin-top: 2px;
+}
+
+.festival-mascot-sub {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.festival-mascot-pill {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  pointer-events: auto;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: rgba(255, 255, 255, 0.95);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.25);
+  cursor: pointer;
+}
+
+html[data-theme="dark"] .festival-mascot-pill {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+@media (max-width: 640px) {
+  .festival-fx-particle:nth-child(n + 8) {
+    display: none;
+  }
+
+  .festival-mascot-card {
+    right: 10px;
+    bottom: 10px;
+    padding: 8px 12px 8px 8px;
+    max-width: calc(100vw - 20px);
+    gap: 8px;
+  }
+
+  .festival-santa-svg {
+    width: 56px;
+    height: 56px;
+  }
+
+  .festival-mascot-title {
+    font-size: 13px;
+  }
+
+  .festival-mascot-sub {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .festival-fx-particle,
+  .festival-santa-flyby,
+  .festival-mascot-avatar,
+  .festival-santa-arm {
+    animation: none !important;
+  }
+
+  .festival-fx-particles,
+  .festival-santa-flyby {
+    display: none !important;
+  }
+}
+
+@media print {
+  .festival-fx-root {
+    display: none !important;
+  }
+}
+
+/* =====================================================================
    ADD / EDIT ASSIGNMENT MODALS & STUDENT UPLOAD STORAGE OPTION (LIGHT & DARK)
    ===================================================================== */
 .assignment-modal-panel {
