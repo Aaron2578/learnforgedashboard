@@ -31,8 +31,19 @@ import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import AssignMaterialModal from "../components/AssignMaterialModal";
-import { getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { deleteStorageAttachment, getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
+
+const DOWNLOAD_REQUEST_RETENTION_DAYS = 30;
+const DOWNLOAD_REQUEST_RETENTION_MS = DOWNLOAD_REQUEST_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+function isExpiredApprovedDownloadRequest(req, nowMs = Date.now()) {
+  if (!req || req.status !== "approved") return false;
+  const acceptedAt = req.reviewed_at || req.requested_at;
+  if (!acceptedAt) return false;
+  const ts = new Date(acceptedAt).getTime();
+  return Number.isFinite(ts) && nowMs - ts >= DOWNLOAD_REQUEST_RETENTION_MS;
+}
 
 export default function AdminDriveView({ supabase, user, query = "", onToast = () => {} }) {
   const [activeTab, setActiveTab] = useState("materials"); // 'materials' | 'student_uploads' | 'requests'
@@ -168,9 +179,35 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
       if (requestsRes.error) throw requestsRes.error;
       if (profilesRes.error) throw profilesRes.error;
 
+      const rawRequests = requestsRes.data || [];
+      const expiredApprovedRequests = rawRequests.filter((r) => isExpiredApprovedDownloadRequest(r));
+      let activeRequests = rawRequests;
+
+      if (expiredApprovedRequests.length > 0) {
+        const expiredIds = expiredApprovedRequests.map((r) => r.id).filter(Boolean);
+        activeRequests = rawRequests.filter((r) => !expiredIds.includes(r.id));
+        if (expiredIds.length > 0) {
+          try {
+            const { error: cleanupErr } = await supabase
+              .from("download_requests")
+              .delete()
+              .in("id", expiredIds);
+            if (!cleanupErr) {
+              onToast(
+                `Auto-deleted ${expiredIds.length} accepted download request${expiredIds.length === 1 ? "" : "s"} older than ${DOWNLOAD_REQUEST_RETENTION_DAYS} days.`
+              );
+            } else {
+              console.warn("Expired download request auto-cleanup warning:", cleanupErr.message);
+            }
+          } catch (cleanupEx) {
+            console.warn("Expired download request auto-cleanup exception:", cleanupEx);
+          }
+        }
+      }
+
       setMaterials(materialsRes.data || []);
       setCourses(coursesRes.data || []);
-      setDownloadRequests(requestsRes.data || []);
+      setDownloadRequests(activeRequests);
       setStudents(
         Object.fromEntries((profilesRes.data || []).map((p) => [p.id, p]))
       );
@@ -590,12 +627,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     setBusy(true);
     setError("");
     try {
-      let cleanPath = submission.file_path;
-      if (cleanPath.startsWith("assignment-files:")) {
-        cleanPath = cleanPath.replace("assignment-files:", "");
-      }
       try {
-        await supabase.storage.from("assignment-files").remove([cleanPath]);
+        await deleteStorageAttachment(supabase, submission.file_path, "assignment-files");
       } catch (stErr) {
         console.warn("Storage removal warning:", stErr);
       }
@@ -764,6 +797,40 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     }
   }
 
+  async function handleDeleteDownloadRequest(req, studentLabel = "this student", materialLabel = "this file") {
+    if (!req?.id) return;
+    if (
+      !window.confirm(
+        `Delete the download request from ${studentLabel} for "${materialLabel}"? This will permanently remove the record.`
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+
+    const previousRequests = downloadRequests;
+    setDownloadRequests((prev) => prev.filter((r) => r.id !== req.id));
+
+    try {
+      const { error: deleteErr } = await supabase
+        .from("download_requests")
+        .delete()
+        .eq("id", req.id);
+
+      if (deleteErr) throw deleteErr;
+
+      onToast("Download request deleted.");
+    } catch (err) {
+      console.error("Delete download request error:", err);
+      setDownloadRequests(previousRequests);
+      setError(`Could not delete download request: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleOpenViewer(material) {
     try {
       let previewUrl = material.drive_url || "";
@@ -834,7 +901,24 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     );
   });
 
-  // Filtered student uploaded files
+  // Filtered student uploaded files enriched with assignment + course info
+  const enrichedStudentUploads = useMemo(() => {
+    return studentUploads.map((sub) => {
+      const student = students[sub.student_id];
+      const assignment = assignmentsList.find((a) => a.id === sub.assignment_id);
+      const course = courses.find((c) => c.id === assignment?.course_id) || null;
+      return {
+        sub,
+        student,
+        assignment,
+        course,
+        courseId: course?.id || null,
+        cleanFileName: getSubmissionFileName(sub.file_path, "Submitted File"),
+        maxMarks: Number(assignment?.total_marks) > 0 ? Number(assignment.total_marks) : 100,
+      };
+    });
+  }, [studentUploads, students, assignmentsList, courses]);
+
   const filteredStudentUploads = useMemo(() => {
     return studentUploads.filter((sub) => {
       if (!term) return true;
@@ -847,7 +931,18 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     });
   }, [studentUploads, students, assignmentsList, courses, term]);
 
-  // Distinct courses with materials or matching subject filter
+  const filteredUploadsForSubjectView = useMemo(() => {
+    if (selectedCategoryFilter !== "all" && selectedCategoryFilter !== "Student Uploads") {
+      return [];
+    }
+    return enrichedStudentUploads.filter(({ sub, student, assignment, course, cleanFileName }) => {
+      if (!term) return true;
+      const haystack = `${student?.full_name || ""} ${student?.email || ""} ${assignment?.title || ""} ${course?.code || ""} ${course?.name || ""} ${cleanFileName} ${sub.file_path || ""}`.toLowerCase();
+      return haystack.includes(term);
+    });
+  }, [enrichedStudentUploads, selectedCategoryFilter, term]);
+
+  // Distinct courses with materials, student uploads, or matching subject filter
   const displayedCourseGroups = useMemo(() => {
     const groups = [];
 
@@ -855,39 +950,46 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
       if (selectedSubjectFilter !== "all" && selectedSubjectFilter !== course.id) {
         return;
       }
-      const items = filteredMaterials.filter((m) => m.course_id === course.id);
-      if (items.length > 0 || selectedSubjectFilter === course.id) {
+      const items =
+        selectedCategoryFilter === "Student Uploads"
+          ? []
+          : filteredMaterials.filter((m) => m.course_id === course.id);
+      const uploads = filteredUploadsForSubjectView.filter((u) => u.courseId === course.id);
+      if (items.length > 0 || uploads.length > 0 || selectedSubjectFilter === course.id) {
         const enrolledCount = enrollments.filter((e) => e.course_id === course.id).length;
-        groups.push({ course, items, enrolledCount });
+        groups.push({ course, items, uploads, enrolledCount });
       }
     });
 
-    // Campus-wide / General materials
+    // Campus-wide / General materials & unlinked student uploads
     if (selectedSubjectFilter === "all" || selectedSubjectFilter === "campus") {
-      const campusItems = filteredMaterials.filter((m) => !m.course_id);
-      if (campusItems.length > 0 || selectedSubjectFilter === "campus") {
-        groups.push({ course: null, items: campusItems, enrolledCount: studentsList.length });
+      const campusItems =
+        selectedCategoryFilter === "Student Uploads"
+          ? []
+          : filteredMaterials.filter((m) => !m.course_id);
+      const campusUploads = filteredUploadsForSubjectView.filter((u) => !u.courseId);
+      if (campusItems.length > 0 || campusUploads.length > 0 || selectedSubjectFilter === "campus") {
+        groups.push({ course: null, items: campusItems, uploads: campusUploads, enrolledCount: studentsList.length });
       }
     }
 
     return groups;
-  }, [courses, filteredMaterials, selectedSubjectFilter, enrollments, studentsList]);
+  }, [courses, filteredMaterials, filteredUploadsForSubjectView, selectedSubjectFilter, selectedCategoryFilter, enrollments, studentsList]);
 
   return (
     <div className="admin-drive-view">
-      <div className="page-heading">
-        <div>
+      <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="min-w-0">
           <div className="eyebrow">Cloud Drive &amp; Files</div>
           <h1>Drive Materials &amp; Subject Notes</h1>
           <p>
             Upload study materials and Drive links once per Subject Code. Assign and permit access to each student separately.
           </p>
         </div>
-        <div className="heading-actions">
+        <div className="heading-actions grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
           <button
-            className="button"
+            className="button danger justify-center"
             type="button"
-            style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
             onClick={handleCleanFileStorage}
             disabled={busy}
             title="Purge all attached files from database storage"
@@ -896,7 +998,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
             <span>Clear DB File Storage</span>
           </button>
           <button
-            className="button primary"
+            className="button primary justify-center"
             type="button"
             onClick={() => setShowAddModal(true)}
           >
@@ -922,8 +1024,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           aria-selected={activeTab === "materials"}
           onClick={() => setActiveTab("materials")}
         >
-          <HardDrive size={15} />
-          <span>Materials by Subject Code ({materials.length})</span>
+          <HardDrive size={15} className="shrink-0" />
+          <span className="portal-tab-label">Materials by Subject Code</span>
+          <span className="portal-tab-count-chip">{materials.length}</span>
         </button>
 
         <button
@@ -933,8 +1036,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           aria-selected={activeTab === "student_uploads"}
           onClick={() => setActiveTab("student_uploads")}
         >
-          <Upload size={15} />
-          <span>Student Uploaded Files ({studentUploads.length})</span>
+          <Upload size={15} className="shrink-0" />
+          <span className="portal-tab-label">Student Uploaded Files</span>
+          <span className="portal-tab-count-chip">{studentUploads.length}</span>
         </button>
 
         <button
@@ -944,10 +1048,12 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           aria-selected={activeTab === "requests"}
           onClick={() => setActiveTab("requests")}
         >
-          <Lock size={15} />
-          <span>Student Download Requests</span>
-          {pendingRequestsCount > 0 && (
-            <span className="nav-count">{pendingRequestsCount}</span>
+          <Lock size={15} className="shrink-0" />
+          <span className="portal-tab-label">Student Download Requests</span>
+          {pendingRequestsCount > 0 ? (
+            <span className="nav-count shrink-0">{pendingRequestsCount}</span>
+          ) : (
+            <span className="portal-tab-count-chip">{downloadRequests.length}</span>
           )}
         </button>
       </div>
@@ -957,21 +1063,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
       ) : activeTab === "materials" ? (
         <section className="admin-materials-section">
           {/* Workflow Callout Banner */}
-          <div
-            style={{
-              padding: "12px 16px",
-              background: "#f0fdf4",
-              border: "1px solid #bbf7d0",
-              borderRadius: "10px",
-              display: "flex",
-              alignItems: "center",
-              gap: "12px",
-              marginBottom: "18px",
-            }}
-          >
-            <ShieldCheck size={20} style={{ color: "#166534", flexShrink: 0 }} />
-            <div style={{ fontSize: "13px", color: "#166534", lineHeight: 1.4 }}>
-              <strong>Organized by Subject Code:</strong> Upload each note once under its Subject Code. Use the <strong>"Assign to Students"</strong> button on any note to grant or revoke access for each student separately.
+          <div className="drive-callout-banner">
+            <ShieldCheck size={20} className="shrink-0" />
+            <div>
+              <strong>Organized by Subject Code:</strong> Upload each note once under its Subject Code, or review coursework files uploaded by students grouped directly under each subject.
             </div>
           </div>
 
@@ -983,10 +1078,14 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
               onClick={() => setSelectedSubjectFilter("all")}
             >
               <span>All Subject Codes</span>
-              <span className="course-session-pill">{filteredMaterials.length}</span>
+              <span className="course-session-pill">
+                {(selectedCategoryFilter === "Student Uploads" ? 0 : filteredMaterials.length) + filteredUploadsForSubjectView.length}
+              </span>
             </button>
             {courses.map((course) => {
-              const count = materials.filter((m) => m.course_id === course.id).length;
+              const matCount = materials.filter((m) => m.course_id === course.id).length;
+              const upCount = enrichedStudentUploads.filter((u) => u.courseId === course.id).length;
+              const count = matCount + upCount;
               return (
                 <button
                   key={course.id}
@@ -999,7 +1098,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                 </button>
               );
             })}
-            {materials.some((m) => !m.course_id) && (
+            {(materials.some((m) => !m.course_id) || enrichedStudentUploads.some((u) => !u.courseId)) && (
               <button
                 type="button"
                 className={`course-session-tab ${selectedSubjectFilter === "campus" ? "active" : ""}`}
@@ -1007,39 +1106,33 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
               >
                 <span>Campus-wide</span>
                 <span className="course-session-pill">
-                  {materials.filter((m) => !m.course_id).length}
+                  {materials.filter((m) => !m.course_id).length + enrichedStudentUploads.filter((u) => !u.courseId).length}
                 </span>
               </button>
             )}
           </div>
 
           {/* File Type / Category Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2 mb-5">
+          <div className="drive-type-filter-bar flex flex-wrap items-center gap-2 mb-5">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 mr-1 whitespace-nowrap">
               <Filter size={13} />
               File Type:
             </span>
-            {["all", "Class Notes", "Materials", "Practice Data Sets", "Projects", "Task", "Syllabus", "Study Guide", "Other"].map((cat) => {
+            {["all", "Student Uploads", "Class Notes", "Materials", "Practice Data Sets", "Projects", "Task", "Syllabus", "Study Guide", "Other"].map((cat) => {
               const label = cat === "all" ? "All Types" : cat;
-              const count = cat === "all" ? materials.length : materials.filter((m) => m.category === cat).length;
+              const count =
+                cat === "all"
+                  ? materials.length + enrichedStudentUploads.length
+                  : cat === "Student Uploads"
+                    ? enrichedStudentUploads.length
+                    : materials.filter((m) => m.category === cat).length;
               if (cat !== "all" && count === 0) return null;
               return (
                 <button
                   key={cat}
                   type="button"
-                  className="whitespace-nowrap"
+                  className={`drive-cat-pill whitespace-nowrap ${selectedCategoryFilter === cat ? "is-active" : ""}`}
                   onClick={() => setSelectedCategoryFilter(cat)}
-                  style={{
-                    fontSize: "11.5px",
-                    fontWeight: selectedCategoryFilter === cat ? 700 : 500,
-                    padding: "4px 11px",
-                    borderRadius: "20px",
-                    border: selectedCategoryFilter === cat ? "1px solid #4f46e5" : "1px solid var(--line)",
-                    background: selectedCategoryFilter === cat ? "#eef2ff" : "#ffffff",
-                    color: selectedCategoryFilter === cat ? "#4f46e5" : "var(--ink)",
-                    cursor: "pointer",
-                    transition: "all 0.15s ease",
-                  }}
                 >
                   {label} ({count})
                 </button>
@@ -1049,16 +1142,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
           {displayedCourseGroups.length ? (
             <div className="subject-materials-container grid gap-6">
-              {displayedCourseGroups.map(({ course, items, enrolledCount }) => (
+              {displayedCourseGroups.map(({ course, items, uploads = [], enrolledCount }) => (
                 <div
                   key={course?.id || "campus"}
                   className="subject-code-group p-4 sm:p-5"
-                  style={{
-                    background: "#ffffff",
-                    border: "1px solid var(--line)",
-                    borderRadius: "12px",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
-                  }}
                 >
                   {/* Subject Code Header */}
                   <div
@@ -1085,14 +1172,19 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                         </span>
                       )}
                       <h2 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "var(--ink)" }}>
-                        {course ? course.name : "General Study Materials"}
+                        {course ? course.name : "General Study Materials & Uploads"}
                       </h2>
                       {course?.department && (
                         <span className="course-dept-badge">{course.department}</span>
                       )}
-                      <span className="course-session-pill" style={{ background: "#eef2ff", color: "#4f46e5", fontWeight: 600 }}>
+                      <span className="course-session-pill drive-notes-count-pill">
                         {items.length} Note{items.length === 1 ? "" : "s"}
                       </span>
+                      {uploads.length > 0 && (
+                        <span className="badge green" style={{ fontSize: "11.5px", fontWeight: 650 }}>
+                          {uploads.length} Student Upload{uploads.length === 1 ? "" : "s"}
+                        </span>
+                      )}
                       {course && (
                         <small style={{ color: "var(--muted)", fontSize: "12.5px" }}>
                           · {enrolledCount} Students Enrolled
@@ -1115,7 +1207,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
                   {/* Grid of Materials for this Subject Code */}
                   {items.length > 0 ? (
-                    <div className="materials-grid">
+                    <div className="materials-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                       {items.map((item) => {
                         const isDrive = !!item.drive_url;
                         const assignedStudentsForThisMat = getAssignedStudentsForMaterial(item);
@@ -1125,15 +1217,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
                         return (
                           <article
-                            className="card material-card"
+                            className={`card material-card ${isDrive ? "material-card-drive" : "material-card-pdf"}`}
                             key={item.id}
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              justifyContent: "space-between",
-                            }}
                           >
-                            <div>
+                            <div className="material-card-top-body min-w-0">
                               <div className="material-card-header">
                                 <span className={`material-icon ${isDrive ? "drive" : "pdf"}`}>
                                   {isDrive ? <Link2 size={18} /> : <FileText size={18} />}
@@ -1153,9 +1240,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                                 <p className="material-desc">{item.description}</p>
                               )}
 
-                              <div className="material-meta" style={{ marginTop: "10px" }}>
+                              <div className="material-meta">
                                 {item.file_path ? (
-                                  <span style={{ color: "#15803d", fontWeight: 600 }}>
+                                  <span className="material-approved-note">
                                     <Unlock size={12} /> Download Approved (Default)
                                   </span>
                                 ) : (
@@ -1167,7 +1254,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                                   <span>{(item.file_size / (1024 * 1024)).toFixed(1)} MB</span>
                                 )}
                                 {isDrive && (
-                                  <span className="badge-view-only" style={{ background: "#eef2ff", color: "#4f46e5", fontSize: "10.5px" }}>
+                                  <span className="badge-view-only material-doc-pill">
                                     <HardDrive size={11} /> {docType}
                                   </span>
                                 )}
@@ -1180,116 +1267,33 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
                               {/* Assigned Students & Status Section */}
                               {assignedStudentsForThisMat.length > 0 ? (
-                                <div
-                                  style={{
-                                    marginTop: "12px",
-                                    padding: "10px 12px",
-                                    background: "#f0fdf4",
-                                    border: "1px solid #bbf7d0",
-                                    borderRadius: "8px",
-                                  }}
-                                >
-                                  <div
-                                    style={{
-                                      display: "flex",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                      marginBottom: "8px",
-                                    }}
-                                  >
-                                    <span
-                                      style={{
-                                        fontSize: "12px",
-                                        color: "#166534",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: "6px",
-                                        fontWeight: 700,
-                                      }}
-                                    >
+                                <div className="material-assigned-box">
+                                  <div className="material-assigned-head">
+                                    <span className="material-assigned-title">
                                       <Users size={13} />
                                       Assigned Students ({assignedStudentsForThisMat.length})
                                     </span>
-                                    <span
-                                      style={{
-                                        fontSize: "10.5px",
-                                        fontWeight: 700,
-                                        padding: "2px 7px",
-                                        borderRadius: "10px",
-                                        background: "#dcfce7",
-                                        color: "#15803d",
-                                        border: "1px solid #86efac",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "3px",
-                                      }}
-                                    >
+                                    <span className="material-assigned-status-pill">
                                       <Check size={11} strokeWidth={3} /> Status: Assigned
                                     </span>
                                   </div>
 
                                   {/* List of Assigned Student Names and Status */}
-                                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                                  <div className="material-assigned-list">
                                     {assignedStudentsForThisMat.slice(0, 4).map((stud) => (
-                                      <div
-                                        key={stud.id}
-                                        style={{
-                                          display: "flex",
-                                          alignItems: "center",
-                                          justifyContent: "space-between",
-                                          background: "#ffffff",
-                                          padding: "5px 8px",
-                                          borderRadius: "6px",
-                                          border: "1px solid #dcfce7",
-                                          fontSize: "12px",
-                                          gap: "6px",
-                                        }}
-                                      >
-                                        <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flex: 1 }}>
-                                          <span
-                                            style={{
-                                              width: "20px",
-                                              height: "20px",
-                                              borderRadius: "50%",
-                                              background: "#dcfce7",
-                                              color: "#15803d",
-                                              fontSize: "10px",
-                                              fontWeight: 700,
-                                              display: "grid",
-                                              placeItems: "center",
-                                              flexShrink: 0,
-                                            }}
-                                          >
+                                      <div key={stud.id} className="material-assigned-student-row">
+                                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                          <span className="material-assigned-avatar">
                                             {(stud.full_name || stud.email).slice(0, 1).toUpperCase()}
                                           </span>
                                           <strong
-                                            style={{
-                                              color: "var(--ink)",
-                                              overflow: "hidden",
-                                              textOverflow: "ellipsis",
-                                              whiteSpace: "nowrap",
-                                              fontSize: "12px",
-                                            }}
+                                            className="material-assigned-name"
                                             title={stud.full_name || stud.email}
                                           >
                                             {stud.full_name || stud.email}
                                           </strong>
                                         </div>
-                                        <span
-                                          style={{
-                                            fontSize: "10px",
-                                            fontWeight: 700,
-                                            color: "#15803d",
-                                            background: "#dcfce7",
-                                            padding: "2px 6px",
-                                            borderRadius: "4px",
-                                            flexShrink: 0,
-                                            border: "1px solid #86efac",
-                                            display: "inline-flex",
-                                            alignItems: "center",
-                                            gap: "2px",
-                                          }}
-                                        >
+                                        <span className="material-assigned-check">
                                           ✓ Assigned
                                         </span>
                                       </div>
@@ -1298,64 +1302,22 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                                     {assignedStudentsForThisMat.length > 4 && (
                                       <button
                                         type="button"
+                                        className="material-assigned-more-btn"
                                         onClick={() => setAssigningMaterial(item)}
-                                        style={{
-                                          background: "none",
-                                          border: "none",
-                                          color: "#166534",
-                                          fontSize: "11px",
-                                          fontWeight: 600,
-                                          cursor: "pointer",
-                                          textAlign: "left",
-                                          padding: "2px 2px",
-                                          display: "flex",
-                                          alignItems: "center",
-                                          gap: "4px",
-                                        }}
                                       >
                                         <span>+{assignedStudentsForThisMat.length - 4} more assigned student(s)</span>
-                                        <span style={{ textDecoration: "underline" }}>(View all)</span>
+                                        <span className="underline">(View all)</span>
                                       </button>
                                     )}
                                   </div>
                                 </div>
                               ) : (
-                                <div
-                                  style={{
-                                    marginTop: "12px",
-                                    padding: "8px 12px",
-                                    background: "#f8fafc",
-                                    border: "1px solid #e2e8f0",
-                                    borderRadius: "8px",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "space-between",
-                                  }}
-                                >
-                                  <span
-                                    style={{
-                                      fontSize: "12px",
-                                      color: "#64748b",
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: "6px",
-                                      fontWeight: 500,
-                                    }}
-                                  >
+                                <div className="material-unassigned-box">
+                                  <span className="material-unassigned-label">
                                     <Users size={13} />
                                     No students assigned yet
                                   </span>
-                                  <span
-                                    style={{
-                                      fontSize: "10.5px",
-                                      fontWeight: 600,
-                                      color: "#64748b",
-                                      background: "#f1f5f9",
-                                      padding: "2px 6px",
-                                      borderRadius: "6px",
-                                      border: "1px solid #e2e8f0",
-                                    }}
-                                  >
+                                  <span className="material-unassigned-status">
                                     Status: Not Assigned
                                   </span>
                                 </div>
@@ -1363,18 +1325,11 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                             </div>
 
                             {/* Actions Toolbar */}
-                            <div className="material-actions" style={{ display: "grid", gap: "8px", marginTop: "16px" }}>
+                            <div className="material-actions material-actions-stacked">
                               {/* Primary Action Button: Assign to Students */}
                               <button
-                                className="button primary"
+                                className={`button primary material-assign-cta ${assignedCount > 0 ? "is-assigned" : "is-unassigned"}`}
                                 type="button"
-                                style={{
-                                  width: "100%",
-                                  justifyContent: "center",
-                                  fontWeight: 600,
-                                  padding: "9px 12px",
-                                  background: assignedCount > 0 ? "#15803d" : "#2563eb",
-                                }}
                                 onClick={() => setAssigningMaterial(item)}
                                 title={`Assign "${item.title}" to students separately`}
                               >
@@ -1386,11 +1341,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                                 </span>
                               </button>
 
-                              <div className="material-sub-actions" style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                              <div className="material-file-actions">
                                 <button
-                                  className="button compact"
+                                  className="button compact material-sub-btn"
                                   type="button"
-                                  style={{ flex: 1, minWidth: "85px", justifyContent: "center" }}
                                   onClick={() => handleOpenViewer(item)}
                                   title="Preview note in dashboard viewer"
                                 >
@@ -1399,9 +1353,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
                                 {(item.file_path || item.drive_url) && (
                                   <button
-                                    className="button compact"
+                                    className="button compact material-sub-btn"
                                     type="button"
-                                    style={{ flex: 1, minWidth: "85px", justifyContent: "center" }}
                                     onClick={() =>
                                       triggerDocumentDownload(
                                         supabase,
@@ -1418,35 +1371,37 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
                                 {item.drive_url && (
                                   <a
-                                    className="button compact"
+                                    className="button compact material-sub-btn"
                                     href={item.drive_url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    style={{ flex: 1, minWidth: "85px", justifyContent: "center" }}
                                     title="Open directly in Google Drive"
                                   >
                                     <ExternalLink size={13} /> Drive
                                   </a>
                                 )}
+                              </div>
 
+                              <div className="material-manage-actions">
                                 <button
-                                  className="button compact"
+                                  className="button compact material-manage-btn"
                                   type="button"
                                   onClick={() => setEditingMaterial(item)}
                                   title="Edit material details"
+                                  aria-label={`Edit ${item.title}`}
                                 >
-                                  <Pencil size={13} />
+                                  <Pencil size={13} /> Edit
                                 </button>
 
                                 <button
-                                  className="quiet-icon danger-icon"
+                                  className="button compact danger material-manage-btn"
                                   type="button"
                                   aria-label={`Delete ${item.title}`}
                                   title="Delete material"
                                   disabled={busy}
                                   onClick={() => handleDeleteMaterial(item)}
                                 >
-                                  <Trash2 size={14} />
+                                  <Trash2 size={13} /> Delete
                                 </button>
                               </div>
                             </div>
@@ -1454,8 +1409,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                         );
                       })}
                     </div>
-                  ) : (
-                    <div style={{ padding: "28px 16px", textAlign: "center", background: "#f8fafc", borderRadius: "8px", border: "1px dashed #cbd5e1" }}>
+                  ) : uploads.length === 0 ? (
+                    <div className="drive-subject-empty">
                       <FileText size={24} style={{ color: "var(--muted)", margin: "0 auto 6px" }} />
                       <p style={{ margin: 0, fontSize: "13px", color: "var(--muted)" }}>
                         No notes or materials uploaded yet for <strong>{course?.code}</strong>.
@@ -1471,6 +1426,115 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                       >
                         <Plus size={12} /> Upload First Note for {course?.code}
                       </button>
+                    </div>
+                  ) : null}
+
+                  {/* Student Uploaded Files for this Subject Code */}
+                  {uploads.length > 0 && (
+                    <div className={`subject-student-uploads-block ${items.length > 0 ? "has-divider-gap" : ""}`}>
+                      <div className="flex items-center justify-between gap-2 flex-wrap pb-2.5 mb-3.5 border-b border-[var(--line)]">
+                        <div className="flex items-center gap-2">
+                          <Upload size={15} className="text-emerald-600 dark:text-emerald-400" />
+                          <h3 className="m-0 text-sm font-bold text-[var(--ink)]">
+                            Student Uploaded Files ({uploads.length})
+                          </h3>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-link text-xs"
+                          onClick={() => setActiveTab("student_uploads")}
+                        >
+                          Open Full Student Uploads Table
+                        </button>
+                      </div>
+
+                      <div className="materials-grid grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {uploads.map(({ sub, student, assignment, course: upCourse, cleanFileName, maxMarks }) => {
+                          const studentInitial = (student?.full_name || student?.email || "S").slice(0, 1).toUpperCase();
+                          return (
+                            <article key={`subj-up-${sub.id}`} className="card material-card subject-student-upload-card">
+                              <div className="material-card-top-body min-w-0">
+                                <div className="material-card-header">
+                                  <span className="material-icon pdf">
+                                    <Upload size={17} />
+                                  </span>
+                                  <div className="material-card-badges">
+                                    <span className="badge green">Student Upload</span>
+                                    {sub.grade !== null && sub.grade !== undefined ? (
+                                      <span className="badge blue">
+                                        {sub.grade}/{maxMarks} pts
+                                      </span>
+                                    ) : (
+                                      <span className="badge amber">Pending Review</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <h3 className="material-title">{cleanFileName}</h3>
+                                <p className="material-desc">
+                                  {assignment?.title || "Coursework Assignment"}
+                                </p>
+
+                                <div className="subject-upload-student-row mt-2.5">
+                                  <span className="student-avatar shrink-0" style={{ width: "26px", height: "26px", fontSize: "11px" }}>
+                                    {studentInitial}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <strong className="block text-xs truncate">{student?.full_name || "Student"}</strong>
+                                    <small className="block text-[11px] truncate opacity-75">
+                                      {new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(sub.submitted_at))}
+                                    </small>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="material-actions material-actions-stacked">
+                                <button
+                                  type="button"
+                                  className="button primary w-full justify-center"
+                                  onClick={() =>
+                                    setEvaluatingSubmission({
+                                      assignment: assignment || { id: sub.assignment_id, title: "Coursework Assignment", total_marks: 100 },
+                                      student: student || { id: sub.student_id, full_name: "Student", email: "" },
+                                      submission: sub,
+                                      course: upCourse || course,
+                                    })
+                                  }
+                                >
+                                  <Eye size={14} /> View &amp; Evaluate
+                                </button>
+                                <div className="material-manage-actions">
+                                  <button
+                                    type="button"
+                                    className="button compact material-manage-btn"
+                                    onClick={() =>
+                                      triggerDocumentDownload(
+                                        supabase,
+                                        sub.file_path,
+                                        cleanFileName,
+                                        sub.submission_link || "",
+                                        "assignment-files"
+                                      ).catch((err) => setError(err?.message || "Could not download file."))
+                                    }
+                                  >
+                                    <Download size={13} /> Download
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="button compact danger material-manage-btn"
+                                    disabled={busy}
+                                    onClick={() => handleDeleteStudentUpload(sub)}
+                                    title="Delete student uploaded file"
+                                    aria-label={`Delete ${cleanFileName}`}
+                                  >
+                                    <Trash2 size={13} /> Delete
+                                  </button>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1597,9 +1661,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                               <Download size={12} /> Download
                             </button>
                             <button
-                              className="button compact"
+                              className="button compact danger"
                               type="button"
-                              style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
                               onClick={() => handleDeleteStudentUpload(sub)}
                               disabled={busy}
                               title="Manually delete student uploaded file"
@@ -1649,7 +1712,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                         {course && <span style={{ color: "var(--muted)", marginLeft: "6px" }}>({course.code})</span>}
                       </div>
 
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12.5px", background: "#f8fafc", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                      <div className="drive-mobile-file-box">
                         <FileText size={14} style={{ color: "var(--blue)", flexShrink: 0 }} />
                         <span style={{ fontWeight: 600, overflowWrap: "anywhere", flex: 1 }}>{cleanFileName}</span>
                         <small style={{ color: "var(--muted)", flexShrink: 0 }}>
@@ -1686,9 +1749,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                           <Download size={12} /> Download
                         </button>
                         <button
-                          className="button compact"
+                          className="button compact danger"
                           type="button"
-                          style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
                           onClick={() => handleDeleteStudentUpload(sub)}
                           disabled={busy}
                         >
@@ -1715,7 +1777,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
       ) : (
         /* Requests Management Tab */
         <section className="admin-requests-section">
-          <div className="student-admin-toolbar">
+          <div className="student-admin-toolbar flex flex-wrap items-center justify-between gap-2.5">
             <div className="form-actions admin-requests-filter" role="group" aria-label="Filter download requests">
               {[
                 ["all", "All Requests"],
@@ -1734,6 +1796,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                 </button>
               ))}
             </div>
+            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
+              <Clock size={13} />
+              Accepted requests are auto-deleted after {DOWNLOAD_REQUEST_RETENTION_DAYS} days to free up space.
+            </span>
           </div>
 
           {filteredRequests.length ? (
@@ -1851,6 +1917,21 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                                 <Unlock size={13} /> Grant Access
                               </button>
                             )}
+                            <button
+                              className="button compact danger"
+                              type="button"
+                              disabled={busy}
+                              title="Manually delete this download request"
+                              onClick={() =>
+                                handleDeleteDownloadRequest(
+                                  req,
+                                  student?.full_name || student?.email || "Student",
+                                  material?.title || linkedNote?.title || "Course Material"
+                                )
+                              }
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -1889,7 +1970,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                         </span>
                       </div>
 
-                      <div style={{ background: "#f8fafc", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                      <div className="drive-mobile-file-box block">
                         <strong style={{ fontSize: "13px", display: "block", color: "var(--ink)" }}>{material?.title || linkedNote?.title || "Course Material"}</strong>
                         <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>
                           {material?.category || (linkedNote ? "Student Note" : "File")} · {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(req.requested_at))}
@@ -1938,6 +2019,20 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                             <Unlock size={13} /> Grant Access
                           </button>
                         )}
+                        <button
+                          className="button compact danger"
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handleDeleteDownloadRequest(
+                              req,
+                              student?.full_name || student?.email || "Student",
+                              material?.title || linkedNote?.title || "Course Material"
+                            )
+                          }
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
                       </div>
                     </article>
                   );
@@ -2043,20 +2138,9 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                 </label>
               </div>
 
-              <div
-                style={{
-                  padding: "10px 14px",
-                  background: "#f0fdf4",
-                  border: "1px solid #bbf7d0",
-                  borderRadius: "8px",
-                  marginBottom: "14px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                }}
-              >
-                <ShieldCheck size={16} style={{ color: "#166534", flexShrink: 0 }} />
-                <span style={{ fontSize: "12px", color: "#166534" }}>
+              <div className="drive-callout-banner mb-3.5">
+                <ShieldCheck size={16} className="shrink-0" />
+                <span className="text-xs">
                   <strong>Upload Once, Assign Separately:</strong> Upload your note or Drive link once under this Subject Code. After saving, you will immediately be able to assign it to each student separately.
                 </span>
               </div>
@@ -2064,38 +2148,23 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
               {formSource === "upload" ? (
                 <div className="form-field">
                   <span>Upload PDF or Document File *</span>
-                  <label
-                    className="file-drop"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      padding: "24px 16px",
-                      textAlign: "center",
-                      border: selectedFile ? "2px solid #6366f1" : "2px dashed #cbd5e1",
-                      background: selectedFile ? "#f5f3ff" : "#f8fafc",
-                      borderRadius: "12px",
-                      cursor: "pointer",
-                      transition: "all 0.2s ease",
-                    }}
-                  >
-                    <Upload size={28} style={{ color: selectedFile ? "#6366f1" : "#94a3b8", marginBottom: "8px" }} />
+                  <label className={`file-drop drive-file-drop ${selectedFile ? "has-file" : ""}`}>
+                    <Upload size={28} className="drive-file-drop-icon mb-2" />
                     {selectedFile ? (
                       <div>
-                        <strong style={{ display: "block", color: "#1e1b4b", fontSize: "14px" }}>
+                        <strong className="drive-file-drop-title block text-sm">
                           ✓ {selectedFile.name}
                         </strong>
-                        <span style={{ fontSize: "12px", color: "#6366f1", marginTop: "4px", display: "inline-block" }}>
+                        <span className="drive-file-drop-sub inline-block text-xs mt-1">
                           {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · Click to choose a different file
                         </span>
                       </div>
                     ) : (
                       <div>
-                        <strong style={{ display: "block", color: "#334155", fontSize: "14px" }}>
+                        <strong className="drive-file-drop-title block text-sm">
                           Click to browse or drag &amp; drop a file here
                         </strong>
-                        <span style={{ fontSize: "12px", color: "#64748b", marginTop: "4px", display: "inline-block" }}>
+                        <span className="drive-file-drop-sub inline-block text-xs mt-1">
                           Supports PDF, DOC, DOCX, XLS, PPT, TXT (up to 50 MB)
                         </span>
                       </div>
@@ -2120,16 +2189,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                   {selectedFile && (
                     <button
                       type="button"
-                      style={{
-                        alignSelf: "flex-end",
-                        background: "none",
-                        border: "none",
-                        color: "#ef4444",
-                        fontSize: "12px",
-                        cursor: "pointer",
-                        padding: "4px 0",
-                        marginTop: "4px",
-                      }}
+                      className="self-end bg-transparent border-0 text-rose-500 dark:text-rose-400 text-xs cursor-pointer py-1 mt-1"
                       onClick={() => setSelectedFile(null)}
                     >
                       Clear selected file
@@ -2152,8 +2212,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
                   <small className="muted" style={{ display: "block", marginTop: "6px" }}>
                     Paste any Google Drive file link, Google Doc, Sheet, Slide, or Google Forms test link. LearnForge automatically converts it into a protected in-dashboard embed!
                   </small>
-                  <div style={{ marginTop: "8px", padding: "10px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", fontSize: "12px", color: "#166534", lineHeight: "1.5" }}>
-                    💡 <strong>Sharing tip:</strong> In Google Drive, right-click your file → <strong>Share</strong> → set <em>General access</em> to <strong>"Anyone with the link" (Viewer)</strong>. This allows students to view it seamlessly without Google's sign-in barrier.
+                  <div className="drive-callout-banner mt-2 mb-0 text-xs">
+                    <span>
+                      💡 <strong>Sharing tip:</strong> In Google Drive, right-click your file → <strong>Share</strong> → set <em>General access</em> to <strong>&ldquo;Anyone with the link&rdquo; (Viewer)</strong>. This allows students to view it seamlessly without Google&apos;s sign-in barrier.
+                    </span>
                   </div>
                 </label>
               )}

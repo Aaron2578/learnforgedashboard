@@ -156,13 +156,13 @@ export default function EditMaterialModal({
               />
             </label>
             {material.file_name && !replacementFile && (
-              <div style={{ marginTop: "6px", padding: "8px 12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)", fontSize: "12px", color: "var(--muted)" }}>
-                Current file: <strong>{material.file_name}</strong> {fileSize > 0 ? `(${(fileSize / (1024 * 1024)).toFixed(2)} MB)` : ""}
+              <div className="drive-mobile-file-box mt-1.5 text-xs">
+                <span>Current file: <strong>{material.file_name}</strong> {fileSize > 0 ? `(${(fileSize / (1024 * 1024)).toFixed(2)} MB)` : ""}</span>
               </div>
             )}
             {replacementFile && (
-              <div style={{ marginTop: "6px", padding: "8px 12px", background: "#f0fdf4", borderRadius: "8px", border: "1px solid #bbf7d0", fontSize: "12px", color: "#166534" }}>
-                ✓ New file selected: <strong>{replacementFile.name}</strong> ({(replacementFile.size / (1024 * 1024)).toFixed(2)} MB)
+              <div className="drive-callout-banner mt-1.5 mb-0 text-xs">
+                <span>✓ New file selected: <strong>{replacementFile.name}</strong> ({(replacementFile.size / (1024 * 1024)).toFixed(2)} MB)</span>
               </div>
             )}
           </div>

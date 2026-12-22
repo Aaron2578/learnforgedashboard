@@ -378,23 +378,9 @@ export default function AttendanceCalendar({
       </div>
 
       {filteredStudentCompleted && (
-        <div
-          className="card"
-          style={{
-            padding: "12px 16px",
-            marginBottom: "14px",
-            background: "#f0fdf4",
-            border: "1px solid #86efac",
-            color: "#166534",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "8px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 700 }}>
-            <CheckCircle2 size={16} />
+        <div className="card cal-completed-banner">
+          <div className="cal-completed-banner-text">
+            <CheckCircle2 size={16} className="shrink-0" />
             <span>Class Completed — Attendance marking is closed for this selection.</span>
           </div>
           <span className="badge green" style={{ fontSize: "11px" }}>
@@ -475,12 +461,11 @@ export default function AttendanceCalendar({
               </div>
 
               {isAdmin && onAddRecord && (
-                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                <div className="cal-inspector-head-actions">
                   <button
                     type="button"
-                    className="button compact"
+                    className="button compact cal-holiday-btn"
                     disabled={filteredStudentCompleted}
-                    style={{ background: "#ede9fe", color: "#6d28d9", borderColor: "#ddd6fe", fontWeight: 600 }}
                     onClick={() => onAddRecord(selectedDate, "holiday", activeFilteredStudentId || "", selectedCourseFilter !== "all" ? selectedCourseFilter : "")}
                     title={filteredStudentCompleted ? "Class completed — attendance locked" : "Mark this date as a Holiday"}
                   >
@@ -489,7 +474,7 @@ export default function AttendanceCalendar({
                   </button>
                   <button
                     type="button"
-                    className="button primary compact"
+                    className="button primary compact cal-mark-btn"
                     disabled={filteredStudentCompleted || filteredStudentOffSchedule}
                     onClick={() =>
                       onAddRecord(
@@ -540,7 +525,7 @@ export default function AttendanceCalendar({
                   });
 
                   return (
-                    <div className="cal-inspector-row" key={record.id}>
+                    <div className={`cal-inspector-row is-${st}`} key={record.id}>
                       <div className="inspector-student">
                         <span className="student-avatar">
                           {(student?.full_name || student?.email || "ST")
@@ -560,42 +545,32 @@ export default function AttendanceCalendar({
                         <span className="course-code-badge">
                           {course ? course.code : "Campus-wide"}
                         </span>
-                        <span>{course ? course.name : "General Class"}</span>
+                        <span className="inspector-course-name">{course ? course.name : "General Class"}</span>
                         {isRowCompleted && (
-                          <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 6px", marginLeft: "6px" }}>
+                          <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 6px" }}>
                             <CheckCircle2 size={10} /> Class Completed
                           </span>
                         )}
                       </div>
 
                       <div className="inspector-status">
-                        <span
-                          className={`cohort-status-pill ${st}`}
-                          style={
-                            st === "holiday"
-                              ? { background: "#f5f3ff", color: "#6d28d9", borderColor: "#ddd6fe" }
-                              : st === "absent"
-                              ? { background: "#fee2e2", color: "#b91c1c", borderColor: "#fecaca" }
-                              : st === "late"
-                              ? { background: "#fef3c7", color: "#b45309", borderColor: "#fde68a" }
-                              : { background: "#dcfce7", color: "#15803d", borderColor: "#bbf7d0" }
-                          }
-                        >
+                        <span className={`cohort-status-pill cal-status-pill is-${st}`}>
                           {st === "present" ? <CheckCircle2 size={13} /> : st === "absent" ? <XCircle size={13} /> : st === "holiday" ? <Sparkles size={13} /> : <AlertCircle size={13} />}
                           <span>{st === "holiday" ? "HOLIDAY" : st.toUpperCase()}</span>
                         </span>
                       </div>
 
                       {displayNote && (
-                        <div className="inspector-note" title={displayNote}>
-                          <small>Note: {displayNote}</small>
+                        <div className={`inspector-note ${st === "holiday" ? "is-holiday" : ""}`} title={displayNote}>
+                          {st === "holiday" && <Sparkles size={12} className="shrink-0" />}
+                          <span>Note: {displayNote}</span>
                         </div>
                       )}
 
                       {isAdmin && (
                         <div className="inspector-actions">
                           {isRowCompleted ? (
-                            <span className="badge green" style={{ fontSize: "10.5px" }} title="Class completed — attendance locked">
+                            <span className="badge green cal-locked-pill" title="Class completed — attendance locked">
                               <Lock size={11} /> Locked
                             </span>
                           ) : onEditRecord ? (
@@ -612,11 +587,12 @@ export default function AttendanceCalendar({
                           {onDeleteRecord && (
                             <button
                               type="button"
-                              className="quiet-icon danger-icon"
+                              className="button compact danger"
                               onClick={() => onDeleteRecord(record)}
                               title="Delete record"
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={12} />
+                              <span>Delete</span>
                             </button>
                           )}
                         </div>
@@ -645,7 +621,7 @@ export default function AttendanceCalendar({
         </>
       ) : (
         /* Tabular List View */
-        <div className="card" style={{ padding: "16px" }}>
+        <div className="card cal-list-panel p-3.5 sm:p-4">
           {filteredRecords.length > 0 ? (
             <div className="cal-inspector-list">
               {filteredRecords.map((record) => {
@@ -662,9 +638,10 @@ export default function AttendanceCalendar({
                 });
 
                 return (
-                  <div className="cal-inspector-row" key={record.id}>
-                    <div style={{ minWidth: "120px", fontWeight: 600, fontSize: "12.5px" }}>
-                      {record.attendance_date}
+                  <div className={`cal-inspector-row is-${st}`} key={record.id}>
+                    <div className="cal-list-date-chip">
+                      <CalendarIcon size={13} className="shrink-0" />
+                      <span>{record.attendance_date}</span>
                     </div>
 
                     <div className="inspector-student">
@@ -676,7 +653,7 @@ export default function AttendanceCalendar({
                           .join("")
                           .toUpperCase()}
                       </span>
-                      <div>
+                      <div className="inspector-student-copy">
                         <strong>{student?.full_name || student?.email || "Student"}</strong>
                         <small>{student?.email || ""}</small>
                       </div>
@@ -686,40 +663,32 @@ export default function AttendanceCalendar({
                       <span className="course-code-badge">
                         {course ? course.code : "General"}
                       </span>
-                      <span>{course ? course.name : "Campus-wide"}</span>
+                      <span className="inspector-course-name">{course ? course.name : "Campus-wide"}</span>
                       {isRowCompleted && (
-                        <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 6px", marginLeft: "6px" }}>
+                        <span className="badge green" style={{ fontSize: "10.5px", padding: "2px 6px" }}>
                           <CheckCircle2 size={10} /> Class Completed
                         </span>
                       )}
                     </div>
 
                     <div className="inspector-status">
-                      <span
-                        className={`cohort-status-pill ${st === "present" ? "completed" : st === "holiday" ? "holiday" : "pending"}`}
-                        style={
-                          st === "absent"
-                            ? { background: "#fee2e2", color: "#b91c1c", borderColor: "#fecaca" }
-                            : st === "holiday"
-                            ? { background: "#ede9fe", color: "#6d28d9", borderColor: "#ddd6fe" }
-                            : {}
-                        }
-                      >
+                      <span className={`cohort-status-pill cal-status-pill is-${st}`}>
                         {st === "present" ? <CheckCircle2 size={13} /> : st === "holiday" ? <Sparkles size={13} /> : st === "absent" ? <XCircle size={13} /> : <AlertCircle size={13} />}
                         <span>{st.toUpperCase()}</span>
                       </span>
                     </div>
 
                     {displayNote && (
-                      <div className="inspector-note">
-                        <small>{displayNote}</small>
+                      <div className={`inspector-note ${st === "holiday" ? "is-holiday" : ""}`} title={displayNote}>
+                        {st === "holiday" && <Sparkles size={12} className="shrink-0" />}
+                        <span>Note: {displayNote}</span>
                       </div>
                     )}
 
                     {isAdmin && (
                       <div className="inspector-actions">
                         {isRowCompleted ? (
-                          <span className="badge green" style={{ fontSize: "10.5px" }} title="Class completed — attendance locked">
+                          <span className="badge green cal-locked-pill" title="Class completed — attendance locked">
                             <Lock size={11} /> Locked
                           </span>
                         ) : onEditRecord ? (
@@ -735,10 +704,11 @@ export default function AttendanceCalendar({
                         {onDeleteRecord && (
                           <button
                             type="button"
-                            className="quiet-icon danger-icon"
+                            className="button compact danger"
                             onClick={() => onDeleteRecord(record)}
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={12} />
+                            <span>Delete</span>
                           </button>
                         )}
                       </div>

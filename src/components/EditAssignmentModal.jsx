@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BookOpen, CalendarClock, Paperclip, Trash2, X } from "lucide-react";
+import { BookOpen, HardDrive, Paperclip, Trash2, X } from "lucide-react";
 
 export default function EditAssignmentModal({
   assignment,
@@ -34,6 +34,14 @@ export default function EditAssignmentModal({
       : null
   );
   const [questionUrl, setQuestionUrl] = useState(assignment.question_url || "");
+  const [submissionMode, setSubmissionMode] = useState(() => {
+    if (assignment.submission_mode) return assignment.submission_mode;
+    return assignment.store_submission_in_storage === false ? "link" : "both";
+  });
+  const [storeSubmissionInStorage, setStoreSubmissionInStorage] = useState(() => {
+    if (assignment.submission_mode === "link") return false;
+    return assignment.store_submission_in_storage !== false;
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -75,6 +83,8 @@ export default function EditAssignmentModal({
         questionFile,
         existingQuestionFile,
         questionUrl: questionUrl.trim(),
+        storeSubmissionInStorage,
+        submissionMode,
       });
     } catch (err) {
       setError(err.message || "Failed to update assignment.");
@@ -89,15 +99,15 @@ export default function EditAssignmentModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal edit-course-modal w-full max-w-[600px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
+      <div className="modal edit-course-modal assignment-modal w-full max-w-[620px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true" aria-labelledby="edit-assignment-modal-title">
         <div className="modal-heading">
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+            <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px", flexShrink: 0 }}>
               <BookOpen size={18} />
             </span>
-            <div>
-              <h2>Edit Assignment</h2>
-              <p>Update title, instructions, deadline, and assigned student cohort.</p>
+            <div className="min-w-0">
+              <h2 id="edit-assignment-modal-title">Edit Assignment</h2>
+              <p>Update title, instructions, cloud storage submission option, deadline, and students.</p>
             </div>
           </div>
           <button type="button" className="quiet-icon" onClick={onClose} aria-label="Close modal">
@@ -148,23 +158,10 @@ export default function EditAssignmentModal({
           <div className="form-field" style={{ marginTop: "12px" }}>
             <span>Question Paper / Attachment (PDF, DOCX, etc.)</span>
             {existingQuestionFile && !questionFile && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "8px",
-                  padding: "8px 10px",
-                  marginBottom: "8px",
-                  borderRadius: "8px",
-                  background: "rgba(99, 102, 241, 0.08)",
-                  border: "1px solid rgba(99, 102, 241, 0.25)",
-                  fontSize: "13px",
-                }}
-              >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  <Paperclip size={14} />
-                  Current file: <strong>{existingQuestionFile.fileName}</strong>
+              <div className="assignment-modal-attachment-pill">
+                <span className="assignment-modal-attachment-name">
+                  <Paperclip size={14} className="shrink-0" />
+                  <span>Current file: <strong>{existingQuestionFile.fileName}</strong></span>
                 </span>
                 <button
                   type="button"
@@ -182,7 +179,7 @@ export default function EditAssignmentModal({
               onChange={(e) => setQuestionFile(e.target.files?.[0] || null)}
             />
             {questionFile && (
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "6px", fontSize: "12px", color: "#4f46e5" }}>
+              <div className="assignment-modal-file-note">
                 <span>New file selected: <strong>{questionFile.name}</strong></span>
                 <button type="button" className="button compact" onClick={() => setQuestionFile(null)}>
                   Clear
@@ -200,6 +197,44 @@ export default function EditAssignmentModal({
               placeholder="https://drive.google.com/..."
             />
           </label>
+
+          <div className="assignment-modal-storage-box" style={{ marginTop: "14px" }}>
+            <div className="assignment-modal-storage-head">
+              <HardDrive size={15} className="shrink-0" />
+              <div>
+                <strong>Student Upload &amp; Cloud Storage Option</strong>
+                <small>Save student submitted files in our cloud storage and notify admins/trainers when uploaded.</small>
+              </div>
+            </div>
+            <label className="assignment-storage-check">
+              <input
+                type="checkbox"
+                checked={storeSubmissionInStorage}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setStoreSubmissionInStorage(checked);
+                  if (!checked) setSubmissionMode("link");
+                  else if (submissionMode === "link") setSubmissionMode("both");
+                }}
+              />
+              <span>Store student uploaded assignment files in our Storage</span>
+            </label>
+            <label className="form-field" style={{ marginTop: "8px" }}>
+              <span>Allowed Student Submission Type</span>
+              <select
+                value={submissionMode}
+                onChange={(e) => {
+                  const mode = e.target.value;
+                  setSubmissionMode(mode);
+                  setStoreSubmissionInStorage(mode !== "link");
+                }}
+              >
+                <option value="both">File Upload (Store in Cloud Storage) or URL Link</option>
+                <option value="file">File Upload Only (Required in Cloud Storage)</option>
+                <option value="link">External Link / Text Only (Do Not Store Files)</option>
+              </select>
+            </label>
+          </div>
 
           <fieldset className="admin-options" style={{ marginTop: "16px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
@@ -234,15 +269,11 @@ export default function EditAssignmentModal({
             </div>
           </fieldset>
 
-          <div
-            className="modal-actions"
-            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "24px" }}
-          >
+          <div className="modal-actions assignment-modal-footer">
             {onDelete ? (
               <button
                 type="button"
-                className="button danger-icon"
-                style={{ color: "var(--red)", borderColor: "rgba(239, 68, 68, 0.3)" }}
+                className="button danger"
                 onClick={() => {
                   if (window.confirm(`Delete assignment “${assignment.title}”?`)) {
                     onDelete(assignment);
@@ -250,11 +281,11 @@ export default function EditAssignmentModal({
                   }
                 }}
               >
-                Delete Assignment
+                <Trash2 size={14} /> Delete Assignment
               </button>
             ) : <div />}
 
-            <div style={{ display: "flex", gap: "10px" }}>
+            <div className="assignment-modal-footer-right">
               <button type="button" className="button" onClick={onClose} disabled={saving}>
                 Cancel
               </button>

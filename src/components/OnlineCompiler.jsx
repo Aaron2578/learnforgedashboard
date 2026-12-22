@@ -16,6 +16,8 @@ import {
   Database,
   Download,
   FileCode2,
+  Maximize2,
+  Minimize2,
   Moon,
   Play,
   RefreshCw,
@@ -101,6 +103,21 @@ export default function OnlineCompiler({
   const [darkEditor, setDarkEditor] = useState(true);
   const [fontSize, setFontSize] = useState(14);
   const [copied, setCopied] = useState(false);
+  const [isFullView, setIsFullView] = useState(false);
+
+  useEffect(() => {
+    if (!isFullView) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(e) {
+      if (e.key === "Escape") setIsFullView(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isFullView]);
 
   // Analytics CSV & SQL / S/4HANA schema state
   const [csvText, setCsvText] = useState(SAMPLE_SALES_CSV);
@@ -474,7 +491,7 @@ export default function OnlineCompiler({
   }
 
   return (
-    <div className="compiler-shell">
+    <div className={`compiler-shell ${isFullView ? "is-full-view" : ""}`}>
       {/* Course Context & Runtime Header */}
       <div className="card compiler-header-card">
         <div className="compiler-header-left">
@@ -519,6 +536,15 @@ export default function OnlineCompiler({
             <option value={14}>14 px</option>
             <option value={16}>16 px</option>
           </select>
+          <button
+            type="button"
+            className={`button compact ${isFullView ? "primary" : ""}`}
+            onClick={() => setIsFullView((v) => !v)}
+            title={isFullView ? "Exit full-screen coding session (Esc)" : "Expand coding session to full view"}
+          >
+            {isFullView ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            <span>{isFullView ? "Exit Full View" : "Full View"}</span>
+          </button>
         </div>
       </div>
 
@@ -618,6 +644,15 @@ export default function OnlineCompiler({
               </button>
               <button
                 type="button"
+                className="button compact"
+                onClick={() => setIsFullView((v) => !v)}
+                title={isFullView ? "Exit full-screen coding view (Esc)" : "Open full-screen coding session"}
+              >
+                {isFullView ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                <span>{isFullView ? "Exit Full View" : "Full View"}</span>
+              </button>
+              <button
+                type="button"
                 className="button primary compiler-run-btn"
                 onClick={handleRun}
                 disabled={running}
@@ -697,10 +732,11 @@ export default function OnlineCompiler({
                 <span className="compiler-engine-tag">{activeMode.runtimeBadge}</span>
               </div>
 
-              <div className="compiler-codemirror-wrap" style={{ fontSize: `${fontSize}px` }}>
+              <div className={`compiler-codemirror-wrap ${darkEditor ? "is-dark-editor" : "is-light-editor"}`} style={{ fontSize: `${fontSize}px` }}>
                 <CodeMirror
                   value={currentEditorValue}
                   height="100%"
+                  style={{ height: "100%" }}
                   theme={darkEditor ? oneDark : "light"}
                   extensions={getCodeMirrorExtension(currentEditorLang)}
                   onChange={handleEditorChange}

@@ -46,6 +46,7 @@ import ColorModeToggle from "./components/ColorModeToggle.jsx";
 import TrainerPortal from "./portal/TrainerPortal.jsx";
 import StudentPortal from "./portal/StudentPortal.jsx";
 import { downloadCsv } from "./lib/exportUtils.js";
+import { getSubmissionFileName } from "./lib/driveUtils.js";
 import { lazyWithRetry } from "./lib/lazyWithRetry.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("./components/OnlineCompiler.jsx"));
@@ -366,6 +367,7 @@ function App({ user, profile, supabase, onSignOut }) {
   const [toast, setToast] = useState("");
   const [storageStats, setStorageStats] = useState(null);
   const [pendingDownloadsCount, setPendingDownloadsCount] = useState(0);
+  const [ungradedUploadsCount, setUngradedUploadsCount] = useState(0);
   const notificationRef = useRef(null);
   const searchInputRef = useRef(null);
 
@@ -382,6 +384,51 @@ function App({ user, profile, supabase, onSignOut }) {
 
   useEffect(() => {
     if (!supabase) return;
+    const pushUploadNotification = async (submissionRow, showToastAlert = false) => {
+      if (!submissionRow?.id || !submissionRow?.file_path) return;
+      const notifId = `upload-${submissionRow.id}-${submissionRow.submitted_at || "v1"}`;
+      const fileName = getSubmissionFileName(submissionRow.file_path, "Assignment file");
+
+      let studentLabel = "A student";
+      let assignmentLabel = "an assignment";
+      try {
+        const [stRes, asRes] = await Promise.all([
+          submissionRow.student_id
+            ? supabase.from("profiles").select("full_name, email").eq("id", submissionRow.student_id).maybeSingle()
+            : Promise.resolve({ data: null }),
+          submissionRow.assignment_id
+            ? supabase.from("assignments").select("title").eq("id", submissionRow.assignment_id).maybeSingle()
+            : Promise.resolve({ data: null }),
+        ]);
+        if (stRes?.data) studentLabel = stRes.data.full_name || stRes.data.email || studentLabel;
+        if (asRes?.data?.title) assignmentLabel = asRes.data.title;
+      } catch {}
+
+      const timeStr = submissionRow.submitted_at
+        ? new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(submissionRow.submitted_at))
+        : "Just now";
+
+      setData((current) => {
+        if (current.notifications.some((n) => n.id === notifId)) return current;
+        const nextNotif = {
+          id: notifId,
+          title: "Student File Uploaded",
+          body: `${studentLabel} uploaded “${fileName}” for ${assignmentLabel}`,
+          time: timeStr,
+          read: false,
+          targetView: "Drive & Files",
+        };
+        return {
+          ...current,
+          notifications: [nextNotif, ...current.notifications].slice(0, 40),
+        };
+      });
+
+      if (showToastAlert) {
+        setToast(`New upload: ${studentLabel} uploaded “${fileName}” to storage.`);
+      }
+    };
+
     const fetchTelemetry = () => {
       supabase.rpc("get_database_storage_stats").then(({ data, error }) => {
         if (!error && data) setStorageStats(data);
@@ -393,6 +440,20 @@ function App({ user, profile, supabase, onSignOut }) {
         .then(({ count, error }) => {
           if (!error && typeof count === "number") setPendingDownloadsCount(count);
         });
+      supabase
+        .from("assignment_submissions")
+        .select("id, assignment_id, student_id, file_path, submitted_at, graded_at")
+        .not("file_path", "is", null)
+        .order("submitted_at", { ascending: false })
+        .limit(20)
+        .then(({ data: uploadRows, error }) => {
+          if (!error && Array.isArray(uploadRows)) {
+            setUngradedUploadsCount(uploadRows.filter((u) => !u.graded_at).length);
+            uploadRows.slice(0, 6).forEach((row) => {
+              if (!row.graded_at) pushUploadNotification(row, false);
+            });
+          }
+        });
     };
 
     fetchTelemetry();
@@ -400,6 +461,13 @@ function App({ user, profile, supabase, onSignOut }) {
     const channel = supabase
       .channel("app-telemetry-realtime")
       .on("postgres_changes", { event: "*", schema: "public", table: "download_requests" }, () => fetchTelemetry())
+      .on("postgres_changes", { event: "*", schema: "public", table: "assignment_submissions" }, (payload) => {
+        fetchTelemetry();
+        const row = payload?.new;
+        if (row?.file_path && (payload.eventType === "INSERT" || (payload.eventType === "UPDATE" && payload.old?.file_path !== row.file_path))) {
+          pushUploadNotification(row, true);
+        }
+      })
       .subscribe();
 
     return () => {
@@ -749,10 +817,14 @@ function App({ user, profile, supabase, onSignOut }) {
           <span className="brand-mark"><Sparkles size={21} /></span><span className="brand-copy"><strong>LearnForge</strong><small>Learning together</small></span>
         </button>
         <nav className="side-nav">
-          {visibleNavItems.map((item) => item.group ? <div className="nav-label" key={item.group}>{item.group}</div> : <button className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" key={item.label} onClick={() => changeView(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}>
-            <item.icon className="nav-icon" size={18} /><span>{item.label}</span>
-            {item.label === "Drive & Files" && pendingDownloadsCount > 0 && <span className="nav-count">{pendingDownloadsCount}</span>}
-          </button>)}
+          {visibleNavItems.map((item) => {
+            const driveAlerts = pendingDownloadsCount + ungradedUploadsCount;
+            return item.group ? <div className="nav-label" key={item.group}>{item.group}</div> : <button className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" key={item.label} onClick={() => changeView(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}>
+              <item.icon className="nav-icon" size={18} /><span>{item.label}</span>
+              {item.label === "Drive & Files" && driveAlerts > 0 && <span className="nav-count" title={`${ungradedUploadsCount} student uploads, ${pendingDownloadsCount} download requests`}>{driveAlerts}</span>}
+              {item.label === "Assignments" && ungradedUploadsCount > 0 && <span className="nav-count" title={`${ungradedUploadsCount} ungraded student file upload(s)`}>{ungradedUploadsCount}</span>}
+            </button>;
+          })}
         </nav>
         <div className="sidebar-spacer" />
         {storageStats && <div className="sidebar-storage-badge" onClick={() => changeView("Storage")} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") changeView("Storage"); }} style={{ cursor: "pointer" }} title={`Database: ${storageStats.db_used_pretty} used of ${storageStats.db_quota_pretty} — Click to manage Storage`}>
@@ -804,7 +876,24 @@ function App({ user, profile, supabase, onSignOut }) {
             <div className="notification-wrap" ref={notificationRef}>
               <button className="icon-button notification-button" type="button" aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`} aria-expanded={notificationOpen} onClick={() => setNotificationOpen((open) => !open)}><Bell size={16} />{unreadCount > 0 && <span className="notification-dot" />}</button>
               {notificationOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button type="button" onClick={markAllRead} disabled={!unreadCount}>Mark all read</button></div>
-                {data.notifications.map((item) => <div className={`notification-item ${item.read ? "read" : ""}`} key={item.id}><span className="notification-symbol"><Bell size={14} /></span><span><strong>{item.title}</strong><span>{item.body}</span><small>{item.time}</small></span>{!item.read && <i className="unread-dot" />}</div>)}
+                {data.notifications.map((item) => (
+                  <div
+                    className={`notification-item ${item.read ? "read" : ""}`}
+                    key={item.id}
+                    style={item.targetView ? { cursor: "pointer" } : undefined}
+                    onClick={() => {
+                      setData((current) => ({
+                        ...current,
+                        notifications: current.notifications.map((n) => (n.id === item.id ? { ...n, read: true } : n)),
+                      }));
+                      if (item.targetView) changeView(item.targetView);
+                    }}
+                  >
+                    <span className="notification-symbol"><Bell size={14} /></span>
+                    <span><strong>{item.title}</strong><span>{item.body}</span><small>{item.time}</small></span>
+                    {!item.read && <i className="unread-dot" />}
+                  </div>
+                ))}
                 {!data.notifications.length && <div className="empty-state">You’re all caught up.</div>}
               </div>}
             </div>
@@ -814,7 +903,12 @@ function App({ user, profile, supabase, onSignOut }) {
 
         <nav className="admin-mobile-quicknav" aria-label="Quick section navigation">
           {visibleNavItems.filter((item) => !item.group).map((item) => {
-            const badgeCount = item.label === "Drive & Files" ? pendingDownloadsCount : 0;
+            const badgeCount =
+              item.label === "Drive & Files"
+                ? pendingDownloadsCount + ungradedUploadsCount
+                : item.label === "Assignments"
+                ? ungradedUploadsCount
+                : 0;
             return (
               <button
                 key={`admin-mobile-pill-${item.label}`}
@@ -831,7 +925,7 @@ function App({ user, profile, supabase, onSignOut }) {
           })}
         </nav>
 
-        <div className="content" key={activeView}>{(viewContent[activeView] || renderAdminManagementView)()}</div>
+        <div className={`content ${activeView === "Code Lab" ? "code-lab-content" : ""}`} key={activeView}>{(viewContent[activeView] || renderAdminManagementView)()}</div>
       </main>
       {modalOpen && <AddModal type={addType} onTypeChange={setAddType} onClose={() => setModalOpen(false)} onCreate={addRecord} />}
       {editingEvent && <EditEventModal event={editingEvent} onClose={() => setEditingEvent(null)} onSave={updateEvent} onDelete={removeEvent} />}

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle, ArrowRight, Award, BookOpen, CalendarClock, Camera, CheckCircle2, ClipboardList,
-  Clock, Clock3, Download, ExternalLink, Eye, EyeOff, FileText, Mail, MapPin, MessageSquare,
+  Clock, Clock3, Download, ExternalLink, Eye, EyeOff, FileText, HardDrive, Mail, MapPin, MessageSquare,
   Monitor, Paperclip, Pencil, Play, Plus, Send, ShieldCheck, Trash2, Users, X,
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
-import { uploadDocumentAttachment, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
+import { uploadDocumentAttachment, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, deleteStorageAttachment, downloadStorageBlob } from "../lib/driveUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
@@ -58,40 +58,144 @@ function AdminAssignmentForm({ onCancel, onCreate, busy, students }) {
   const [due, setDue] = useState("");
   const [questionFile, setQuestionFile] = useState(null);
   const [questionUrl, setQuestionUrl] = useState("");
+  const [submissionMode, setSubmissionMode] = useState("both");
+  const [storeSubmissionInStorage, setStoreSubmissionInStorage] = useState(true);
   const [recipientIds, setRecipientIds] = useState(() => students.map((s) => s.id));
-  return <form className="card admin-create-form" onSubmit={(event) => {
-    event.preventDefault();
-    onCreate({ title: title.trim(), description: description.trim(), due, recipientIds, questionFile, questionUrl: questionUrl.trim() });
-  }}>
-    <div className="panel-heading"><div><h2>Publish an assignment</h2><p>Students can view attached question papers and submit a written response or document.</p></div></div>
-    <label className="form-field"><span>Assignment title</span><input required maxLength={150} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Lab report: cell structure" /></label>
-    <label className="form-field"><span>Instructions</span><textarea rows="4" maxLength={10000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Explain what students need to submit." /></label>
-    <label className="form-field"><span>Due date (optional)</span><input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} /></label>
-    <label className="form-field">
-      <span>Question Paper / Attachment (PDF, DOCX, etc. — optional)</span>
-      <input
-        type="file"
-        accept=".pdf,.doc,.docx,.txt,.ppt,.pptx,.xls,.xlsx,.csv,.zip,.png,.jpg,.jpeg,.webp"
-        onChange={(event) => setQuestionFile(event.target.files?.[0] || null)}
-      />
-      {questionFile && (
-        <small style={{ color: "#4f46e5", marginTop: "4px", display: "block" }}>
-          Attached: {questionFile.name}
-        </small>
-      )}
-    </label>
-    <label className="form-field">
-      <span>External Question / Reference Link (optional)</span>
-      <input
-        type="url"
-        value={questionUrl}
-        onChange={(event) => setQuestionUrl(event.target.value)}
-        placeholder="https://drive.google.com/..."
-      />
-    </label>
-    <StudentRecipients students={students} selected={recipientIds} onChange={setRecipientIds} />
-    <div className="form-actions"><button className="button" type="button" onClick={onCancel}>Cancel</button><button className="button primary" disabled={busy}><Plus size={14} />{busy ? "Publishing…" : "Publish assignment"}</button></div>
-  </form>;
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <form
+        className="modal edit-course-modal assignment-modal w-full max-w-[620px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-assignment-modal-title"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onCreate({
+            title: title.trim(),
+            description: description.trim(),
+            due,
+            recipientIds,
+            questionFile,
+            questionUrl: questionUrl.trim(),
+            storeSubmissionInStorage,
+            submissionMode,
+          });
+        }}
+      >
+        <div className="modal-heading">
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+            <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px", flexShrink: 0 }}>
+              <BookOpen size={18} />
+            </span>
+            <div className="min-w-0">
+              <h2 id="add-assignment-modal-title">Publish Assignment</h2>
+              <p>Attach question papers, enable Cloud Storage student uploads, and assign students.</p>
+            </div>
+          </div>
+          <button type="button" className="quiet-icon" onClick={onCancel} disabled={busy} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
+
+        <label className="form-field">
+          <span>Assignment Title *</span>
+          <input required maxLength={150} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Lab report: cell structure" />
+        </label>
+
+        <label className="form-field" style={{ marginTop: "12px" }}>
+          <span>Instructions</span>
+          <textarea rows={4} maxLength={10000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Explain what students need to submit." />
+        </label>
+
+        <label className="form-field" style={{ marginTop: "12px" }}>
+          <span>Due Date &amp; Time (optional)</span>
+          <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
+        </label>
+
+        <label className="form-field" style={{ marginTop: "12px" }}>
+          <span>Question Paper / Attachment (PDF, DOCX, etc. — optional)</span>
+          <input
+            type="file"
+            accept=".pdf,.doc,.docx,.txt,.ppt,.pptx,.xls,.xlsx,.csv,.zip,.png,.jpg,.jpeg,.webp"
+            onChange={(event) => setQuestionFile(event.target.files?.[0] || null)}
+          />
+          {questionFile && (
+            <div className="assignment-modal-file-note">
+              <span>Attached: <strong>{questionFile.name}</strong></span>
+              <button type="button" className="button compact" onClick={() => setQuestionFile(null)}>Clear</button>
+            </div>
+          )}
+        </label>
+
+        <label className="form-field" style={{ marginTop: "12px" }}>
+          <span>External Question / Reference Link (optional)</span>
+          <input
+            type="url"
+            value={questionUrl}
+            onChange={(event) => setQuestionUrl(event.target.value)}
+            placeholder="https://drive.google.com/..."
+          />
+        </label>
+
+        <div className="assignment-modal-storage-box" style={{ marginTop: "14px" }}>
+          <div className="assignment-modal-storage-head">
+            <HardDrive size={15} className="shrink-0" />
+            <div>
+              <strong>Student Upload &amp; Cloud Storage Option</strong>
+              <small>Save student submitted files in our cloud storage and notify admins/trainers when uploaded.</small>
+            </div>
+          </div>
+          <label className="assignment-storage-check">
+            <input
+              type="checkbox"
+              checked={storeSubmissionInStorage}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setStoreSubmissionInStorage(checked);
+                if (!checked) setSubmissionMode("link");
+                else if (submissionMode === "link") setSubmissionMode("both");
+              }}
+            />
+            <span>Store student uploaded assignment files in our Storage</span>
+          </label>
+          <label className="form-field" style={{ marginTop: "8px" }}>
+            <span>Allowed Student Submission Type</span>
+            <select
+              value={submissionMode}
+              onChange={(e) => {
+                const mode = e.target.value;
+                setSubmissionMode(mode);
+                setStoreSubmissionInStorage(mode !== "link");
+              }}
+            >
+              <option value="both">File Upload (Store in Cloud Storage) or URL Link</option>
+              <option value="file">File Upload Only (Required in Cloud Storage)</option>
+              <option value="link">External Link / Text Only (Do Not Store Files)</option>
+            </select>
+          </label>
+        </div>
+
+        <div style={{ marginTop: "14px" }}>
+          <StudentRecipients students={students} selected={recipientIds} onChange={setRecipientIds} />
+        </div>
+
+        <div className="modal-actions assignment-modal-footer">
+          <div />
+          <div className="assignment-modal-footer-right">
+            <button className="button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+            <button className="button primary" type="submit" disabled={busy}>
+              <Plus size={14} /> {busy ? "Publishing…" : "Publish Assignment"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function AdminTestForm({ onCancel, onCreate, busy, students }) {
@@ -194,9 +298,13 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     setError("");
     if (view === "Assignments") {
       const [assignmentResult, submissionResult, studentResult, recipientResult] = await Promise.all([
-        supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false }).then(async (r) => {
+        supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url, store_submission_in_storage, submission_mode").order("created_at", { ascending: false }).then(async (r) => {
           if (r.error) {
-            return supabase.from("assignments").select("id, title, description, due_at, created_at").order("created_at", { ascending: false });
+            const fb = await supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false });
+            if (fb.error) {
+              return supabase.from("assignments").select("id, title, description, due_at, created_at").order("created_at", { ascending: false });
+            }
+            return fb;
           }
           return r;
         }),
@@ -373,7 +481,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         return;
       }
     }
-    const { data: assignment, error: insertError } = await supabase.from("assignments").insert({
+    const insertPayload = {
       title: form.title,
       description: form.description,
       due_at: form.due ? new Date(form.due).toISOString() : null,
@@ -383,7 +491,16 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       question_file_name: questionAttachment?.fileName || null,
       question_file_type: questionAttachment?.fileType || null,
       question_url: form.questionUrl || null,
-    }).select("id").single();
+      store_submission_in_storage: form.storeSubmissionInStorage !== false,
+      submission_mode: form.submissionMode || (form.storeSubmissionInStorage === false ? "link" : "both"),
+    };
+    let { data: assignment, error: insertError } = await supabase.from("assignments").insert(insertPayload).select("id").single();
+    if (insertError && /store_submission_in_storage|submission_mode|column|schema cache/i.test(insertError.message || "")) {
+      const { store_submission_in_storage: _s, submission_mode: _m, ...legacyPayload } = insertPayload;
+      const retry = await supabase.from("assignments").insert(legacyPayload).select("id").single();
+      assignment = retry.data;
+      insertError = retry.error;
+    }
     if (insertError) setError(insertError.message);
     else {
       const { error: targetError } = await supabase.from("assignment_recipients").insert(form.recipientIds.map((studentId) => ({ assignment_id: assignment.id, student_id: studentId })));
@@ -577,6 +694,30 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     return gradeStudentSubmission(assignment, student, sub);
   };
 
+  async function openSubmissionFileDirect(submission) {
+    const filePath = submission?.file_path;
+    const linkUrl = submission?.submission_link || (submission?.submission_type === "Link" ? submission?.answer_text : "");
+    if (!filePath && !linkUrl) return;
+    setError("");
+    try {
+      let targetUrl = await resolveStorageSignedUrl(supabase, filePath, linkUrl, "assignment-files");
+      if (!targetUrl && filePath && !filePath.startsWith("data:") && !/^https?:\/\//i.test(filePath)) {
+        const { blob, errorMessage } = await downloadStorageBlob(supabase, filePath, "assignment-files");
+        if (blob) {
+          targetUrl = URL.createObjectURL(blob);
+        } else if (errorMessage) {
+          throw new Error(errorMessage);
+        }
+      }
+      if (!targetUrl) {
+        throw new Error("Could not open this uploaded file.");
+      }
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err?.message || "Could not open student submission file.");
+    }
+  }
+
   async function downloadSubmission(path) {
     if (!path) return;
     setError("");
@@ -599,12 +740,8 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     setBusy(true);
     setError("");
     try {
-      let cleanPath = submission.file_path;
-      if (cleanPath.startsWith("assignment-files:")) {
-        cleanPath = cleanPath.replace("assignment-files:", "");
-      }
       try {
-        await supabase.storage.from("assignment-files").remove([cleanPath]);
+        await deleteStorageAttachment(supabase, submission.file_path, "assignment-files");
       } catch (storageErr) {
         console.warn("Storage delete warning:", storageErr);
       }
@@ -667,7 +804,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       if (form.questionFile) {
         questionAttachment = await uploadDocumentAttachment(supabase, form.questionFile, "assignment_questions");
       }
-      const { error: updateError } = await supabase.from("assignments").update({
+      const updatePayload = {
         title: form.title.trim(),
         description: form.description.trim(),
         due_at: form.due ? new Date(form.due).toISOString() : null,
@@ -675,7 +812,15 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         question_file_name: questionAttachment?.fileName || null,
         question_file_type: questionAttachment?.fileType || null,
         question_url: form.questionUrl?.trim() || null,
-      }).eq("id", assignmentId);
+        store_submission_in_storage: form.storeSubmissionInStorage !== false,
+        submission_mode: form.submissionMode || (form.storeSubmissionInStorage === false ? "link" : "both"),
+      };
+      let { error: updateError } = await supabase.from("assignments").update(updatePayload).eq("id", assignmentId);
+      if (updateError && /store_submission_in_storage|submission_mode|column|schema cache/i.test(updateError.message || "")) {
+        const { store_submission_in_storage: _s, submission_mode: _m, ...legacyPayload } = updatePayload;
+        const retry = await supabase.from("assignments").update(legacyPayload).eq("id", assignmentId);
+        updateError = retry.error;
+      }
       if (updateError) throw updateError;
 
       if (form.recipientIds) {
@@ -812,30 +957,64 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         const fullRoster = [...assignedStudents, ...extraStudents];
 
         return <article className="card admin-assignment-card" key={assignment.id}>
-          <div className="panel-heading"><div className="admin-assignment-title"><span className="portal-item-icon assignment"><BookOpen size={16} /></span><span><h2>{assignment.title}</h2><p>{assignment.description || "No additional instructions."}</p><small><CalendarClock size={12} />Due {prettyDate(assignment.due_at)} · {rows.length} submitted · {fullRoster.length} assigned</small></span></div><div className="heading-actions"><button className="button compact" type="button" onClick={() => setEditingAssignment(assignment)}><Pencil size={13} /> Edit</button><button className="button" type="button" disabled={busy} onClick={() => sendReminder(assignment, assignmentRecipients[assignment.id], "Assignment")}><Mail size={14} />Remind</button><button className="quiet-icon danger-icon" type="button" onClick={() => deleteAssignment(assignment)} aria-label={`Delete ${assignment.title}`}><Trash2 size={15} /></button></div></div>
+          <div className="panel-heading">
+            <div className="admin-assignment-title">
+              <span className="portal-item-icon assignment"><BookOpen size={16} /></span>
+              <span className="min-w-0">
+                <h2>{assignment.title}</h2>
+                <p>{assignment.description || "No additional instructions."}</p>
+                <small className="admin-assignment-meta">
+                  <CalendarClock size={12} />
+                  <span>
+                    Due {prettyDate(assignment.due_at)} · {rows.length} submitted · {fullRoster.length} assigned
+                  </span>
+                  <span className={`badge ${assignment.store_submission_in_storage === false || assignment.submission_mode === "link" ? "amber" : "blue"}`} style={{ fontSize: "10.5px" }}>
+                    <HardDrive size={10} />{" "}
+                    {assignment.submission_mode === "file"
+                      ? "File Upload Only (Cloud Storage)"
+                      : assignment.store_submission_in_storage === false || assignment.submission_mode === "link"
+                      ? "Link / Text Only"
+                      : "Cloud Storage Uploads On"}
+                  </span>
+                </small>
+              </span>
+            </div>
+            <div className="heading-actions admin-assignment-card-actions">
+              <button
+                className="button compact"
+                type="button"
+                onClick={() => setEditingAssignment(assignment)}
+              >
+                <Pencil size={14} /> <span>Edit</span>
+              </button>
+              <button
+                className="button compact"
+                type="button"
+                disabled={busy}
+                onClick={() => sendReminder(assignment, assignmentRecipients[assignment.id], "Assignment")}
+              >
+                <Mail size={14} /> <span>Remind</span>
+              </button>
+              <button
+                className="button compact danger"
+                type="button"
+                onClick={() => deleteAssignment(assignment)}
+                aria-label={`Delete ${assignment.title}`}
+              >
+                <Trash2 size={14} /> <span>Delete</span>
+              </button>
+            </div>
+          </div>
           {(assignment.question_file_path || assignment.question_url) && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "10px",
-                padding: "10px 12px",
-                marginBottom: "12px",
-                borderRadius: "8px",
-                background: "rgba(99, 102, 241, 0.06)",
-                border: "1px solid rgba(99, 102, 241, 0.2)",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" }}>
-                <Paperclip size={15} />
-                <span>
+            <div className="admin-question-paper-box">
+              <div className="admin-question-paper-info">
+                <Paperclip size={15} className="shrink-0" />
+                <span className="min-w-0 break-words">
                   <strong>Question Paper:</strong>{" "}
                   {assignment.question_file_name || "External Question Link"}
                 </span>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              <div className="admin-question-paper-actions">
                 {assignment.question_file_path && (
                   <>
                     <button
@@ -843,14 +1022,14 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
                       className="button compact"
                       onClick={() => handleOpenQuestionPreview(assignment)}
                     >
-                      <Eye size={13} /> Preview
+                      <Eye size={14} /> <span>Preview</span>
                     </button>
                     <button
                       type="button"
                       className="button compact"
                       onClick={() => handleDownloadQuestionFile(assignment)}
                     >
-                      <Download size={13} /> Download
+                      <Download size={14} /> <span>Download</span>
                     </button>
                   </>
                 )}
@@ -861,7 +1040,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    <ExternalLink size={13} /> Open Link
+                    <ExternalLink size={14} /> <span>Open Link</span>
                   </a>
                 )}
               </div>
@@ -876,83 +1055,120 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
             const attachedFileName = submission?.file_path ? getSubmissionFileName(submission.file_path, "Submitted File") : "";
 
             return <div className="admin-submission" key={student.id}>
-              <div className="admin-student"><span className="student-avatar">{(student?.full_name || student?.email || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span><strong>{student?.full_name || "Student"}</strong><small>{student?.email || "Student account"}</small></span></div>
-              {submission ? (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <span className="submission-time" style={{ color: "#166534", fontWeight: 600 }}>Submitted {submission.submitted_at ? prettyDate(submission.submitted_at, "Recently") : "Recently"}</span>
-                  <span className="badge blue" style={{ fontSize: "10.5px" }}>{submission.submission_type || (submission.file_path ? "File" : "Text")}</span>
-                  {submission.graded_at && (
-                    <span className="badge green" style={{ fontSize: "10.5px", fontWeight: 700 }}>
-                      Graded: {submission.grade} / {maxMarks}
-                    </span>
-                  )}
+              <div className="admin-submission-head">
+                <div className="admin-student">
+                  <span className="student-avatar">{(student?.full_name || student?.email || "ST").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+                  <span className="min-w-0">
+                    <strong className="block truncate">{student?.full_name || "Student"}</strong>
+                    <small className="block truncate">{student?.email || "Student account"}</small>
+                  </span>
                 </div>
-              ) : (
-                <span className="badge amber" style={{ fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                  <Clock3 size={11} /> Pending submission / In-Class
-                </span>
-              )}
+                {submission ? (
+                  <div className="admin-submission-status-row">
+                    <span className="submission-time is-submitted">
+                      Submitted {submission.submitted_at ? prettyDate(submission.submitted_at, "Recently") : "Recently"}
+                    </span>
+                    <span className="badge blue">{submission.submission_type || (submission.file_path ? "File" : "Text")}</span>
+                    {submission.graded_at && (
+                      <span className="badge green">
+                        Graded: {submission.grade} / {maxMarks}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="badge amber admin-submission-pending-badge">
+                    <Clock3 size={11} /> Pending submission / In-Class
+                  </span>
+                )}
+              </div>
               {submission?.answer_text && submission.submission_type !== "Link" && submission.answer_text !== "(File attachment)" && (
                 <p className="submission-answer">{submission.answer_text}</p>
               )}
               {(submission?.file_path || submissionLink) && (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: "6px 0", flexWrap: "wrap" }}>
-                  <button
-                    className="button primary compact"
-                    type="button"
-                    onClick={() => setEvaluatingSubmission({ assignment, student, submission })}
-                    title="Preview submitted document and evaluate"
-                  >
-                    <Eye size={13} /> View &amp; Evaluate
-                  </button>
+                <>
                   {submission?.file_path && (
+                    <div className="assignment-modal-attachment-pill" style={{ marginBottom: "4px" }}>
+                      <span className="assignment-modal-attachment-name">
+                        <Paperclip size={13} className="shrink-0" />
+                        <span>Uploaded File: <strong>{attachedFileName}</strong></span>
+                      </span>
+                    </div>
+                  )}
+                  <div className="admin-submission-file-actions">
+                    {submission?.file_path && (
+                      <button
+                        className="button compact"
+                        type="button"
+                        onClick={() => openSubmissionFileDirect(submission)}
+                        title={`Open ${attachedFileName}`}
+                      >
+                        <ExternalLink size={14} /> <span>Open</span>
+                      </button>
+                    )}
                     <button
-                      className="button compact"
+                      className="button primary compact"
                       type="button"
-                      onClick={() => downloadSubmission(submission.file_path)}
-                      title={`Download ${attachedFileName}`}
+                      onClick={() => setEvaluatingSubmission({ assignment, student, submission })}
+                      title="Preview submitted document and evaluate"
                     >
-                      <Download size={13} /> Download ({attachedFileName.slice(0, 26)}{attachedFileName.length > 26 ? "…" : ""})
+                      <Eye size={14} /> <span>View &amp; Evaluate</span>
                     </button>
-                  )}
-                  {submissionLink && (
-                    <a
-                      className="button compact"
-                      href={submissionLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ textDecoration: "none" }}
-                    >
-                      <ExternalLink size={13} /> Open Link
-                    </a>
-                  )}
-                  {submission?.file_path && (
+                    {submission?.file_path && (
+                      <button
+                        className="button compact"
+                        type="button"
+                        onClick={() => downloadSubmission(submission.file_path)}
+                        title={`Download ${attachedFileName}`}
+                      >
+                        <Download size={14} /> <span>Download</span>
+                      </button>
+                    )}
+                    {submissionLink && (
+                      <a
+                        className="button compact"
+                        href={submissionLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink size={14} /> <span>Open Link</span>
+                      </a>
+                    )}
+                    {submission?.file_path && (
+                      <button
+                        className="button compact danger"
+                        type="button"
+                        onClick={() => deleteStudentSubmissionFile(submission)}
+                        title="Manually delete student uploaded file from storage"
+                      >
+                        <Trash2 size={14} /> <span>Delete File</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+              <div className="grading-controls admin-grading-grid">
+                <label className="form-field"><span>Grade / {maxMarks}</span><input type="number" min="0" max={maxMarks} step="0.5" value={draft.grade} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, grade: event.target.value } }))} placeholder="Marks" /></label>
+                <label className="form-field"><span>Feedback</span><input maxLength="2000" value={draft.feedback} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, feedback: event.target.value } }))} placeholder="Optional feedback for the student" /></label>
+                <div className="admin-grading-btns">
+                  <button
+                    className="button primary admin-grade-save-btn"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => gradeStudentSubmission(assignment, student, submission)}
+                  >
+                    <CheckCircle2 size={14} /> <span>{submission?.graded_at ? "Update grade" : "Save grade"}</span>
+                  </button>
+                  {!submission?.file_path && !submissionLink && (
                     <button
-                      className="button compact"
+                      className="button admin-grade-eval-btn"
                       type="button"
-                      style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b", height: "28px", fontSize: "11px", padding: "0 8px" }}
-                      onClick={() => deleteStudentSubmissionFile(submission)}
-                      title="Manually delete student uploaded file from storage"
+                      onClick={() => setEvaluatingSubmission({ assignment, student, submission: submission || null })}
+                      title="Open full evaluation modal"
                     >
-                      <Trash2 size={11} /> Delete file manually
+                      <Eye size={14} /> <span>Evaluate</span>
                     </button>
                   )}
                 </div>
-              )}
-              <div className="grading-controls grid grid-cols-1 md:grid-cols-[120px_minmax(0,1fr)_auto_auto] gap-2.5 items-end">
-                <label className="form-field"><span>Grade / {maxMarks}</span><input type="number" min="0" max={maxMarks} step="0.5" value={draft.grade} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, grade: event.target.value } }))} placeholder="Marks" /></label>
-                <label className="form-field"><span>Feedback</span><input maxLength="2000" value={draft.feedback} onChange={(event) => setGradeDrafts((current) => ({ ...current, [draftKey]: { ...draft, feedback: event.target.value } }))} placeholder="Optional feedback for the student" /></label>
-                <button className="button primary" disabled={busy} onClick={() => gradeStudentSubmission(assignment, student, submission)}><CheckCircle2 size={14} />{submission?.graded_at ? "Update grade" : "Save grade"}</button>
-                {!submission?.file_path && !submissionLink && (
-                  <button
-                    className="button"
-                    type="button"
-                    onClick={() => setEvaluatingSubmission({ assignment, student, submission: submission || null })}
-                    title="Open full evaluation modal"
-                  >
-                    <Eye size={14} /> Evaluate
-                  </button>
-                )}
               </div>
             </div>;
           })}</div> : <div className="admin-no-submissions"><Users size={15} />No students assigned to this coursework.</div>}

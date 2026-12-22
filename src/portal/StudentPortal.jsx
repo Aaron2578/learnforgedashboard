@@ -13,7 +13,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import ToastPopup from "../components/ToastPopup.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import { useColorMode } from "../lib/colorMode.js";
-import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation } from "../lib/driveUtils.js";
+import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation, generateSafeUuid } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, getBatchScheduleLabel, getStudentBatchType } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
 import { formatStudentCode } from "../lib/exportUtils.js";
@@ -428,7 +428,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       selfProfileResult,
       trainerSessionsResult,
     ] = await Promise.all([
-      supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
+      supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, store_submission_in_storage, submission_mode, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }).then(async (r) => {
+        if (r.error) {
+          return supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false });
+        }
+        return r;
+      }),
       supabase.from("assignment_submissions").select("id, assignment_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").eq("student_id", studentId),
       supabase.from("assessments").select("id, title, description, course_id, due_at, external_url, file_path, show_marks, duration_minutes, require_camera, allow_camera_off, track_tab_switches, max_tab_switches, passing_percentage, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
       supabase.from("assessment_attempts").select("id, assessment_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").eq("student_id", studentId),
@@ -1309,8 +1314,17 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   async function submitAssignment(event, assignment) {
     event.preventDefault();
+    const previous = submissionByAssignment.get(assignment.id);
+    if (previous?.file_path) {
+      setSubmissionDraft(null);
+      setError("This assignment is already submitted and closed. Contact your instructor or admin if it needs to be reset.");
+      return;
+    }
     const formData = new FormData(event.currentTarget);
-    const subMode = formData.get("submission_type") || submissionModeByAssignment[assignment.id] || "file";
+    const allowFileStorage = assignment.store_submission_in_storage !== false && assignment.submission_mode !== "link";
+    let subMode = String(formData.get("submission_type") || submissionModeByAssignment[assignment.id] || "file");
+    if (!allowFileStorage) subMode = "link";
+    else if (assignment.submission_mode === "file") subMode = "file";
     const answerText = String(formData.get("answer_text") ?? "").trim();
     const linkUrl = String(formData.get("submission_link") ?? "").trim();
     const formFile = formData.get("attachment");
@@ -1322,8 +1336,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         ? formFile
         : null;
 
-    if (subMode === "link" && !linkUrl) {
-      setError("Please provide a valid URL link (e.g. Google Drive, GitHub repo, or external URL).");
+    if (subMode === "link" && !linkUrl && (!allowFileStorage && !answerText)) {
+      setError("Please provide a valid URL link (e.g. Google Drive, GitHub repo, or external URL) or written notes.");
+      return;
+    }
+    if (assignment.submission_mode === "file" && !actualFile && !submissionByAssignment.get(assignment.id)?.file_path) {
+      setError("Please upload your assignment file so it can be saved in cloud storage.");
       return;
     }
     if (subMode === "file" && !actualFile && !submissionByAssignment.get(assignment.id)?.file_path && !answerText) {
@@ -1338,14 +1356,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setBusy(true);
     setError("");
     setNotice("");
-    const previous = submissionByAssignment.get(assignment.id);
     const submissionStudentId = (isAdminPreview && activeStudent?.id) ? activeStudent.id : (user?.id || effectiveUser?.id);
     let uploadedPath = null;
     try {
       if (actualFile && subMode === "file") {
         const safeName = actualFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const folderId = submissionStudentId || user?.id || effectiveUser?.id;
-        const objectPath = `${folderId}/${assignment.id}/${crypto.randomUUID()}-${safeName}`;
+        const objectPath = `${folderId}/${assignment.id}/${generateSafeUuid()}-${safeName}`;
         const contentType = actualFile.type || "application/octet-stream";
 
         const { error: uploadError } = await supabase.storage
@@ -1353,16 +1370,18 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           .upload(objectPath, actualFile, { contentType, upsert: true });
 
         if (!uploadError) {
+          // Store relative `<student_id>/<assignment_id>/...` path without bucket prefix so
+          // Postgres check constraint `split_part(file_path, '/', 1) = student_id::text` passes.
           uploadedPath = objectPath;
         } else {
           console.warn("assignment-files upload warning, trying course-materials fallback:", uploadError.message);
-          const fallbackPath = `submissions/${objectPath}`;
+          const fallbackPath = `${folderId}/${assignment.id}/submissions/${generateSafeUuid()}-${safeName}`;
           const { error: cmErr } = await supabase.storage
             .from("course-materials")
             .upload(fallbackPath, actualFile, { contentType, upsert: true });
 
           if (!cmErr) {
-            uploadedPath = `course-materials:${fallbackPath}`;
+            uploadedPath = fallbackPath;
           } else if (actualFile.size <= 4 * 1024 * 1024) {
             uploadedPath = await new Promise((resolve) => {
               const reader = new FileReader();
@@ -1375,13 +1394,17 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         }
       }
 
+      const existingCleanFilePath = previous?.file_path
+        ? previous.file_path.replace(/^assignment-files:/, "")
+        : null;
+
       const submissionPayload = {
         assignment_id: assignment.id,
         student_id: submissionStudentId,
         answer_text: answerText || (subMode === "link" ? linkUrl : "") || (uploadedPath ? "(File attachment)" : "Submitted coursework"),
         submission_type: subMode === "link" ? "Link" : "File",
         submission_link: subMode === "link" ? linkUrl : (previous?.submission_link || null),
-        file_path: uploadedPath || (subMode === "file" ? previous?.file_path : null),
+        file_path: uploadedPath || (subMode === "file" ? existingCleanFilePath : null),
         status: "Completed",
         submitted_at: new Date().toISOString(),
       };
@@ -1424,11 +1447,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         return next;
       });
       if (event?.currentTarget?.reset) event.currentTarget.reset();
-      setNotice("Work submitted successfully! Assignment status automatically changed to Completed.");
+      setNotice(
+        uploadedPath
+          ? "Assignment submitted! Your file is saved in Cloud Storage and this assignment is now closed."
+          : "Assignment submitted successfully! Status automatically changed to Completed."
+      );
       // Optimistic instant state update to prevent any render lag or blank screen
       setSubmissions((prev) => {
         const filtered = prev.filter((s) => !(s.assignment_id === assignment.id && s.student_id === submissionStudentId));
-        return [{ id: previous?.id || crypto.randomUUID(), ...submissionPayload }, ...filtered];
+        return [{ id: previous?.id || generateSafeUuid(), ...submissionPayload }, ...filtered];
       });
       await loadPortal(false);
     } catch (requestError) {
@@ -1456,34 +1483,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   async function removeSubmissionFile(assignment, submission) {
     if (!submission?.file_path) return;
-    if (!window.confirm("Are you sure you want to remove your uploaded file?")) return;
-    setBusy(true);
-    try {
-      let cleanPath = submission.file_path;
-      if (cleanPath.startsWith("assignment-files:")) cleanPath = cleanPath.replace("assignment-files:", "");
-      await supabase.storage.from("assignment-files").remove([cleanPath]).catch(() => {});
-
-      const hasOtherContent = Boolean(submission.submission_link || (submission.answer_text && submission.answer_text.trim() && submission.answer_text !== "(File attachment)"));
-      if (!hasOtherContent && !submission.graded_at) {
-        // Completely remove submission row if there is no other response content, resetting assignment back to Pending
-        await supabase.from("assignment_submissions").delete().eq("id", submission.id);
-        setSubmissions((prev) => prev.filter((s) => s.id !== submission.id));
-        setNotice("Uploaded file and submission removed. You can submit again anytime.");
-      } else {
-        const updatePayload = {
-          file_path: null,
-          answer_text: hasOtherContent ? submission.answer_text : "(File removed)",
-        };
-        await supabase.from("assignment_submissions").update(updatePayload).eq("id", submission.id);
-        setSubmissions((prev) => prev.map((s) => (s.id === submission.id ? { ...s, ...updatePayload } : s)));
-        setNotice("Uploaded file removed.");
-      }
-      await loadPortal(false);
-    } catch (err) {
-      setError("Failed to remove file: " + err.message);
-    } finally {
-      setBusy(false);
-    }
+    setError("This assignment is closed after file submission. Only an administrator or trainer can remove uploaded files.");
+    return;
   }
 
   async function handleOpenCompletedReview(test) {
@@ -1628,12 +1629,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         {filteredAssignments.map((assignment) => {
           const submission = submissionByAssignment.get(assignment.id);
           const closed = isPast(assignment.due_at);
-          const editing = submissionDraft === assignment.id;
+          const isFileSubmittedClosed = Boolean(submission?.file_path);
+          const editing = submissionDraft === assignment.id && !isFileSubmittedClosed;
           const isCompleted = !!submission || submission?.status === "Completed";
-          const currentMode = submissionModeByAssignment[assignment.id] || (submission?.submission_type === "Link" || submission?.submission_link ? "link" : "file");
+          const allowFileStorage = assignment.store_submission_in_storage !== false && assignment.submission_mode !== "link";
+          const requiredMode = assignment.submission_mode === "file" ? "file" : !allowFileStorage ? "link" : null;
+          const currentMode = requiredMode || submissionModeByAssignment[assignment.id] || (submission?.submission_type === "Link" || submission?.submission_link ? "link" : "file");
 
           return (
-            <article className="card portal-item" key={assignment.id}>
+            <article className="card portal-item student-assignment-card" key={assignment.id}>
               <div className="portal-item-heading">
                 <span className="portal-item-icon assignment"><BookOpen size={17} /></span>
                 <span className="portal-item-title">
@@ -1641,11 +1645,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   <small><CalendarClock size={12} />Due {dateLabel(assignment.due_at)}</small>
                 </span>
                 <span
-                  className={`badge ${isCompleted ? "green" : closed ? "rose" : "amber"}`}
-                  style={{ fontWeight: 700, fontSize: "11px", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                  className={`badge student-assignment-status-badge ${isCompleted ? "green" : closed ? "rose" : "amber"}`}
                 >
-                  {isCompleted ? <CheckCircle2 size={12} /> : closed ? <Clock3 size={12} /> : <Clock3 size={12} />}
-                  {isCompleted ? "Completed" : closed ? "Past Due" : "Pending"}
+                  {isFileSubmittedClosed ? <Lock size={12} /> : isCompleted ? <CheckCircle2 size={12} /> : <Clock3 size={12} />}
+                  {isFileSubmittedClosed ? "Submitted · Closed" : isCompleted ? "Completed" : closed ? "Past Due" : "Pending"}
                 </span>
               </div>
 
@@ -1653,33 +1656,19 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
               {/* Instructor Question Paper / Reference File */}
               {(assignment.question_file_path || assignment.question_url) && (
-                <div
-                  className="student-question-box"
-                  style={{
-                    marginTop: "12px",
-                    padding: "12px 14px",
-                    background: "#eef2ff",
-                    border: "1px solid #c7d2fe",
-                    borderRadius: "8px",
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "10px",
-                  }}
-                >
-                  <div className="student-question-meta" style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 200px" }}>
-                    <Paperclip size={15} style={{ color: "#4f46e5", flexShrink: 0 }} />
-                    <div style={{ minWidth: 0 }}>
-                      <strong style={{ display: "block", fontSize: "13px", color: "#312e81", overflowWrap: "anywhere" }}>
+                <div className="student-question-box">
+                  <div className="student-question-meta">
+                    <Paperclip size={15} className="student-question-icon" />
+                    <div className="min-w-0">
+                      <strong className="student-question-title">
                         {assignment.question_file_name || "Assignment Question Document"}
                       </strong>
-                      <small style={{ color: "#4338ca", fontSize: "11.5px" }}>
+                      <small className="student-question-sub">
                         Provided by instructor for your assignment questions
                       </small>
                     </div>
                   </div>
-                  <div className="student-question-actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <div className="student-question-actions">
                     <button
                       type="button"
                       className="button primary compact"
@@ -1712,7 +1701,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           ).catch((err) => setError(err.message))
                         }
                       >
-                        <Download size={13} /> Download File
+                        <Download size={13} /> Download
                       </button>
                     )}
                     {assignment.question_url && (
@@ -1767,21 +1756,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           type="button"
                           onClick={() => openSubmissionFile(submission.file_path)}
                         >
-                          <Download size={13} /> Download Submitted Document
+                          <Download size={13} /> Download
                         </button>
-                        {!submission.graded_at && (
-                          <button
-                            className="button compact assignment-remove-btn"
-                            type="button"
-                            onClick={() => removeSubmissionFile(assignment, submission)}
-                            title="Delete uploaded file"
-                          >
-                            <Trash2 size={13} /> Remove File
-                          </button>
-                        )}
                       </div>
                     )}
                   </div>
+
+                  {isFileSubmittedClosed && (
+                    <div className="assignment-closed-banner">
+                      <Lock size={13} className="shrink-0" />
+                      <span>
+                        Assignment closed — your submitted file has been stored securely in Cloud Storage.
+                      </span>
+                    </div>
+                  )}
 
                   {submission.answer_text && submission.submission_type === "File" && (
                     <p className="assignment-completion-note">
@@ -1797,7 +1785,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 </div>
               )}
 
-              {!closed && !submission?.graded_at && (
+              {!closed && !submission?.graded_at && !isFileSubmittedClosed && (
                 <div className="student-submission-cta" style={{ marginTop: "12px" }}>
                   <button
                     className="button"
@@ -1810,44 +1798,35 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 </div>
               )}
 
-              {/* Submission Form with File Upload OR URL Link */}
+              {/* Submission Form with File Upload (Cloud Storage) OR URL Link */}
               {editing && (
                 <form
                   className="portal-form student-submission-form"
                   onSubmit={(event) => submitAssignment(event, assignment)}
-                  style={{ marginTop: "14px", padding: "16px", background: "#f8fafc", borderRadius: "10px", border: "1px solid var(--line)" }}
                 >
                   <div style={{ marginBottom: "12px" }}>
-                    <span style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--ink)", display: "block", marginBottom: "6px" }}>
-                      Submission Method (Choose one):
+                    <span className="student-submission-method-label">
+                      Submission Method {assignment.submission_mode === "file" ? "(Cloud Storage File Upload Required)" : !allowFileStorage ? "(URL Link / Text Response)" : "(Choose one)"}:
                     </span>
-                    <div className="student-submission-methods" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                      <button
-                        type="button"
-                        className="button compact"
-                        style={{
-                          background: currentMode === "file" ? "#4f46e5" : "#fff",
-                          color: currentMode === "file" ? "#fff" : "var(--ink)",
-                          borderColor: currentMode === "file" ? "#4f46e5" : "var(--line)",
-                          fontWeight: 700,
-                        }}
-                        onClick={() => setSubmissionModeByAssignment((prev) => ({ ...prev, [assignment.id]: "file" }))}
-                      >
-                        <Upload size={13} /> File Upload (PDF, DOCX, ZIP)
-                      </button>
-                      <button
-                        type="button"
-                        className="button compact"
-                        style={{
-                          background: currentMode === "link" ? "#4f46e5" : "#fff",
-                          color: currentMode === "link" ? "#fff" : "var(--ink)",
-                          borderColor: currentMode === "link" ? "#4f46e5" : "var(--line)",
-                          fontWeight: 700,
-                        }}
-                        onClick={() => setSubmissionModeByAssignment((prev) => ({ ...prev, [assignment.id]: "link" }))}
-                      >
-                        <ExternalLink size={13} /> Direct URL Link (Google Drive / GitHub)
-                      </button>
+                    <div className="student-submission-methods">
+                      {allowFileStorage && (
+                        <button
+                          type="button"
+                          className={`button compact ${currentMode === "file" ? "primary" : ""}`}
+                          onClick={() => setSubmissionModeByAssignment((prev) => ({ ...prev, [assignment.id]: "file" }))}
+                        >
+                          <Upload size={13} /> File Upload (Stored in Cloud Storage)
+                        </button>
+                      )}
+                      {assignment.submission_mode !== "file" && (
+                        <button
+                          type="button"
+                          className={`button compact ${currentMode === "link" ? "primary" : ""}`}
+                          onClick={() => setSubmissionModeByAssignment((prev) => ({ ...prev, [assignment.id]: "link" }))}
+                        >
+                          <ExternalLink size={13} /> Direct URL Link (Google Drive / GitHub)
+                        </button>
+                      )}
                     </div>
                     <input type="hidden" name="submission_type" value={currentMode} />
                   </div>
@@ -1927,7 +1906,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     />
                   </label>
 
-                  <div className="form-actions" style={{ marginTop: "14px" }}>
+                  <div className="form-actions student-submission-form-actions" style={{ marginTop: "14px" }}>
                     <button className="button" type="button" onClick={() => setSubmissionDraft(null)}>Cancel</button>
                     <button className="button primary" disabled={busy}>
                       <CheckCircle2 size={14} /> {busy ? "Submitting…" : "Submit & Mark Completed"}
@@ -2292,7 +2271,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         </small>
                       </p>
 
-                      <div className="material-actions student-material-actions two-buttons" style={{ marginTop: "12px" }}>
+                      <div className="material-actions student-material-actions two-buttons mt-auto">
                         <button
                           className="button primary material-preview-btn"
                           type="button"
@@ -2303,9 +2282,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                         </button>
                         {!sub.graded_at && (
                           <button
-                            className="button compact"
+                            className="button compact danger material-student-action-btn"
                             type="button"
-                            style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
                             onClick={() => removeSubmissionFile(assignment, sub)}
                             title="Remove file"
                           >
@@ -2355,54 +2333,56 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
             return (
               <article className={`card material-card ${isDrive ? "material-card-drive" : "material-card-pdf"}`} key={item.id}>
-                <div className="material-card-header">
-                  <span className={`material-icon ${isDrive ? "drive" : "pdf"}`}>
-                    {isDrive ? <Link2 size={18} /> : <FileText size={18} />}
-                  </span>
-                  <div className="material-card-badges">
-                    <span className="badge gray">{item.category}</span>
-                    {course ? (
-                      <span className="badge blue">{course.code}</span>
-                    ) : (
-                      <span className="badge green">Campus-wide</span>
+                <div className="material-card-top-body min-w-0">
+                  <div className="material-card-header">
+                    <span className={`material-icon ${isDrive ? "drive" : "pdf"}`}>
+                      {isDrive ? <Link2 size={18} /> : <FileText size={18} />}
+                    </span>
+                    <div className="material-card-badges">
+                      <span className="badge gray">{item.category}</span>
+                      {course ? (
+                        <span className="badge blue">{course.code}</span>
+                      ) : (
+                        <span className="badge green">Campus-wide</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <h3 className="material-title">{item.title}</h3>
+                  {item.description && <p className="material-desc">{item.description}</p>}
+
+                  <div className="material-meta">
+                    <span
+                      className="badge green"
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "3px",
+                      }}
+                    >
+                      <Check size={11} strokeWidth={3} /> Status: Assigned
+                    </span>
+                    {!isUploadedFile && (
+                      <span className="badge-view-only" title="Protected view">
+                        <Eye size={12} /> View-only in dashboard
+                      </span>
+                    )}
+                    {item.file_size > 0 && <span>{(item.file_size / (1024 * 1024)).toFixed(1)} MB</span>}
+                    {isApproved && (
+                      <span className="badge green"><Unlock size={11} /> Download Unlocked</span>
+                    )}
+                    {isPending && (
+                      <span className="badge amber"><Clock3 size={11} /> Download Pending Approval</span>
+                    )}
+                    {isRevoked && (
+                      <span className="badge rose"><Lock size={11} /> Download Revoked</span>
                     )}
                   </div>
                 </div>
 
-                <h3 className="material-title">{item.title}</h3>
-                {item.description && <p className="material-desc">{item.description}</p>}
-
-                <div className="material-meta">
-                  <span
-                    className="badge green"
-                    style={{
-                      fontSize: "11px",
-                      fontWeight: 700,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "3px",
-                    }}
-                  >
-                    <Check size={11} strokeWidth={3} /> Status: Assigned
-                  </span>
-                  {!isUploadedFile && (
-                    <span className="badge-view-only" title="Protected view">
-                      <Eye size={12} /> View-only in dashboard
-                    </span>
-                  )}
-                  {item.file_size > 0 && <span>{(item.file_size / (1024 * 1024)).toFixed(1)} MB</span>}
-                  {isApproved && (
-                    <span className="badge green"><Unlock size={11} /> Download Unlocked</span>
-                  )}
-                  {isPending && (
-                    <span className="badge amber"><Clock3 size={11} /> Download Pending Approval</span>
-                  )}
-                  {isRevoked && (
-                    <span className="badge rose"><Lock size={11} /> Download Revoked</span>
-                  )}
-                </div>
-
-                <div className="material-actions student-material-actions two-buttons">
+                <div className="material-actions student-material-actions two-buttons mt-auto">
                   <button
                     className="button primary material-preview-btn"
                     type="button"
@@ -2500,65 +2480,61 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       const isCompleted = Boolean(enrollmentRow?.is_completed);
       return (
         <article
-          className="card interactive-course-card student-course-card"
+          className={`card interactive-course-card student-course-card ${isCompleted ? "is-completed" : ""}`}
           key={course.id}
-          style={isCompleted ? { borderColor: "#86efac", background: "#f0fdf4" } : undefined}
         >
-          <div className="course-card-top">
-            <div className="course-badges-group">
-              <span className="course-code-badge">{course.code}</span>
-              {course.department && <span className="course-dept-badge">{course.department}</span>}
+          <div className="course-card-main">
+            <div className="course-card-top">
+              <div className="course-badges-group">
+                <span className="course-code-badge">{course.code}</span>
+                {course.department && <span className="course-dept-badge">{course.department}</span>}
+              </div>
+              <span
+                className={`portal-status student-course-status-pill ${isCompleted ? "submitted is-completed" : "pending is-enrolled"}`}
+              >
+                {isCompleted ? <><CheckCircle2 size={11} /> Completed</> : "Enrolled"}
+              </span>
             </div>
-            <span
-              className={`portal-status ${isCompleted ? "submitted" : "pending"}`}
-              style={{
-                fontSize: "11px",
-                padding: "3px 8px",
-                background: isCompleted ? "#dcfce7" : "#eef2ff",
-                color: isCompleted ? "#166534" : "#3730a3",
-                border: isCompleted ? "1px solid #86efac" : "1px solid #c7d2fe",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-              }}
-            >
-              {isCompleted ? <><CheckCircle2 size={11} /> Completed</> : "Enrolled"}
-            </span>
+
+            <div className="course-card-body">
+              <h3 className="course-card-title">{course.name}</h3>
+              {course.description ? (
+                <p className="course-card-description">{course.description}</p>
+              ) : (
+                <p className="course-card-description placeholder">No syllabus outline provided yet.</p>
+              )}
+            </div>
+
+            <div className="course-meta-chips">
+              {isCompleted && enrollmentRow?.completed_at && (
+                <span className="course-meta-chip course-completed-meta-chip">
+                  <CheckCircle2 size={13} /> <span>Completed {dateLabel(enrollmentRow.completed_at, "")}</span>
+                </span>
+              )}
+              {course.instructor && (
+                <span className="course-meta-chip" title="Instructor / Faculty">
+                  <GraduationCap size={13} /> <span>{course.instructor}</span>
+                </span>
+              )}
+              {course.schedule && (
+                <span className="course-meta-chip" title="Class Schedule">
+                  <Clock3 size={13} /> <span>{course.schedule}</span>
+                </span>
+              )}
+              {course.room && (
+                <span className="course-meta-chip" title="Classroom / Lab">
+                  <MapPin size={13} /> <span>{course.room}</span>
+                </span>
+              )}
+              {!course.instructor && !course.schedule && !course.room && (
+                <span className="course-meta-chip muted">
+                  <GraduationCap size={13} /> <span>Faculty &amp; schedule TBA</span>
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="course-card-body">
-            <h3 className="course-card-title">{course.name}</h3>
-            {course.description ? (
-              <p className="course-card-description">{course.description}</p>
-            ) : (
-              <p className="course-card-description placeholder">No syllabus outline provided yet.</p>
-            )}
-          </div>
-
-          <div className="course-meta-chips">
-            {isCompleted && enrollmentRow?.completed_at && (
-              <span className="course-meta-chip" style={{ background: "#dcfce7", color: "#166534", borderColor: "#86efac" }}>
-                <CheckCircle2 size={13} /> Completed {dateLabel(enrollmentRow.completed_at, "")}
-              </span>
-            )}
-            {course.instructor && (
-              <span className="course-meta-chip" title="Instructor / Faculty">
-                <GraduationCap size={13} /> {course.instructor}
-              </span>
-            )}
-            {course.room && (
-              <span className="course-meta-chip" title="Classroom / Lab">
-                <MapPin size={13} /> {course.room}
-              </span>
-            )}
-            {!course.instructor && !course.room && (
-              <span className="course-meta-chip muted">
-                <GraduationCap size={13} /> Faculty TBA
-              </span>
-            )}
-          </div>
-
-          <div className="student-card-footer-actions" style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
+          <div className="student-card-footer-actions mt-auto pt-3 border-t border-[var(--line)] flex justify-end gap-2 flex-wrap">
             {(() => {
               const matchedTrainer =
                 trainersList.find(
@@ -4413,48 +4389,40 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
             return (
               <article
-                className="card interactive-course-card student-course-card"
+                className={`card interactive-course-card student-course-card ${internCompleted ? "is-completed" : ""}`}
                 key={course.id}
-                style={internCompleted ? { borderColor: "#86efac", background: "#f0fdf4" } : undefined}
               >
-                <div className="course-card-top">
-                  <div className="course-badges-group">
-                    <span className="course-code-badge">{course.code}</span>
-                    {course.department && <span className="course-dept-badge">{course.department}</span>}
+                <div className="course-card-main">
+                  <div className="course-card-top">
+                    <div className="course-badges-group">
+                      <span className="course-code-badge">{course.code}</span>
+                      {course.department && <span className="course-dept-badge">{course.department}</span>}
+                    </div>
+                    <span
+                      className={`portal-status student-course-status-pill ${internCompleted ? "submitted is-completed" : "pending is-enrolled"}`}
+                    >
+                      {internCompleted ? <><CheckCircle2 size={11} /> Completed</> : "Active Intern"}
+                    </span>
                   </div>
-                  <span
-                    className="portal-status submitted"
-                    style={{
-                      fontSize: "11px",
-                      padding: "3px 8px",
-                      background: internCompleted ? "#dcfce7" : undefined,
-                      color: internCompleted ? "#166534" : undefined,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    {internCompleted ? <><CheckCircle2 size={11} /> Completed</> : "Active Intern"}
-                  </span>
+                  <div className="course-card-body">
+                    <h3 className="course-card-title">{course.name}</h3>
+                    <p className={`course-card-description ${course.description ? "" : "placeholder"}`}>
+                      {course.description || "Internship roadmap and deliverables."}
+                    </p>
+                  </div>
+                  <div className="course-meta-chips">
+                    {course.instructor && (
+                      <span className="course-meta-chip"><GraduationCap size={13} /> <span>Mentor: {course.instructor}</span></span>
+                    )}
+                    {course.schedule && (
+                      <span className="course-meta-chip"><Clock3 size={13} /> <span>{course.schedule}</span></span>
+                    )}
+                    {course.room && (
+                      <span className="course-meta-chip"><MapPin size={13} /> <span>{course.room}</span></span>
+                    )}
+                  </div>
                 </div>
-                <div className="course-card-body">
-                  <h3 className="course-card-title">{course.name}</h3>
-                  <p className={`course-card-description ${course.description ? "" : "placeholder"}`}>
-                    {course.description || "Internship roadmap and deliverables."}
-                  </p>
-                </div>
-                <div className="course-meta-chips">
-                  {course.instructor && (
-                    <span className="course-meta-chip"><GraduationCap size={13} /> Mentor: {course.instructor}</span>
-                  )}
-                  {course.schedule && (
-                    <span className="course-meta-chip"><Clock3 size={13} /> {course.schedule}</span>
-                  )}
-                  {course.room && (
-                    <span className="course-meta-chip"><MapPin size={13} /> {course.room}</span>
-                  )}
-                </div>
-                <div className="student-card-footer-actions" style={{ marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                <div className="student-card-footer-actions mt-auto pt-3 border-t border-[var(--line)] flex gap-2 flex-wrap justify-end">
                   {matchedTrainer && (
                     <button type="button" className="button compact" onClick={() => setViewingTrainerProfile(matchedTrainer)}>
                       <Star size={13} style={{ color: "#f59e0b" }} /> {canRate && !alreadyReviewedIntern ? "Rate Mentor" : `Mentor: ${matchedTrainer.full_name || "Trainer"}`}
@@ -5317,7 +5285,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         </nav>
       )}
 
-      <div className="content">
+      <div className={`content ${activeView === "Code Lab" ? "code-lab-content" : ""}`}>
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
         {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}

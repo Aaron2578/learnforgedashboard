@@ -19,14 +19,14 @@ import {
 } from "lucide-react";
 
 export const CALENDAR_CATEGORIES = [
-  { id: "Class Session", label: "Class Session", color: "#4f46e5", bg: "#eef2ff", border: "#c7d2fe" },
-  { id: "Lab Session", label: "Lab Session", color: "#0284c7", bg: "#e0f2fe", border: "#bae6fd" },
-  { id: "Exam / Assessment", label: "Exam / Assessment", color: "#dc2626", bg: "#fee2e2", border: "#fecaca" },
-  { id: "Academic Deadline", label: "Academic Deadline", color: "#d97706", bg: "#fef3c7", border: "#fde68a" },
-  { id: "Workshop / Seminar", label: "Workshop / Seminar", color: "#7c3aed", bg: "#f3e8ff", border: "#ddd6fe" },
-  { id: "Faculty Meeting", label: "Faculty Meeting", color: "#059669", bg: "#d1fae5", border: "#a7f3d0" },
-  { id: "Campus Event", label: "Campus Event", color: "#334155", bg: "#f1f5f9", border: "#cbd5e1" },
-  { id: "Holiday", label: "Holiday", color: "#db2777", bg: "#fce7f3", border: "#fbcfe8" },
+  { id: "Class Session", label: "Class Session", color: "#4f46e5", bg: "#eef2ff", border: "#c7d2fe", darkColor: "#a5b4fc", darkBg: "rgba(99, 102, 241, 0.2)", darkBorder: "rgba(129, 140, 248, 0.38)" },
+  { id: "Lab Session", label: "Lab Session", color: "#0284c7", bg: "#e0f2fe", border: "#bae6fd", darkColor: "#7dd3fc", darkBg: "rgba(14, 165, 233, 0.18)", darkBorder: "rgba(56, 189, 248, 0.38)" },
+  { id: "Exam / Assessment", label: "Exam / Assessment", color: "#dc2626", bg: "#fee2e2", border: "#fecaca", darkColor: "#fca5a5", darkBg: "rgba(239, 68, 68, 0.18)", darkBorder: "rgba(248, 113, 113, 0.38)" },
+  { id: "Academic Deadline", label: "Academic Deadline", color: "#d97706", bg: "#fef3c7", border: "#fde68a", darkColor: "#fcd34d", darkBg: "rgba(245, 158, 11, 0.18)", darkBorder: "rgba(251, 191, 36, 0.38)" },
+  { id: "Workshop / Seminar", label: "Workshop / Seminar", color: "#7c3aed", bg: "#f3e8ff", border: "#ddd6fe", darkColor: "#d8b4fe", darkBg: "rgba(168, 85, 247, 0.2)", darkBorder: "rgba(192, 132, 252, 0.38)" },
+  { id: "Faculty Meeting", label: "Faculty Meeting", color: "#059669", bg: "#d1fae5", border: "#a7f3d0", darkColor: "#6ee7b7", darkBg: "rgba(16, 185, 129, 0.18)", darkBorder: "rgba(52, 211, 153, 0.38)" },
+  { id: "Campus Event", label: "Campus Event", color: "#334155", bg: "#f1f5f9", border: "#cbd5e1", darkColor: "#cbd5e1", darkBg: "rgba(148, 163, 184, 0.16)", darkBorder: "rgba(148, 163, 184, 0.35)" },
+  { id: "Holiday", label: "Holiday", color: "#db2777", bg: "#fce7f3", border: "#fbcfe8", darkColor: "#f9a8d4", darkBg: "rgba(236, 72, 153, 0.18)", darkBorder: "rgba(244, 114, 182, 0.38)" },
 ];
 
 const CATEGORY_MAP = Object.fromEntries(CALENDAR_CATEGORIES.map((c) => [c.id, c]));
@@ -499,31 +499,31 @@ export default function AdminCalendarView({
             Month, Week, and Agenda planning with color-coded categories, trainer assignments, and batch filters.
           </p>
         </div>
-        <div className="heading-actions flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <div className="cal-view-switcher flex flex-wrap sm:flex-nowrap w-full sm:w-auto" role="group" aria-label="Calendar view mode">
+        <div className="heading-actions calendar-heading-actions flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-2 w-full lg:w-auto">
+          <div className="cal-view-switcher grid grid-cols-3 md:flex md:flex-nowrap w-full md:w-auto" role="group" aria-label="Calendar view mode">
             <button
               type="button"
-              className={`cal-view-btn ${viewMode === "month" ? "active" : ""}`}
+              className={`cal-view-btn justify-center ${viewMode === "month" ? "active" : ""}`}
               onClick={() => setViewMode("month")}
             >
               <CalendarDays size={14} /> Month
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${viewMode === "week" ? "active" : ""}`}
+              className={`cal-view-btn justify-center ${viewMode === "week" ? "active" : ""}`}
               onClick={() => setViewMode("week")}
             >
               <CalendarIcon size={14} /> Week
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${viewMode === "agenda" ? "active" : ""}`}
+              className={`cal-view-btn justify-center ${viewMode === "agenda" ? "active" : ""}`}
               onClick={() => setViewMode("agenda")}
             >
               <List size={14} /> Agenda
             </button>
           </div>
-          <button type="button" className="button primary" onClick={() => openCreateModal(todayIso)}>
+          <button type="button" className="button primary w-full md:w-auto justify-center" onClick={() => openCreateModal(todayIso)}>
             <Plus size={14} /> Add event
           </button>
         </div>
@@ -606,6 +606,9 @@ export default function AdminCalendarView({
                   "--cat-color": cat.color,
                   "--cat-bg": cat.bg,
                   "--cat-border": cat.border,
+                  "--cat-dark-color": cat.darkColor,
+                  "--cat-dark-bg": cat.darkBg,
+                  "--cat-dark-border": cat.darkBorder,
                 }}
                 onClick={() => setCategoryFilter((prev) => (prev === cat.id ? "all" : cat.id))}
               >
@@ -699,9 +702,10 @@ export default function AdminCalendarView({
                             type="button"
                             className="cal-event-chip"
                             style={{
-                              backgroundColor: style.bg,
-                              borderLeftColor: style.color,
-                              color: style.color,
+                              "--cat-color": style.color,
+                              "--cat-bg": style.bg,
+                              "--cat-dark-color": style.darkColor,
+                              "--cat-dark-bg": style.darkBg,
                             }}
                             onClick={() => openEditModal(ev)}
                             title={`${ev.title}${ev.event_time ? ` · ${ev.event_time}` : ""}${
@@ -766,12 +770,14 @@ export default function AdminCalendarView({
                             type="button"
                             className="cal-week-card"
                             style={{
-                              borderLeftColor: style.color,
-                              backgroundColor: style.bg,
+                              "--cat-color": style.color,
+                              "--cat-bg": style.bg,
+                              "--cat-dark-color": style.darkColor,
+                              "--cat-dark-bg": style.darkBg,
                             }}
                             onClick={() => openEditModal(ev)}
                           >
-                            <span className="cal-week-cat" style={{ color: style.color }}>
+                            <span className="cal-week-cat">
                               {ev.category || "Campus Event"}
                             </span>
                             <strong>{ev.title}</strong>
@@ -816,11 +822,19 @@ export default function AdminCalendarView({
                 <article
                   key={ev.id}
                   className="cal-agenda-item"
-                  style={{ borderLeftColor: style.color }}
+                  style={{
+                    "--cat-color": style.color,
+                    "--cat-dark-color": style.darkColor,
+                  }}
                 >
                   <div
                     className="cal-agenda-date"
-                    style={{ backgroundColor: style.bg, color: style.color }}
+                    style={{
+                      "--cat-color": style.color,
+                      "--cat-bg": style.bg,
+                      "--cat-dark-color": style.darkColor,
+                      "--cat-dark-bg": style.darkBg,
+                    }}
                   >
                     <strong>{dNum || "01"}</strong>
                     <span>{monthLabel}</span>
@@ -831,9 +845,12 @@ export default function AdminCalendarView({
                       <span
                         className="cal-agenda-cat-badge"
                         style={{
-                          backgroundColor: style.bg,
-                          color: style.color,
-                          borderColor: style.border,
+                          "--cat-color": style.color,
+                          "--cat-bg": style.bg,
+                          "--cat-border": style.border,
+                          "--cat-dark-color": style.darkColor,
+                          "--cat-dark-bg": style.darkBg,
+                          "--cat-dark-border": style.darkBorder,
                         }}
                       >
                         {ev.category || "Campus Event"}

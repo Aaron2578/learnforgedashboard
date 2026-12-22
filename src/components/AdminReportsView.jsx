@@ -52,17 +52,22 @@ function toTimeInputValue(isoTimestamp) {
 
 function ExportButtons({ onCsv, onExcel, count }) {
   return (
-    <div className="report-export-actions">
-      <button type="button" className="button compact" onClick={onCsv} title={`Export ${count} rows to CSV`}>
-        <Download size={13} /> Export CSV
+    <div className="report-export-actions grid grid-cols-2 sm:inline-flex gap-2 w-full sm:w-auto">
+      <button
+        type="button"
+        className="button compact justify-center min-h-[38px] w-full sm:w-auto"
+        onClick={onCsv}
+        title={`Export ${count} rows to CSV`}
+      >
+        <Download size={14} /> <span>Export CSV</span>
       </button>
       <button
         type="button"
-        className="button compact primary"
+        className="button compact primary justify-center min-h-[38px] w-full sm:w-auto"
         onClick={onExcel}
         title={`Export ${count} rows to Excel`}
       >
-        <FileSpreadsheet size={13} /> Export Excel
+        <FileSpreadsheet size={14} /> <span>Export Excel</span>
       </button>
     </div>
   );
@@ -631,46 +636,59 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
 
   return (
     <div className="admin-reports-root">
-      <div className="page-heading">
-        <div>
+      <div className="page-heading flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
+        <div className="min-w-0">
           <div className="eyebrow">Analytics &amp; Exports</div>
           <h1>Reports</h1>
           <p>
             Filterable logs and operational progress across trainer sessions, student attendance, and batch completion.
           </p>
         </div>
-        <div className="heading-actions">
-          <div className="cal-view-switcher" role="group" aria-label="Report section switcher">
+        <div className="heading-actions reports-heading-actions flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 w-full xl:w-auto xl:justify-end">
+          <div
+            className="reports-section-switcher grid grid-cols-2 sm:inline-grid sm:grid-cols-4 gap-1.5 w-full sm:w-auto"
+            role="group"
+            aria-label="Report section switcher"
+          >
             <button
               type="button"
-              className={`cal-view-btn ${activeSection === "all" ? "active" : ""}`}
+              className={`reports-section-btn ${activeSection === "all" ? "active" : ""}`}
               onClick={() => setActiveSection("all")}
             >
-              <Layers size={14} /> All Reports
+              <Layers size={14} className="shrink-0" />
+              <span>All Reports</span>
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${activeSection === "sessions" ? "active" : ""}`}
+              className={`reports-section-btn ${activeSection === "sessions" ? "active" : ""}`}
               onClick={() => setActiveSection("sessions")}
             >
-              <Clock3 size={14} /> Trainer Sessions
+              <Clock3 size={14} className="shrink-0" />
+              <span>Trainer Sessions</span>
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${activeSection === "attendance" ? "active" : ""}`}
+              className={`reports-section-btn ${activeSection === "attendance" ? "active" : ""}`}
               onClick={() => setActiveSection("attendance")}
             >
-              <CalendarCheck size={14} /> Attendance
+              <CalendarCheck size={14} className="shrink-0" />
+              <span>Attendance</span>
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${activeSection === "progress" ? "active" : ""}`}
+              className={`reports-section-btn ${activeSection === "progress" ? "active" : ""}`}
               onClick={() => setActiveSection("progress")}
             >
-              <BarChart3 size={14} /> Batch Progress
+              <BarChart3 size={14} className="shrink-0" />
+              <span>Batch Progress</span>
             </button>
           </div>
-          <button type="button" className="button" onClick={loadReportsData} disabled={loading}>
+          <button
+            type="button"
+            className="button primary justify-center whitespace-nowrap min-h-[40px] w-full sm:w-auto"
+            onClick={loadReportsData}
+            disabled={loading}
+          >
             <RefreshCw size={14} className={loading ? "spin-icon" : ""} /> Refresh
           </button>
         </div>
@@ -683,20 +701,20 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
       )}
 
       {/* Summary KPI strip */}
-      <div className="admin-mini-stats-row grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <div className="card admin-mini-stat">
+      <div className="reports-kpi-grid grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
+        <div className="card admin-mini-stat storage-kpi-card">
           <span>Logged Trainer Sessions</span>
           <strong>{sessions.length}</strong>
         </div>
-        <div className="card admin-mini-stat">
+        <div className="card admin-mini-stat storage-kpi-card">
           <span>Currently Active Trainers</span>
           <strong>{activeTrainerSessionsCount}</strong>
         </div>
-        <div className="card admin-mini-stat">
+        <div className="card admin-mini-stat storage-kpi-card">
           <span>Attendance Log Entries</span>
           <strong>{attendanceRecords.length}</strong>
         </div>
-        <div className="card admin-mini-stat">
+        <div className="card admin-mini-stat storage-kpi-card">
           <span>Campus Avg Attendance</span>
           <strong>{overallAvgAttendance}%</strong>
         </div>
@@ -710,13 +728,13 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
               <h2>(a) Trainer Daily Attendance, Sessions &amp; Leave Logs</h2>
               <p>Tracks everyday trainer login/logout timestamps, duration, Week Off, Sick Leave, Casual Leave, and Half Day logs.</p>
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+            <div className="report-session-header-actions flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
               <button
                 type="button"
-                className="button compact"
+                className="button compact justify-center min-h-[38px] w-full sm:w-auto"
                 onClick={() => openSessionModal(null)}
               >
-                <CalendarPlus size={13} /> Mark Week Off / Leave
+                <CalendarPlus size={14} /> <span>Mark Week Off / Leave</span>
               </button>
               <ExportButtons
                 count={filteredSessions.length}
@@ -802,7 +820,84 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
             />
           </div>
 
-          <div className="table-wrap">
+          {/* Mobile cards for (a) Trainer Daily Attendance, Sessions & Leave Logs */}
+          <div className="md:hidden grid grid-cols-1 gap-3">
+            {loading ? (
+              <div className="storage-mobile-card text-center py-6">
+                <span className="loading-inline">
+                  <span className="loading-spinner sm" aria-hidden="true" />
+                  Loading trainer session logs…
+                </span>
+              </div>
+            ) : filteredSessions.length === 0 ? (
+              <div className="storage-mobile-card text-center py-6 text-sm text-slate-500 dark:text-slate-400">
+                No trainer attendance or leave logs recorded for the current filter.
+              </div>
+            ) : (
+              filteredSessions.map((row) => (
+                <article key={`m-sess-${row.id}`} className="storage-mobile-card report-mobile-card">
+                  <div className="storage-mobile-head">
+                    <div className="min-w-0">
+                      <strong className="storage-mobile-subtitle block truncate">{row.trainerName}</strong>
+                      <small className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                        {formatReadableDay(row.dayIso)} · {row.trainerEmail}
+                      </small>
+                    </div>
+                    <span className={`badge shrink-0 ${row.statusBadge}`}>{row.statusLabel}</span>
+                  </div>
+                  <div className="storage-mobile-metrics report-mobile-metrics-3">
+                    <div>
+                      <span>Login</span>
+                      <strong>{row.login_at ? formatClockTime(row.login_at) : "—"}</strong>
+                    </div>
+                    <div>
+                      <span>Logout</span>
+                      <strong>
+                        {row.logout_at
+                          ? formatClockTime(row.logout_at)
+                          : row.isActive
+                          ? "Active"
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Duration</span>
+                      <strong>{row.durationSec !== null ? row.durationLabel : "—"}</strong>
+                    </div>
+                  </div>
+                  {row.note ? (
+                    <div className="report-mobile-note">
+                      <span>Note:</span> {row.note}
+                    </div>
+                  ) : null}
+                  <div className="storage-mobile-actions grid grid-cols-2 gap-2 pt-2.5">
+                    <button
+                      type="button"
+                      className="button compact report-action-btn w-full justify-center min-h-[40px]"
+                      onClick={() => openSessionModal(row)}
+                      title="Edit status, times, or note"
+                      aria-label={`Edit ${row.trainerName} entry`}
+                    >
+                      <Pencil size={15} /> <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button compact danger report-action-btn w-full justify-center min-h-[40px]"
+                      disabled={deletingSessionId === row.id}
+                      onClick={() => handleDeleteTrainerSession(row.id)}
+                      title="Delete this log entry"
+                      aria-label={`Delete ${row.trainerName} entry`}
+                    >
+                      <Trash2 size={15} />{" "}
+                      <span>{deletingSessionId === row.id ? "Deleting…" : "Delete"}</span>
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+
+          <div className="table-wrap hidden md:block">
             <table>
               <thead>
                 <tr>
@@ -866,23 +961,25 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
                       </td>
                       <td>{row.note || "—"}</td>
                       <td>
-                        <div style={{ display: "inline-flex", gap: "6px" }}>
+                        <div className="trainer-session-row-actions">
                           <button
                             type="button"
-                            className="button compact"
+                            className="button compact trainer-row-action-btn"
                             onClick={() => openSessionModal(row)}
                             title="Edit status, times, or note"
+                            aria-label="Edit log entry"
                           >
-                            <Pencil size={13} />
+                            <Pencil size={14} /> <span>Edit</span>
                           </button>
                           <button
                             type="button"
-                            className="button compact danger-outline"
+                            className="button compact danger trainer-row-action-btn"
                             disabled={deletingSessionId === row.id}
                             onClick={() => handleDeleteTrainerSession(row.id)}
                             title="Delete this log entry"
+                            aria-label="Delete log entry"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={14} /> <span>Delete</span>
                           </button>
                         </div>
                       </td>
@@ -983,7 +1080,68 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
             />
           </div>
 
-          <div className="table-wrap">
+          {/* Mobile cards for (b) Student Attendance Logs */}
+          <div className="md:hidden grid grid-cols-1 gap-3">
+            {loading ? (
+              <div className="storage-mobile-card text-center py-6">
+                <span className="loading-inline">
+                  <span className="loading-spinner sm" aria-hidden="true" />
+                  Loading attendance logs…
+                </span>
+              </div>
+            ) : filteredAttendance.length === 0 ? (
+              <div className="storage-mobile-card text-center py-6 text-sm text-slate-500 dark:text-slate-400">
+                No attendance records match the selected filters.
+              </div>
+            ) : (
+              filteredAttendance.slice(0, 250).map((row) => {
+                const badgeClass =
+                  row.normalizedStatus === "present"
+                    ? "green"
+                    : row.normalizedStatus === "late"
+                    ? "amber"
+                    : row.normalizedStatus === "absent"
+                    ? "rose"
+                    : "blue";
+                return (
+                  <article key={`m-att-${row.id}`} className="storage-mobile-card report-mobile-card">
+                    <div className="storage-mobile-head">
+                      <div className="min-w-0">
+                        <strong className="storage-mobile-subtitle block truncate">{row.studentName}</strong>
+                        <small className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                          {row.attendance_date}
+                          {row.studentTiming ? ` · ${row.studentTiming}` : ""}
+                        </small>
+                      </div>
+                      <span className={`badge shrink-0 ${badgeClass}`}>
+                        {row.normalizedStatus.toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="storage-mobile-metrics">
+                      <div>
+                        <span>Course / Batch</span>
+                        <strong>
+                          {row.courseName}
+                          {row.courseCode ? ` (${row.courseCode})` : ""}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Class Status</span>
+                        <strong>{row.classCompleted ? "Class Completed" : "Active"}</strong>
+                      </div>
+                    </div>
+                    {row.noteClean ? (
+                      <div className="report-mobile-note">
+                        <span>Note:</span> {row.noteClean}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })
+            )}
+          </div>
+
+          <div className="table-wrap hidden md:block">
             <table>
               <thead>
                 <tr>
@@ -1134,7 +1292,80 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
             </select>
           </div>
 
-          <div className="table-wrap">
+          {/* Mobile cards for (c) Batch & Course Progress */}
+          <div className="md:hidden grid grid-cols-1 gap-3">
+            {loading ? (
+              <div className="storage-mobile-card text-center py-6">
+                <span className="loading-inline">
+                  <span className="loading-spinner sm" aria-hidden="true" />
+                  Calculating batch progress…
+                </span>
+              </div>
+            ) : filteredBatchProgress.length === 0 ? (
+              <div className="storage-mobile-card text-center py-6 text-sm text-slate-500 dark:text-slate-400">
+                No courses or batches match the current filter.
+              </div>
+            ) : (
+              filteredBatchProgress.map((row) => (
+                <article key={`m-batch-${row.id}`} className="storage-mobile-card report-mobile-card">
+                  <div className="storage-mobile-head">
+                    <div className="min-w-0">
+                      <strong className="storage-mobile-subtitle block truncate">{row.courseName}</strong>
+                      <small className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                        {row.courseCode} · {row.department}
+                      </small>
+                    </div>
+                    <span className="report-duration-chip shrink-0">
+                      <Users size={12} /> {row.enrolledCount}
+                    </span>
+                  </div>
+                  <div className="storage-mobile-metrics">
+                    <div>
+                      <span>Trainer</span>
+                      <strong>{row.trainerName}</strong>
+                    </div>
+                    <div>
+                      <span>Schedule</span>
+                      <strong>{row.schedule}</strong>
+                    </div>
+                  </div>
+                  <div className="report-progress-cell">
+                    <div className="report-progress-meta">
+                      <strong>Class Completion: {row.completionRate}%</strong>
+                      <small>
+                        {row.completedCount}/{row.enrolledCount} done
+                      </small>
+                    </div>
+                    <div className="report-progress-track">
+                      <div
+                        className="report-progress-fill"
+                        style={{ width: `${row.completionRate}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="storage-mobile-metrics">
+                    <div>
+                      <span>Attendance Rate</span>
+                      <strong>
+                        {row.attendanceRate === null
+                          ? "No logs"
+                          : `${row.attendanceRate}% (${row.attendanceSessions} logs)`}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Assignments</span>
+                      <strong>
+                        {row.assignmentsCount} task{row.assignmentsCount === 1 ? "" : "s"} ·{" "}
+                        {row.submissionsCount} sub{row.taskRate !== null ? ` (${row.taskRate}%)` : ""}
+                      </strong>
+                    </div>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+
+          <div className="table-wrap hidden md:block">
             <table>
               <thead>
                 <tr>

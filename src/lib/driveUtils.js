@@ -316,3 +316,46 @@ export async function triggerDocumentDownload(supabase, filePath, fileName = "",
   window.open(finalDownloadUrl || url, "_blank", "noopener,noreferrer");
 }
 
+/**
+ * Remove a stored file from its Supabase Storage bucket (assignment-files or course-materials).
+ */
+export async function deleteStorageAttachment(supabase, filePath, defaultBucket = "assignment-files") {
+  if (!supabase || !filePath || typeof filePath !== "string") return false;
+  if (filePath.startsWith("data:") || /^https?:\/\//i.test(filePath)) return true;
+
+  const { bucket, cleanPath } = parseStorageLocation(filePath, defaultBucket);
+  if (!cleanPath) return false;
+
+  const bucketsToTry = [bucket, bucket === "assignment-files" ? "course-materials" : "assignment-files"];
+  for (const targetBucket of bucketsToTry) {
+    try {
+      const { error } = await supabase.storage.from(targetBucket).remove([cleanPath]);
+      if (!error) return true;
+    } catch {}
+  }
+  return false;
+}
+
+/**
+ * Generate a UUID v4 safely across HTTPS, LAN HTTP, and older browsers where crypto.randomUUID is unavailable.
+ */
+export function generateSafeUuid() {
+  try {
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+      return globalThis.crypto.randomUUID();
+    }
+    if (typeof globalThis.crypto?.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+  } catch {}
+  const rand = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
+  return `${Date.now().toString(16).padStart(8, "0").slice(-8)}-${rand()}-4${rand().slice(1)}-8${rand().slice(1)}-${rand()}${rand()}${rand()}`;
+}
+
+
+

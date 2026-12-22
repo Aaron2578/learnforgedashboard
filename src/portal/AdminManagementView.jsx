@@ -2254,169 +2254,170 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         }}
         title="Click anywhere to edit this course"
       >
-        <div className="course-card-top">
-          <div className="course-badges-group">
-            <span className="course-code-badge">{course.code}</span>
-            {course.department && <span className="course-dept-badge">{course.department}</span>}
-          </div>
-          <div className="course-card-actions" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="button compact course-edit-btn"
-              onClick={() => setEditingCourse(course)}
-              title="Edit course details"
-            >
-              <Pencil size={12} /> Edit
-            </button>
-            <button
-              type="button"
-              className="quiet-icon danger-icon"
-              onClick={() => deleteCourse(course)}
-              title={`Delete course ${course.name}`}
-            >
-              <Trash2 size={14} />
-            </button>
-          </div>
-        </div>
-
-        <div className="course-card-body">
-          <h3 className="course-card-title">{course.name}</h3>
-          {course.description ? (
-            <p className="course-card-description">{course.description}</p>
-          ) : (
-            <p className="course-card-description placeholder">No description or syllabus added yet.</p>
-          )}
-
-          {(() => {
-            const courseSyllabi = (materials || []).filter(
-              (m) =>
-                m.course_id === course.id &&
-                ((m.category || "").toLowerCase() === "syllabus" ||
-                  (m.title || "").toLowerCase().includes("syllabus") ||
-                  (m.description || "").toLowerCase().includes("syllabus"))
-            );
-            if (!courseSyllabi.length) return null;
-            return (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px" }} onClick={(e) => e.stopPropagation()}>
-                {courseSyllabi.map((syl) => (
-                  <button
-                    key={syl.id}
-                    type="button"
-                    className="button compact"
-                    style={{
-                      background: "#f0fdf4",
-                      color: "#166534",
-                      borderColor: "#86efac",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                    }}
-                    title="Click to view attached syllabus PDF"
-                    onClick={() => openMaterialDoc(syl)}
-                  >
-                    <Eye size={13} /> View Syllabus: {syl.title}
-                  </button>
-                ))}
-              </div>
-            );
-          })()}
-        </div>
-
-        <div className="course-meta-chips">
-          {course.instructor && (
-            <span className="course-meta-chip" title="Instructor / Faculty">
-              <GraduationCap size={13} /> {course.instructor}
-            </span>
-          )}
-          {course.room && (
-            <span className="course-meta-chip" title="Classroom / Lab">
-              <MapPin size={13} /> {course.room}
-            </span>
-          )}
-          {!course.instructor && !course.room && (
-            <span className="course-meta-chip muted">
-              <GraduationCap size={13} /> Faculty TBA
-            </span>
-          )}
-        </div>
-
-        <div className="course-card-roster" onClick={(e) => e.stopPropagation()}>
-          <div className="roster-header">
-            <strong><Users size={13} /> Enrolled students ({enrolled.length})</strong>
+        <div className="course-card-main">
+          <div className="course-card-top">
+            <div className="course-badges-group">
+              <span className="course-code-badge">{course.code}</span>
+              {course.department && <span className="course-dept-badge">{course.department}</span>}
+            </div>
+            <div className="course-card-actions" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="button compact course-edit-btn"
+                onClick={() => setEditingCourse(course)}
+                title="Edit course details"
+              >
+                <Pencil size={12} /> Edit
+              </button>
+              <button
+                type="button"
+                className="quiet-icon danger-icon"
+                onClick={() => deleteCourse(course)}
+                title={`Delete course ${course.name}`}
+                aria-label={`Delete course ${course.name}`}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
           </div>
 
-          <div className="enrolled-chips-list mini">
-            {enrolled.map((row) => {
-              const student = studentsById[row.student_id];
-              const name = student?.full_name || student?.email || "Student";
-              return (
-                <span key={row.student_id} className="enrolled-student-chip">
-                  <span className="chip-avatar">{name.slice(0, 1).toUpperCase()}</span>
-                  <span className="chip-label" title={student?.email}>{name}</span>
-                  <button
-                    type="button"
-                    className="chip-remove-btn"
-                    title={`Remove ${name} from course`}
-                    onClick={() => unenrollStudentFromCourse(course.id, row.student_id)}
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
+          <div className="course-card-body">
+            <h3 className="course-card-title">{course.name}</h3>
+            {course.description ? (
+              <p className="course-card-description">{course.description}</p>
+            ) : (
+              <p className="course-card-description placeholder">No description or syllabus added yet.</p>
+            )}
+
+            {(() => {
+              const courseSyllabi = (materials || []).filter(
+                (m) =>
+                  m.course_id === course.id &&
+                  ((m.category || "").toLowerCase() === "syllabus" ||
+                    (m.title || "").toLowerCase().includes("syllabus") ||
+                    (m.description || "").toLowerCase().includes("syllabus"))
               );
-            })}
-            {!enrolled.length && (
-              <span style={{ fontSize: "12px", color: "var(--muted)", fontStyle: "italic" }}>
-                No students enrolled yet
+              if (!courseSyllabi.length) return null;
+              return (
+                <div className="flex flex-wrap gap-1.5 mt-2.5" onClick={(e) => e.stopPropagation()}>
+                  {courseSyllabi.map((syl) => (
+                    <button
+                      key={syl.id}
+                      type="button"
+                      className="button compact course-syllabus-pill-btn"
+                      title="Click to view attached syllabus PDF"
+                      onClick={() => openMaterialDoc(syl)}
+                    >
+                      <Eye size={13} className="shrink-0" />
+                      <span>View Syllabus: {syl.title}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="course-meta-chips">
+            {course.instructor && (
+              <span className="course-meta-chip" title="Instructor / Faculty">
+                <GraduationCap size={13} /> <span>{course.instructor}</span>
+              </span>
+            )}
+            {course.schedule && (
+              <span className="course-meta-chip" title="Class Schedule">
+                <Clock3 size={13} /> <span>{course.schedule}</span>
+              </span>
+            )}
+            {course.room && (
+              <span className="course-meta-chip" title="Classroom / Lab">
+                <MapPin size={13} /> <span>{course.room}</span>
+              </span>
+            )}
+            {!course.instructor && !course.schedule && !course.room && (
+              <span className="course-meta-chip muted">
+                <GraduationCap size={13} /> <span>Faculty &amp; schedule TBA</span>
               </span>
             )}
           </div>
-
-          {eligibleStudents.length > 0 && (
-            <div className="course-quick-enroll">
-              <span className="course-quick-enroll-label">Enroll an approved student:</span>
-              <div className="course-quick-enroll-inputs">
-                <select
-                  id={`enroll-${course.id}`}
-                  defaultValue=""
-                  className="status-select course-enroll-select"
-                  aria-label="Select student to enroll"
-                >
-                  <option value="" disabled>Select approved student…</option>
-                  {eligibleStudents.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.full_name || s.email} {s.full_name && s.email ? `(${s.email})` : ""}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="button primary course-enroll-btn"
-                  type="button"
-                  onClick={() => {
-                    const el = document.getElementById(`enroll-${course.id}`);
-                    if (el?.value) {
-                      enrollStudentInCourse(course.id, el.value);
-                      el.value = "";
-                    } else {
-                      onToast?.("Please select a student to enroll.");
-                    }
-                  }}
-                >
-                  <Plus size={14} /> Enroll
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
-        <div className="course-card-foot">
-          <span className="click-to-edit-hint">
-            <Pencil size={11} /> Click card to edit
-          </span>
-          <span className="course-card-date">
-            {formatCourseDate(course.created_at)}
-          </span>
+        <div className="course-card-bottom">
+          <div className="course-card-roster" onClick={(e) => e.stopPropagation()}>
+            <div className="roster-header">
+              <strong><Users size={13} /> Enrolled students ({enrolled.length})</strong>
+            </div>
+
+            <div className="enrolled-chips-list mini">
+              {enrolled.map((row) => {
+                const student = studentsById[row.student_id];
+                const name = student?.full_name || student?.email || "Student";
+                return (
+                  <span key={row.student_id} className="enrolled-student-chip">
+                    <span className="chip-avatar">{name.slice(0, 1).toUpperCase()}</span>
+                    <span className="chip-label" title={student?.email}>{name}</span>
+                    <button
+                      type="button"
+                      className="chip-remove-btn"
+                      title={`Remove ${name} from course`}
+                      onClick={() => unenrollStudentFromCourse(course.id, row.student_id)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                );
+              })}
+              {!enrolled.length && (
+                <span className="text-xs italic opacity-75">
+                  No students enrolled yet
+                </span>
+              )}
+            </div>
+
+            {eligibleStudents.length > 0 && (
+              <div className="course-quick-enroll">
+                <span className="course-quick-enroll-label">Enroll an approved student:</span>
+                <div className="course-quick-enroll-inputs">
+                  <select
+                    id={`enroll-${course.id}`}
+                    defaultValue=""
+                    className="status-select course-enroll-select"
+                    aria-label="Select student to enroll"
+                  >
+                    <option value="" disabled>Select approved student…</option>
+                    {eligibleStudents.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.full_name || s.email} {s.full_name && s.email ? `(${s.email})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className="button primary course-enroll-btn"
+                    type="button"
+                    onClick={() => {
+                      const el = document.getElementById(`enroll-${course.id}`);
+                      if (el?.value) {
+                        enrollStudentInCourse(course.id, el.value);
+                        el.value = "";
+                      } else {
+                        onToast?.("Please select a student to enroll.");
+                      }
+                    }}
+                  >
+                    <Plus size={14} /> Enroll
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="course-card-foot">
+            <span className="click-to-edit-hint">
+              <Pencil size={11} /> Click card to edit
+            </span>
+            <span className="course-card-date">
+              {formatCourseDate(course.created_at)}
+            </span>
+          </div>
         </div>
       </article>
     );
@@ -3165,20 +3166,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         </label>
         {(selectedStudentLocked || selectedStudentOffDay || selectedStudentWeekendOff || batchAllLocked) && (
           <div
-            style={{
-              padding: "10px 14px",
-              background: selectedStudentWeekendOff ? "#f5f3ff" : selectedStudentOffDay ? "#fef3c7" : "#f0fdf4",
-              border: `1px solid ${selectedStudentWeekendOff ? "#ddd6fe" : selectedStudentOffDay ? "#fde68a" : "#86efac"}`,
-              borderRadius: "8px",
-              color: selectedStudentWeekendOff ? "#6d28d9" : selectedStudentOffDay ? "#92400e" : "#166534",
-              fontSize: "12.5px",
-              fontWeight: 600,
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-            }}
+            className={`att-form-notice-banner ${
+              selectedStudentWeekendOff
+                ? "is-holiday"
+                : selectedStudentOffDay
+                ? "is-offday"
+                : "is-locked"
+            }`}
           >
-            <CheckCircle2 size={15} />
+            <CheckCircle2 size={15} className="shrink-0" />
             <span>
               {selectedStudentWeekendOff
                 ? `${selectedStudentObj?.full_name || "This student"} is a Weekend Batch student (Sat–Sun). Mark as Holiday due to Weekend on ${effectiveAttDate}.`
@@ -4296,50 +4292,35 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
       {/* Pre-configured Trainer Account Callout */}
       <div
-        className="card trainer-seed-banner"
+        className="card trainer-seed-banner flex flex-col md:flex-row md:items-center md:justify-between gap-3 p-3.5 sm:px-5 sm:py-4 mb-4 h-fit"
         style={{
           background: "linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%)",
           border: "1px solid #bfdbfe",
           borderRadius: "12px",
-          padding: "16px 20px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "14px",
-          marginBottom: "16px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0, flex: "1 1 280px" }}>
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1 h-auto">
           <div
-            style={{
-              width: "42px",
-              height: "42px",
-              borderRadius: "10px",
-              background: "#2563eb",
-              color: "#ffffff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
+            className="w-10 h-10 sm:w-[42px] sm:h-[42px] rounded-[10px] bg-blue-600 text-white flex items-center justify-center shrink-0"
           >
-            <GraduationCap size={22} />
+            <GraduationCap size={20} />
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div className="admin-reviews-filters" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <strong style={{ fontSize: "15px", color: "#1e3a8a" }}>Lead Trainer Account Ready</strong>
+          <div className="min-w-0 flex-1">
+            <div className="admin-reviews-filters flex items-center gap-2 flex-wrap">
+              <strong className="text-[14.5px] sm:text-[15px] text-blue-950 leading-snug">Lead Trainer Account Ready</strong>
               <span className="badge green"><i />Pre-configured</span>
             </div>
-            <div style={{ fontSize: "13px", color: "#3b82f6", marginTop: "2px", wordBreak: "break-all" }}>
-              Email: <strong>trainer@learnforge.edu.in</strong> | Password: <strong>Trainer@LearnForge2026!</strong>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-[13px] text-blue-600 mt-1 break-words">
+              <span>Email: <strong>trainer@learnforge.edu.in</strong></span>
+              <span className="hidden sm:inline text-blue-300">|</span>
+              <span>Password: <strong>Trainer@LearnForge2026!</strong></span>
             </div>
           </div>
         </div>
-        <div className="trainer-seed-banner-actions">
+        <div className="trainer-seed-banner-actions grid grid-cols-1 sm:grid-cols-2 md:flex md:flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
           <button
             type="button"
-            className="button compact"
+            className="button compact w-full md:w-auto justify-center"
             onClick={() => {
               navigator.clipboard.writeText("Email: trainer@learnforge.edu.in\nPassword: Trainer@LearnForge2026!\nURL: " + window.location.origin);
               onToast("Lead trainer credentials copied to clipboard!");
@@ -4349,7 +4330,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           </button>
           <button
             type="button"
-            className="button primary compact"
+            className="button primary compact w-full md:w-auto justify-center"
             onClick={() => setShowTrainerModal(true)}
           >
             <Plus size={13} /> Create New Trainer
@@ -4852,23 +4833,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           </td>
                           <td>{row.note || "—"}</td>
                           <td>
-                            <div style={{ display: "inline-flex", gap: "6px" }}>
+                            <div className="trainer-session-row-actions">
                               <button
                                 type="button"
-                                className="button compact"
+                                className="button compact trainer-row-action-btn"
                                 onClick={() => openTrainerSessionModal(row)}
                                 title="Edit entry"
+                                aria-label="Edit entry"
                               >
-                                <Pencil size={12} />
+                                <Pencil size={14} /> <span>Edit</span>
                               </button>
                               <button
                                 type="button"
-                                className="button compact danger-outline"
+                                className="button compact danger trainer-row-action-btn"
                                 disabled={deletingTrainerSessionId === row.id}
                                 onClick={() => handleDeleteTrainerSession(row.id)}
                                 title="Delete entry"
+                                aria-label="Delete entry"
                               >
-                                <Trash2 size={12} />
+                                <Trash2 size={14} /> <span>Delete</span>
                               </button>
                             </div>
                           </td>
@@ -4896,81 +4879,88 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 <p>Complete feedback records collected for trainers including degree, designation, course, and dashboard consent.</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 items-stretch">
               {sortReviewsNewestFirst(trainerReviews).map((rev) => {
                 const meta = formatReviewerMeta(rev);
                 const extraPraise = getExtendedConsentFeedback(rev);
                 const revDate = getReviewTimestamp(rev);
-                const linkedTrainer = trainers.find((t) => reviewMatchesTrainer(rev, t));
+                const linkedTrainer =
+                  trainers.find((t) => reviewMatchesTrainer(rev, t)) ||
+                  (trainers.length === 1 ? trainers[0] : null);
                 return (
                   <article
                     key={rev.id}
-                    className="lf-review-card"
+                    className="lf-review-card flex flex-col justify-between h-full"
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
-                      <div>
-                        <div className="lf-review-name-row">
-                          <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
-                          <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
-                            <BadgeCheck size={14} />
-                          </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="min-w-0">
+                          <div className="lf-review-name-row">
+                            <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                            <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                              <BadgeCheck size={14} />
+                            </span>
+                          </div>
+                          {meta && <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "1px" }}>{meta}</div>}
+                          {rev.reviewer_email && (
+                            <div style={{ fontSize: "11px", color: "var(--muted)" }}>{rev.reviewer_email}</div>
+                          )}
                         </div>
-                        {meta && <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "1px" }}>{meta}</div>}
-                        {rev.reviewer_email && (
-                          <div style={{ fontSize: "11px", color: "var(--muted)" }}>{rev.reviewer_email}</div>
+                        <span className="badge amber shrink-0" style={{ fontSize: "11px", padding: "2px 7px", background: "#fef3c7", color: "#92400e" }}>
+                          <Star size={11} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {rev.rating}/5
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                        <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                          Trainer: {linkedTrainer?.full_name || rev.trainer_name || "Instructor"}
+                        </span>
+                        {rev.course_name && (
+                          <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            {rev.course_name}
+                          </span>
+                        )}
+                        {rev.can_use_on_dashboard !== false && (
+                          <span className="badge green" style={{ fontSize: "10px", padding: "1px 6px" }}>
+                            Dashboard: {rev.dashboard_consent && rev.dashboard_consent.length <= 24 ? rev.dashboard_consent : "Yes"}
+                          </span>
                         )}
                       </div>
-                      <span className="badge amber" style={{ fontSize: "11px", padding: "2px 7px", background: "#fef3c7", color: "#92400e", flexShrink: 0 }}>
-                        <Star size={11} fill="#f59e0b" style={{ color: "#f59e0b" }} /> {rev.rating}/5
-                      </span>
-                    </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
-                      <span className="badge blue" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                        Trainer: {linkedTrainer?.full_name || rev.trainer_name || "Instructor"}
-                      </span>
-                      {rev.course_name && (
-                        <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                          {rev.course_name}
-                        </span>
+                      {rev.review_text && (
+                        <p className="lf-review-text">
+                          {rev.review_text}
+                        </p>
                       )}
-                      {rev.can_use_on_dashboard !== false && (
-                        <span className="badge green" style={{ fontSize: "10px", padding: "1px 6px" }}>
-                          Dashboard: {rev.dashboard_consent && rev.dashboard_consent.length <= 24 ? rev.dashboard_consent : "Yes"}
-                        </span>
+                      {extraPraise && (
+                        <p className="lf-review-extra">
+                          &ldquo;{extraPraise}&rdquo;
+                        </p>
                       )}
                     </div>
 
-                    {rev.review_text && (
-                      <p className="lf-review-text">
-                        {rev.review_text}
-                      </p>
-                    )}
-                    {extraPraise && (
-                      <p className="lf-review-extra">
-                        &ldquo;{extraPraise}&rdquo;
-                      </p>
-                    )}
-
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--line)" }}>
+                    <div
+                      className="mt-auto pt-2.5 flex flex-wrap items-center justify-between gap-2"
+                      style={{ borderTop: "1px solid var(--line)" }}
+                    >
                       <small style={{ fontSize: "11px", color: "var(--muted)" }}>
                         {revDate ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(revDate)) : ""}
                       </small>
-                      <div className="admin-review-card-actions" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                      <div className="admin-review-card-actions flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-end">
                         {linkedTrainer && (
                           <button
                             type="button"
-                            className="text-link"
-                            style={{ fontSize: "11.5px" }}
+                            className="button compact"
+                            style={{ padding: "3px 9px", minHeight: "28px", fontSize: "11px", background: "#eef2ff", color: "#4338ca", borderColor: "#c7d2fe" }}
                             onClick={() => setViewingTrainerReviews(linkedTrainer)}
                           >
-                            Open Profile
+                            <Eye size={11} /> Open Profile
                           </button>
                         )}
                         <button
                           type="button"
                           className="button compact"
-                          style={{ padding: "3px 8px", minHeight: "26px", fontSize: "11px" }}
+                          style={{ padding: "3px 9px", minHeight: "28px", fontSize: "11px" }}
                           onClick={() => openEditReviewModal(rev)}
                         >
                           <Pencil size={11} /> Edit
@@ -4979,7 +4969,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           type="button"
                           className="button compact"
                           disabled={deletingReviewId === rev.id}
-                          style={{ padding: "3px 8px", minHeight: "26px", fontSize: "11px", background: "#fef2f2", color: "#b91c1c", borderColor: "#fecaca" }}
+                          style={{ padding: "3px 9px", minHeight: "28px", fontSize: "11px", background: "#fef2f2", color: "#b91c1c", borderColor: "#fecaca" }}
                           onClick={() => handleDeleteTrainerReview(rev)}
                         >
                           <Trash2 size={11} /> {deletingReviewId === rev.id ? "..." : "Delete"}
@@ -5336,19 +5326,19 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       </>;
     })() : view === "Courses" ? <>
       <section className="student-admin-summary course-admin-summary grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <article className="card summary-card summary-card-courses">
+        <article className="card summary-card summary-card-courses p-3.5 sm:p-4">
           <span>Total courses</span>
           <strong>{courses.length}</strong>
         </article>
-        <article className="card summary-card summary-card-enrollments">
+        <article className="card summary-card summary-card-enrollments p-3.5 sm:p-4">
           <span>Active enrollments</span>
           <strong>{enrollments.length}</strong>
         </article>
-        <article className="card summary-card summary-card-size">
+        <article className="card summary-card summary-card-size p-3.5 sm:p-4">
           <span>Avg class size</span>
           <strong>{courses.length ? (enrollments.length / courses.length).toFixed(1) : 0}</strong>
         </article>
-        <article className="card summary-card summary-card-depts">
+        <article className="card summary-card summary-card-depts p-3.5 sm:p-4">
           <span>Departments</span>
           <strong>{new Set(courses.map((c) => c.department).filter(Boolean)).size || (courses.length > 0 ? 1 : 0)}</strong>
         </article>
@@ -5573,7 +5563,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 {internCourses.map((course) => (
                   <div key={course.id} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                     {renderCourseCard(course)}
-                    <div className="card" style={{ padding: "8px 12px", display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", justifyContent: "space-between", background: "#f8fafc" }}>
+                    <div className="card intern-card-quick-bar flex flex-wrap items-center justify-between gap-1.5 px-3 py-2">
                       <button
                         type="button"
                         className="button compact"
@@ -5909,15 +5899,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               const isCompleted = !isNotesView && record.status === "completed";
 
               return (
-                <article className="card admin-assignment-card note-card" key={record.id}>
-                  <div className="panel-heading" style={{ alignItems: "flex-start" }}>
-                    <div className="admin-assignment-title" style={{ flex: 1 }}>
-                      <span className="portal-item-icon assignment" style={{ width: "42px", height: "42px", flexShrink: 0, background: isCompleted ? "#ecfdf5" : "#eef2ff", color: isCompleted ? "#059669" : "#4f46e5" }}>
+                <article className={`card admin-assignment-card note-card ${isCompleted ? "task-completed-card" : ""}`} key={record.id}>
+                  <div className="panel-heading admin-task-card-head" style={{ alignItems: "flex-start" }}>
+                    <div className="admin-assignment-title" style={{ flex: 1, minWidth: 0 }}>
+                      <span className={`portal-item-icon assignment task-card-hero-icon ${isCompleted ? "is-done" : ""}`}>
                         {isNotesView ? <FileText size={18} /> : <CheckCircle2 size={18} />}
                       </span>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
-                          <h2 style={{ fontSize: "16px", fontWeight: 700, margin: 0, color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none" }}>{record.title}</h2>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h2 className="task-card-heading" style={{ textDecoration: isCompleted ? "line-through" : "none" }}>{record.title}</h2>
                           {course && (
                             <span className="course-code-badge" style={{ fontSize: "11px" }}>
                               {course.code}
@@ -5928,49 +5918,33 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           </span>
                           {!isNotesView && (isCompleted ? (
                             <span
-                              className="badge green"
-                              style={{
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "3px",
-                              }}
+                              className="badge green inline-flex items-center gap-1 text-[11px] font-bold"
                             >
                               <Check size={11} strokeWidth={3} /> Status: Completed
                             </span>
                           ) : (
                             <span
-                              className="badge amber"
-                              style={{
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "3px",
-                              }}
+                              className="badge amber inline-flex items-center gap-1 text-[11px] font-bold"
                             >
                               <Clock3 size={11} /> Status: Assigned
                             </span>
                           ))}
                         </div>
 
-                        <p style={{ margin: "4px 0 0", fontSize: "13px", color: "var(--muted)" }}>
-                          Student: <strong>{student?.full_name || student?.email || "Student"}</strong>
-                          {course ? ` · ${course.name}` : ""}
-                          <span style={{ marginLeft: "10px", fontSize: "12px", opacity: 0.8 }}>
-                            {formatCourseDate(record.created_at)}
-                          </span>
+                        <div className="task-card-meta-row">
+                          <span>Student: <strong>{student?.full_name || student?.email || "Student"}</strong></span>
+                          {course && <span>· {course.name}</span>}
+                          <span className="opacity-80">{formatCourseDate(record.created_at)}</span>
                           {!isNotesView && record.due_at && (
-                            <span style={{ marginLeft: "10px", fontSize: "12px", color: "#d97706", fontWeight: 600 }}>
-                              Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(record.due_at))}
+                            <span className="task-card-due-chip">
+                              <Clock3 size={11} /> Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(record.due_at))}
                             </span>
                           )}
-                        </p>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="heading-actions" style={{ flexShrink: 0 }}>
+                    <div className="heading-actions admin-task-actions" style={{ flexShrink: 0 }}>
                       {!isNotesView && (
                         <button
                           className="button compact"
@@ -5990,7 +5964,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         }}
                         title={isNotesView ? "Share this note with another student" : "Assign this task to another student separately"}
                       >
-                        <Users size={12} /> {isNotesView ? "Share with another student" : "Assign to another student"}
+                        <Users size={12} /> {isNotesView ? "Share with Student" : "Assign Another"}
                       </button>
                       <button
                         className="button compact"
@@ -6004,32 +5978,30 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           ? `Add another note specifically for ${student?.full_name || "this student"}`
                           : `Assign another task specifically for ${student?.full_name || "this student"}`}
                       >
-                        <Plus size={12} /> Add for this student
+                        <Plus size={12} /> Add for Student
                       </button>
                       <button className="button compact" type="button" onClick={() => setEditingRecord(record)} title={isNotesView ? "Edit note details" : "Edit task details"}>
                         <Pencil size={13} /> Edit
                       </button>
-                      <button className="quiet-icon danger-icon" type="button" onClick={() => deleteRecord(record)} aria-label={isNotesView ? "Delete note" : "Delete task"}>
-                        <Trash2 size={15} />
+                      <button
+                        className="button compact danger"
+                        type="button"
+                        onClick={() => deleteRecord(record)}
+                        aria-label={isNotesView ? "Delete note" : "Delete task"}
+                        title={isNotesView ? "Delete note" : "Delete task"}
+                      >
+                        <Trash2 size={13} /> Delete
                       </button>
                     </div>
                   </div>
 
                   {sharingNoteRecord?.id === record.id && (
-                    <div
-                      style={{
-                        margin: "12px 0 6px",
-                        padding: "12px 14px",
-                        background: "#f0fdf4",
-                        border: "1px solid #bbf7d0",
-                        borderRadius: "8px",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                          <Users size={14} style={{ color: "#166534" }} />
-                          <strong style={{ fontSize: "13px", color: "#166534" }}>
-                            Give this note to additional students (check students):
+                    <div className="task-share-drawer">
+                      <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+                        <div className="flex items-center gap-1.5">
+                          <Users size={14} className="shrink-0" />
+                          <strong className="text-[13px]">
+                            Give this {isNotesView ? "note" : "task"} to additional students:
                           </strong>
                         </div>
                         <span className="badge green" style={{ fontSize: "11px" }}>
@@ -6038,18 +6010,18 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       </div>
 
                       {/* Quick Select Buttons */}
-                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "8px", alignItems: "center" }}>
+                      <div className="flex gap-2 flex-wrap mb-2 items-center">
                         <input
                           type="search"
                           placeholder="Filter students…"
                           value={shareStudentSearch}
                           onChange={(e) => setShareStudentSearch(e.target.value)}
-                          style={{ flex: 1, minWidth: "150px", height: "30px", fontSize: "12px", padding: "0 8px", borderRadius: "6px", border: "1px solid #86efac", background: "#fff" }}
+                          className="task-share-search"
                         />
                         <button
                           type="button"
                           className="button compact"
-                          style={{ height: "30px", fontSize: "11.5px" }}
+                          style={{ height: "32px", fontSize: "11.5px" }}
                           onClick={() => {
                             const eligibleIds = students
                               .filter((s) => s.is_approved && s.id !== record.student_id)
@@ -6063,7 +6035,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           <button
                             type="button"
                             className="button compact"
-                            style={{ height: "30px", fontSize: "11.5px" }}
+                            style={{ height: "32px", fontSize: "11.5px" }}
                             onClick={() => {
                               const enrolled = enrollments
                                 .filter((e) => e.course_id === record.course_id && e.student_id !== record.student_id)
@@ -6078,7 +6050,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           <button
                             type="button"
                             className="button compact"
-                            style={{ height: "30px", fontSize: "11.5px" }}
+                            style={{ height: "32px", fontSize: "11.5px" }}
                             onClick={() => setShareSelectedStudentIds([])}
                           >
                             Clear
@@ -6087,20 +6059,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       </div>
 
                       {/* Scrollable Checkbox List */}
-                      <div
-                        style={{
-                          maxHeight: "150px",
-                          overflowY: "auto",
-                          border: "1px solid #bbf7d0",
-                          borderRadius: "6px",
-                          background: "#fff",
-                          padding: "4px",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "3px",
-                          marginBottom: "10px",
-                        }}
-                      >
+                      <div className="task-share-list">
                         {students
                           .filter((s) => s.is_approved && s.id !== record.student_id)
                           .filter((s) => {
@@ -6116,17 +6075,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             return (
                               <label
                                 key={s.id}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "8px",
-                                  padding: "5px 8px",
-                                  borderRadius: "4px",
-                                  background: isChecked ? "#f0fdf4" : "#ffffff",
-                                  border: isChecked ? "1px solid #86efac" : "1px solid transparent",
-                                  cursor: "pointer",
-                                  fontSize: "12px",
-                                }}
+                                className={`task-share-option ${isChecked ? "is-checked" : ""}`}
                               >
                                 <input
                                   type="checkbox"
@@ -6141,22 +6090,22 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                                   style={{ accentColor: "#16a34a" }}
                                 />
                                 <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                                  <span style={{ fontWeight: 600, color: "#166534" }}>{s.full_name || s.email}</span>
-                                  {isEnrolled && <span className="badge blue" style={{ fontSize: "9.5px", padding: "1px 5px" }}>Enrolled</span>}
+                                  <span className="font-semibold truncate">{s.full_name || s.email}</span>
+                                  {isEnrolled && <span className="badge blue shrink-0" style={{ fontSize: "9.5px", padding: "1px 5px" }}>Enrolled</span>}
                                 </span>
                               </label>
                             );
                           })}
                       </div>
 
-                      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                      <div className="flex flex-wrap gap-2 items-center">
                         <button
                           type="button"
                           className="button primary compact"
                           disabled={shareSelectedStudentIds.length === 0 || sharingBusy}
                           onClick={() => handleShareNoteWithStudents(record, shareSelectedStudentIds)}
                         >
-                          <Check size={12} /> {sharingBusy ? "Granting…" : `Grant Access to (${shareSelectedStudentIds.length}) Student${shareSelectedStudentIds.length === 1 ? "" : "s"}`}
+                          <Check size={12} /> {sharingBusy ? "Granting…" : `Grant Access (${shareSelectedStudentIds.length})`}
                         </button>
                         <button
                           type="button"
@@ -6169,33 +6118,33 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           Cancel
                         </button>
                       </div>
-                      <small style={{ color: "#15803d", display: "block", marginTop: "6px", fontSize: "11.5px" }}>
-                        Checked students will immediately receive access to this note in their student portal.
+                      <small className="block mt-1.5 text-[11.5px] opacity-85">
+                        Checked students will immediately receive access to this {isNotesView ? "note" : "task"} in their student portal.
                       </small>
                     </div>
                   )}
 
                   {cleanBody && (
-                    <p style={{ margin: "12px 0 0", fontSize: "13.5px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                    <p className="task-body-callout">
                       {cleanBody}
                     </p>
                   )}
 
                   {driveUrl && (
-                    <div className="note-drive-box" style={{ marginTop: "14px", padding: "12px 14px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
-                        <div style={{ width: "34px", height: "34px", borderRadius: "8px", background: "#eef2ff", color: "#4f46e5", display: "grid", placeItems: "center", flexShrink: 0 }}>
+                    <div className="note-drive-box mt-3">
+                      <div className="note-drive-info">
+                        <div className="note-drive-icon shrink-0">
                           <HardDrive size={16} />
                         </div>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <strong style={{ fontSize: "13px", color: "var(--ink)", display: "block" }}>{docType} Attached</strong>
-                          <span style={{ fontSize: "12px", color: "var(--muted)", textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap", display: "block" }}>
+                        <div className="note-drive-text">
+                          <strong className="block text-[13px] text-[var(--ink)]">{docType} Attached</strong>
+                          <span className="note-drive-url" title={driveUrl}>
                             {driveUrl}
                           </span>
                         </div>
                       </div>
 
-                      <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
+                      <div className="note-drive-actions">
                         <button
                           type="button"
                           className="button primary compact"
@@ -6214,14 +6163,14 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         </button>
                         <button
                           type="button"
-                          className="button compact"
+                          className="button compact note-drive-copy-btn"
                           onClick={() => {
                             navigator.clipboard.writeText(driveUrl);
                             onToast("Drive link copied to clipboard.");
                           }}
                           title="Copy Drive link"
                         >
-                          <Copy size={13} />
+                          <Copy size={13} /> Copy Link
                         </button>
                       </div>
                     </div>

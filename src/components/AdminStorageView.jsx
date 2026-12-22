@@ -715,7 +715,7 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
 
   return (
     <div className="admin-storage-root">
-      <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+      <div className="page-heading flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
         <div className="min-w-0">
           <div className="eyebrow">Database &amp; Media Storage Explorer</div>
           <h1>Storage</h1>
@@ -723,40 +723,52 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             Inspect everything stored across all {dbTables.length} PostgreSQL tables and storage buckets, preview records, and delete unwanted data.
           </p>
         </div>
-        <div className="heading-actions flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <div className="cal-view-switcher flex flex-wrap w-full sm:w-auto" role="group" aria-label="Storage section view">
+        <div className="heading-actions storage-heading-actions flex flex-col lg:flex-row lg:flex-wrap items-stretch lg:items-center gap-2.5 w-full xl:w-auto xl:justify-end">
+          <div
+            className="storage-section-switcher grid grid-cols-1 sm:grid-cols-3 lg:inline-grid gap-1.5 w-full lg:w-auto"
+            role="group"
+            aria-label="Storage section view"
+          >
             <button
               type="button"
-              className={`cal-view-btn ${sectionTab === "tables" ? "active" : ""}`}
+              className={`storage-section-btn ${sectionTab === "tables" ? "active" : ""}`}
               onClick={() => {
                 setSectionTab("tables");
                 setSelectedKeys(new Set());
               }}
             >
-              <Database size={14} /> All DB Tables ({dbTables.length})
+              <Database size={14} className="shrink-0" />
+              <span>All DB Tables ({dbTables.length})</span>
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${sectionTab === "explorer" ? "active" : ""}`}
+              className={`storage-section-btn ${sectionTab === "explorer" ? "active" : ""}`}
               onClick={() => {
                 setSectionTab("explorer");
                 setSelectedKeys(new Set());
               }}
             >
-              <Table2 size={14} /> Browse DB Records
+              <Table2 size={14} className="shrink-0" />
+              <span>Browse DB Records</span>
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${sectionTab === "files" ? "active" : ""}`}
+              className={`storage-section-btn ${sectionTab === "files" ? "active" : ""}`}
               onClick={() => {
                 setSectionTab("files");
                 setSelectedKeys(new Set());
               }}
             >
-              <FolderOpen size={14} /> Files &amp; Media ({allFileResources.length})
+              <FolderOpen size={14} className="shrink-0" />
+              <span>Files &amp; Media ({allFileResources.length})</span>
             </button>
           </div>
-          <button type="button" className="button primary" onClick={loadStorageOverview} disabled={loading}>
+          <button
+            type="button"
+            className="button primary justify-center whitespace-nowrap min-h-[40px] w-full lg:w-auto"
+            onClick={loadStorageOverview}
+            disabled={loading}
+          >
             <RefreshCw size={14} className={loading ? "spin-icon" : ""} /> Refresh
           </button>
         </div>
@@ -769,12 +781,14 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
       )}
 
       {/* Usage Metrics */}
-      <div className="admin-mini-stats-row grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <div className="card admin-mini-stat">
-          <span>Database Space Used</span>
-          <strong>{storageStats ? `${storageStats.db_used_pretty} / ${storageStats.db_quota_pretty}` : "—"}</strong>
+      <div className="storage-kpi-grid grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
+        <div className="card admin-mini-stat storage-kpi-card">
+          <div>
+            <span>Database Space Used</span>
+            <strong>{storageStats ? `${storageStats.db_used_pretty} / ${storageStats.db_quota_pretty}` : "—"}</strong>
+          </div>
           {storageStats && (
-            <div className="report-progress-track" style={{ marginTop: "6px" }}>
+            <div className="report-progress-track m-0">
               <div
                 className="report-progress-fill"
                 style={{ width: `${Math.min(100, Math.max(2, Number(storageStats.db_used_percent || 0)))}%` }}
@@ -782,19 +796,26 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </div>
           )}
         </div>
-        <div className="card admin-mini-stat">
-          <span>Available DB Space</span>
-          <strong>{storageStats?.db_available_pretty || "—"}</strong>
+        <div className="card admin-mini-stat storage-kpi-card">
+          <div>
+            <span>Available DB Space</span>
+            <strong>{storageStats?.db_available_pretty || "—"}</strong>
+          </div>
+          <small className="storage-kpi-sub">PostgreSQL free quota</small>
         </div>
-        <div className="card admin-mini-stat">
-          <span>Total Records in DB</span>
-          <strong>{totalDbRows.toLocaleString()}</strong>
-          <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>{dbTables.length} public tables</small>
+        <div className="card admin-mini-stat storage-kpi-card">
+          <div>
+            <span>Total Records in DB</span>
+            <strong>{totalDbRows.toLocaleString()}</strong>
+          </div>
+          <small className="storage-kpi-sub">{dbTables.length} public tables</small>
         </div>
-        <div className="card admin-mini-stat">
-          <span>Uploaded Bucket Storage</span>
-          <strong>{formatBytes(storageStats?.file_used_bytes || bucketTotalBytes)}</strong>
-          <small style={{ color: "var(--muted)", fontSize: "11.5px" }}>
+        <div className="card admin-mini-stat storage-kpi-card">
+          <div>
+            <span>Uploaded Bucket Storage</span>
+            <strong>{formatBytes(storageStats?.file_used_bytes || bucketTotalBytes)}</strong>
+          </div>
+          <small className="storage-kpi-sub">
             {bucketFiles.length} file(s) across {dbBuckets.length || 2} buckets
           </small>
         </div>
@@ -803,14 +824,14 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
       {/* SECTION 1: COMPLETE POSTGRES TABLE STORAGE BREAKDOWN */}
       {sectionTab === "tables" && (
         <>
-          <section className="card data-panel full-panel">
-            <div className="panel-heading report-panel-header">
-              <div>
+          <section className="card data-panel full-panel p-3.5 sm:p-5">
+            <div className="panel-heading report-panel-header flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
+              <div className="min-w-0">
                 <h2>All Database Tables &amp; Disk Footprint</h2>
                 <p>Live exact row count and disk usage (table + indexes) for every table in Supabase.</p>
               </div>
-              <label className="admin-filter-search" style={{ maxWidth: "300px" }}>
-                <Search size={15} />
+              <label className="admin-filter-search admin-storage-table-search w-full md:w-[300px] md:flex-none">
+                <Search size={15} className="shrink-0" />
                 <input
                   type="search"
                   value={localSearch}
@@ -821,7 +842,85 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
               </label>
             </div>
 
-            <div className="table-wrap">
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden">
+              {loading ? (
+                <div className="py-8 text-center">
+                  <span className="loading-inline">
+                    <span className="loading-spinner sm" aria-hidden="true" />
+                    Scanning PostgreSQL catalog…
+                  </span>
+                </div>
+              ) : filteredDbTables.length === 0 ? (
+                <div className="py-8 text-center text-sm opacity-75">
+                  No tables match your search.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {filteredDbTables.map((tbl) => {
+                    const cfg = TABLE_CONFIG_MAP[tbl.table_name];
+                    const pct = totalTableBytes > 0 ? Math.round((Number(tbl.total_bytes || 0) / totalTableBytes) * 100) : 0;
+                    const isClearable = CLEARABLE_TABLES.has(tbl.table_name) && Number(tbl.row_count) > 0;
+                    return (
+                      <article key={`mob-tbl-${tbl.table_name}`} className="storage-mobile-card">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="cred-id-pill">{tbl.table_name}</span>
+                          <span className="report-duration-chip">{tbl.total_pretty} · {pct}%</span>
+                        </div>
+                        <div className="storage-mobile-subtitle">{cfg?.label || "Database Table"}</div>
+                        <div className="report-progress-track">
+                          <div className="report-progress-fill" style={{ width: `${Math.max(2, pct)}%` }} />
+                        </div>
+                        <div className="storage-mobile-metrics">
+                          <div>
+                            <span>Rows</span>
+                            <strong>{Number(tbl.row_count || 0).toLocaleString()}</strong>
+                          </div>
+                          <div>
+                            <span>Data</span>
+                            <strong>{formatBytes(tbl.table_bytes)}</strong>
+                          </div>
+                          <div>
+                            <span>Indexes</span>
+                            <strong>{formatBytes(tbl.index_bytes)}</strong>
+                          </div>
+                        </div>
+                        <div className="storage-mobile-actions">
+                          <button
+                            type="button"
+                            className="button compact primary flex-1 justify-center"
+                            onClick={() => {
+                              setSelectedTable(tbl.table_name);
+                              setSectionTab("explorer");
+                              setLocalSearch("");
+                            }}
+                          >
+                            <Eye size={13} /> View Records
+                          </button>
+                          {isClearable && (
+                            <button
+                              type="button"
+                              className="button compact danger-outline justify-center"
+                              onClick={() =>
+                                setConfirmModal({
+                                  mode: "clear_table",
+                                  tableName: tbl.table_name,
+                                  rowCount: tbl.row_count,
+                                })
+                              }
+                            >
+                              <Trash2 size={13} /> Clear
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="table-wrap hidden md:block">
               <table>
                 <thead>
                   <tr>
@@ -917,7 +1016,7 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </div>
           </section>
 
-          <section className="card data-panel full-panel">
+          <section className="card data-panel full-panel p-3.5 sm:p-5">
             <div className="panel-heading report-panel-header">
               <div>
                 <h2>Supabase Storage Buckets</h2>
@@ -931,7 +1030,46 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
                 <FolderOpen size={13} /> Browse All Files
               </button>
             </div>
-            <div className="table-wrap">
+
+            {/* Mobile Bucket Cards (< md) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:hidden">
+              {(dbBuckets.length ? dbBuckets : [
+                { bucket_id: "course-materials", public: false, file_count: 0, total_pretty: "0 bytes" },
+                { bucket_id: "assignment-files", public: false, file_count: 0, total_pretty: "0 bytes" },
+              ]).map((b) => (
+                <article key={`mob-bkt-${b.bucket_id}`} className="storage-mobile-card">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="cred-id-pill">{b.bucket_id}</span>
+                    <span className={`badge ${b.public ? "amber" : "blue"}`}>{b.public ? "Public" : "Private RLS"}</span>
+                  </div>
+                  <div className="storage-mobile-metrics cols-2">
+                    <div>
+                      <span>Files</span>
+                      <strong>{b.file_count}</strong>
+                    </div>
+                    <div>
+                      <span>Total Size</span>
+                      <strong>{b.total_pretty}</strong>
+                    </div>
+                  </div>
+                  <div className="storage-mobile-actions">
+                    <button
+                      type="button"
+                      className="button compact w-full justify-center"
+                      onClick={() => {
+                        setBucketFilter(b.bucket_id);
+                        setFileCategory("bucket");
+                        setSectionTab("files");
+                      }}
+                    >
+                      <FolderOpen size={13} /> Open Bucket
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div className="table-wrap hidden md:block">
               <table>
                 <thead>
                   <tr>
@@ -1027,8 +1165,8 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
               })}
             </select>
 
-            <label className="admin-filter-search">
-              <Search size={15} />
+            <label className="admin-filter-search w-full lg:flex-1">
+              <Search size={15} className="shrink-0" />
               <input
                 type="search"
                 value={localSearch}
@@ -1045,7 +1183,85 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </div>
           )}
 
-          <div className="table-wrap">
+          {/* Mobile Record Explorer Cards (< md) */}
+          <div className="md:hidden">
+            {loadingTable ? (
+              <div className="py-8 text-center">
+                <span className="loading-inline">
+                  <span className="loading-spinner sm" aria-hidden="true" />
+                  Loading records from <code>{selectedTable}</code>…
+                </span>
+              </div>
+            ) : filteredExplorerRows.length === 0 ? (
+              <div className="py-8 text-center text-sm opacity-75">
+                No records found in <code>{selectedTable}</code>.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {filteredExplorerRows.map(({ row, key, summary }) => {
+                  const isProtected =
+                    selectedTable === "profiles" && (row.role === "superuser" || row.role === "admin");
+                  const checked = selectedKeys.has(key);
+                  return (
+                    <article key={`mob-exp-${key}`} className="storage-mobile-card">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <strong className="block text-sm font-semibold break-words">
+                            {String(summary.primary || "Record").slice(0, 120)}
+                          </strong>
+                          <small className="block text-xs opacity-75 break-words mt-0.5">
+                            {summary.secondary || "—"}
+                          </small>
+                        </div>
+                        {!isProtected ? (
+                          <button
+                            type="button"
+                            className="quiet-icon shrink-0"
+                            onClick={() => toggleSelection(key)}
+                            aria-label="Select row"
+                          >
+                            {checked ? <CheckSquare size={16} /> : <Square size={16} />}
+                          </button>
+                        ) : (
+                          <span className="badge blue shrink-0">Protected</span>
+                        )}
+                      </div>
+                      {summary.timestamp && (
+                        <small className="text-[11.5px] opacity-75">
+                          {new Date(summary.timestamp).toLocaleString("en-IN")}
+                        </small>
+                      )}
+                      <div className="storage-mobile-actions">
+                        <button
+                          type="button"
+                          className="button compact flex-1 justify-center"
+                          onClick={() => setInspectingRow({ table: selectedTable, row })}
+                        >
+                          <Code2 size={13} /> Inspect
+                        </button>
+                        {!isProtected && (
+                          <button
+                            type="button"
+                            className="button compact danger flex-1 justify-center"
+                            onClick={() =>
+                              setConfirmModal({
+                                mode: "db_rows",
+                                items: [{ row, key, summary }],
+                              })
+                            }
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="table-wrap hidden md:block">
             <table>
               <thead>
                 <tr>
@@ -1189,35 +1405,35 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
           <div className="cal-view-switcher flex flex-wrap w-full lg:w-auto mb-3.5" style={{ marginBottom: "14px" }}>
             <button
               type="button"
-              className={`cal-view-btn ${fileCategory === "all" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 sm:flex-none justify-center ${fileCategory === "all" ? "active" : ""}`}
               onClick={() => setFileCategory("all")}
             >
               <Layers size={14} /> All ({allFileResources.length})
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${fileCategory === "bucket" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 sm:flex-none justify-center ${fileCategory === "bucket" ? "active" : ""}`}
               onClick={() => setFileCategory("bucket")}
             >
               <FolderOpen size={14} /> Bucket Files ({bucketFiles.length})
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${fileCategory === "material" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 sm:flex-none justify-center ${fileCategory === "material" ? "active" : ""}`}
               onClick={() => setFileCategory("material")}
             >
               <BookOpen size={14} /> Materials ({materials.length})
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${fileCategory === "submission" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 sm:flex-none justify-center ${fileCategory === "submission" ? "active" : ""}`}
               onClick={() => setFileCategory("submission")}
             >
               <Upload size={14} /> Student Attachments ({allFileResources.filter((r) => r.kind === "submission").length})
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${fileCategory === "note" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 sm:flex-none justify-center ${fileCategory === "note" ? "active" : ""}`}
               onClick={() => setFileCategory("note")}
             >
               <FileText size={14} /> Notes &amp; Links ({allFileResources.filter((r) => r.kind === "note").length})
@@ -1245,7 +1461,59 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
             </select>
           </div>
 
-          <div className="table-wrap">
+          {/* Mobile Files & Media Cards (< md) */}
+          <div className="md:hidden">
+            {filteredFileResources.length === 0 ? (
+              <div className="py-8 text-center text-sm opacity-75">
+                No files or media attachments match the filter.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {filteredFileResources.map((item) => {
+                  const checked = selectedKeys.has(item.key);
+                  const canOpen = Boolean((item.bucket && item.path) || item.externalUrl);
+                  return (
+                    <article key={`mob-file-${item.key}`} className="storage-mobile-card">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <span className={`badge ${item.kind === "material" ? "green" : item.kind === "submission" ? "amber" : "blue"} mb-1.5`}>
+                            {item.kindLabel}
+                          </span>
+                          <strong className="block text-sm font-semibold break-words">{item.title}</strong>
+                          <small className="block text-xs opacity-75 break-all mt-0.5">{item.subtitle || "—"}</small>
+                        </div>
+                        <button type="button" className="quiet-icon shrink-0" onClick={() => toggleSelection(item.key)} aria-label="Select file">
+                          {checked ? <CheckSquare size={16} /> : <Square size={16} />}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs opacity-80">
+                        <span>{item.courseName}</span>
+                        <span>· {item.ownerName}</span>
+                        <span className="report-duration-chip"><HardDrive size={12} /> {item.sizeLabel}</span>
+                      </div>
+                      <div className="storage-mobile-actions">
+                        {canOpen && (
+                          <button type="button" className="button compact flex-1 justify-center" onClick={() => handleOpenFile(item)}>
+                            {item.externalUrl ? <ExternalLink size={13} /> : <Download size={13} />}
+                            {item.externalUrl ? "Open" : "Download"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button compact danger flex-1 justify-center"
+                          onClick={() => setConfirmModal({ mode: "files", items: [item] })}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="table-wrap hidden md:block">
             <table>
               <thead>
                 <tr>

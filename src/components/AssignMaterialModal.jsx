@@ -179,16 +179,7 @@ export default function AssignMaterialModal({
         <div className="assign-modal-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "16px" }}>
           <div style={{ display: "flex", gap: "12px", alignItems: "center", minWidth: 0, flex: 1 }}>
             <span
-              style={{
-                width: "44px",
-                height: "44px",
-                borderRadius: "10px",
-                background: material.drive_url ? "#eef2ff" : "#f1f5f9",
-                color: material.drive_url ? "#4f46e5" : "#475569",
-                display: "grid",
-                placeItems: "center",
-                flexShrink: 0,
-              }}
+              className={`assign-modal-hero-icon ${material.drive_url ? "is-drive" : "is-file"}`}
             >
               {material.drive_url ? <HardDrive size={22} /> : <BookOpen size={22} />}
             </span>
@@ -203,7 +194,7 @@ export default function AssignMaterialModal({
                     Campus-wide
                   </span>
                 )}
-                <span className="badge-view-only" style={{ background: "#eef2ff", color: "#4f46e5", fontSize: "11px" }}>
+                <span className="badge-view-only material-doc-pill">
                   {material.category || docType}
                 </span>
               </div>
@@ -247,20 +238,9 @@ export default function AssignMaterialModal({
         )}
 
         {/* Workflow Info Callout */}
-        <div
-          style={{
-            padding: "10px 14px",
-            background: "#f0fdf4",
-            border: "1px solid #bbf7d0",
-            borderRadius: "8px",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            marginBottom: "16px",
-          }}
-        >
-          <ShieldCheck size={18} style={{ color: "#166534", flexShrink: 0 }} />
-          <div style={{ fontSize: "12.5px", color: "#166534", lineHeight: 1.4 }}>
+        <div className="drive-callout-banner mb-4">
+          <ShieldCheck size={18} className="shrink-0" />
+          <div className="text-xs leading-relaxed">
             <strong>One-Time Upload, Individual Assignment:</strong> This note was uploaded once for Subject Code{" "}
             <strong>{course?.code || "Campus-wide"}</strong>. You can now grant or revoke access for each student separately below.
           </div>
@@ -268,133 +248,55 @@ export default function AssignMaterialModal({
 
         {/* Stats Summary */}
         <div className="assign-stats-grid grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
-          <div style={{ padding: "10px 14px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
-            <span style={{ fontSize: "11.5px", color: "var(--muted)", display: "block" }}>
+          <div className="assign-stat-card neutral">
+            <span>
               {material.course_id ? `Enrolled in ${course?.code || "Subject"}` : "Approved Students"}
             </span>
-            <strong style={{ fontSize: "18px", color: "var(--ink)" }}>{enrolledStudentsCount}</strong>
+            <strong>{enrolledStudentsCount}</strong>
           </div>
-          <div style={{ padding: "10px 14px", background: "#f0fdf4", borderRadius: "8px", border: "1px solid #bbf7d0" }}>
-            <span style={{ fontSize: "11.5px", color: "#166534", display: "block" }}>Assigned Access</span>
-            <strong style={{ fontSize: "18px", color: "#15803d" }}>
+          <div className="assign-stat-card assigned">
+            <span>Assigned Access</span>
+            <strong>
               {assignedCount} of {enrolledStudentsCount}
             </strong>
           </div>
-          <div style={{ padding: "10px 14px", background: "#eff6ff", borderRadius: "8px", border: "1px solid #bfdbfe" }}>
-            <span style={{ fontSize: "11.5px", color: "#1e40af", display: "block" }}>Unassigned (Locked)</span>
-            <strong style={{ fontSize: "18px", color: "#2563eb" }}>{unassignedCount}</strong>
+          <div className="assign-stat-card unassigned">
+            <span>Unassigned (Locked)</span>
+            <strong>{unassignedCount}</strong>
           </div>
         </div>
 
         {/* Currently Assigned Students Quick Tray */}
         {assignedStudents.length > 0 && (
-          <div
-            className="assign-quick-tray"
-            style={{
-              padding: "12px 14px",
-              background: "#f0fdf4",
-              border: "1px solid #86efac",
-              borderRadius: "10px",
-              marginBottom: "16px",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: "8px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <Users size={15} style={{ color: "#15803d" }} />
-                <strong style={{ fontSize: "13px", color: "#166534" }}>
+          <div className="assign-quick-tray">
+            <div className="assign-quick-tray-head">
+              <div className="flex items-center gap-1.5">
+                <Users size={15} className="assign-quick-tray-icon" />
+                <strong className="assign-quick-tray-title">
                   Assigned Students ({assignedStudents.length}):
                 </strong>
               </div>
-              <span
-                style={{
-                  fontSize: "10.5px",
-                  fontWeight: 700,
-                  color: "#166534",
-                  background: "#dcfce7",
-                  padding: "2px 8px",
-                  borderRadius: "12px",
-                  border: "1px solid #86efac",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "4px",
-                }}
-              >
+              <span className="material-assigned-status-pill">
                 <Check size={11} strokeWidth={3} /> Status: Assigned
               </span>
             </div>
 
-            <div
-              className="assign-quick-tray-grid"
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))",
-                gap: "8px",
-                maxHeight: "140px",
-                overflowY: "auto",
-              }}
-            >
+            <div className="assign-quick-tray-grid">
               {assignedStudents.map((s) => (
-                <div
-                  key={s.id}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "6px 8px",
-                    background: "#ffffff",
-                    borderRadius: "6px",
-                    border: "1px solid #bbf7d0",
-                    gap: "6px",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flex: 1 }}>
-                    <span
-                      style={{
-                        width: "22px",
-                        height: "22px",
-                        borderRadius: "50%",
-                        background: "#dcfce7",
-                        color: "#15803d",
-                        fontSize: "10.5px",
-                        fontWeight: 700,
-                        display: "grid",
-                        placeItems: "center",
-                        flexShrink: 0,
-                      }}
-                    >
+                <div key={s.id} className="material-assigned-student-row">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span className="material-assigned-avatar">
                       {(s.full_name || s.email).slice(0, 1).toUpperCase()}
                     </span>
                     <strong
-                      style={{
-                        fontSize: "12px",
-                        color: "var(--ink)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
+                      className="material-assigned-name"
                       title={s.full_name || s.email}
                     >
                       {s.full_name || s.email}
                     </strong>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
-                    <span
-                      style={{
-                        fontSize: "10px",
-                        fontWeight: 700,
-                        padding: "1px 5px",
-                        borderRadius: "4px",
-                        background: "#dcfce7",
-                        color: "#166534",
-                      }}
-                    >
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="material-assigned-check">
                       ✓ Assigned
                     </span>
                     <button
@@ -485,36 +387,19 @@ export default function AssignMaterialModal({
                 return (
                   <div
                     key={student.id}
-                    className="assign-student-row"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "10px 14px",
-                      borderBottom: idx === displayedStudents.length - 1 ? "none" : "1px solid var(--line)",
-                      background: isAssigned ? "#f0fdf4" : idx % 2 === 0 ? "#ffffff" : "#fcfcfd",
-                      gap: "12px",
-                      transition: "background 0.15s ease",
-                    }}
+                    className={`assign-student-row ${isAssigned ? "is-assigned" : idx % 2 === 0 ? "is-even" : "is-odd"}`}
+                    style={idx === displayedStudents.length - 1 ? { borderBottom: "none" } : undefined}
                   >
                     {/* Student Info */}
                     <div className="assign-student-info" style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
                       <span
-                        className="student-avatar"
-                        style={{
-                          width: "34px",
-                          height: "34px",
-                          fontSize: "13px",
-                          flexShrink: 0,
-                          background: isAssigned ? "#dcfce7" : "#e2e8f0",
-                          color: isAssigned ? "#15803d" : "#475569",
-                        }}
+                        className={`student-avatar assign-student-avatar ${isAssigned ? "is-assigned" : ""}`}
                       >
                         {(student.full_name || student.email).slice(0, 1).toUpperCase()}
                       </span>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                          <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <strong className="text-[13.5px] text-[var(--ink)] break-words">
                             {student.full_name || "Student"}
                           </strong>
                           {isEnrolled && (
@@ -527,33 +412,21 @@ export default function AssignMaterialModal({
                             </span>
                           )}
                           {student.timing && (
-                            <span style={{ fontSize: "11px", color: "var(--muted)" }}>
+                            <span className="text-[11px] text-[var(--muted)]">
                               · {student.timing}
                             </span>
                           )}
                         </div>
-                        <small style={{ color: "var(--muted)", fontSize: "12px", display: "block" }}>
+                        <small className="text-[var(--muted)] text-xs block break-all">
                           {student.email}
                         </small>
                       </div>
                     </div>
 
                     {/* Access Status & Action Button */}
-                    <div className="assign-student-actions" style={{ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 }}>
+                    <div className="assign-student-actions">
                       <span
-                        className="assign-status-badge"
-                        style={{
-                          fontSize: "11.5px",
-                          fontWeight: 700,
-                          padding: "4px 10px",
-                          borderRadius: "14px",
-                          background: isAssigned ? "#dcfce7" : "#f1f5f9",
-                          color: isAssigned ? "#166534" : "#64748b",
-                          border: isAssigned ? "1px solid #86efac" : "1px solid #e2e8f0",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "4px",
-                        }}
+                        className={`assign-status-badge ${isAssigned ? "is-assigned" : "is-unassigned"}`}
                       >
                         {isAssigned ? (
                           <>
@@ -568,10 +441,9 @@ export default function AssignMaterialModal({
 
                       <button
                         type="button"
-                        className={`button compact ${isAssigned ? "danger-outline" : "primary"}`}
+                        className={`button compact assign-action-btn ${isAssigned ? "danger-outline" : "primary"}`}
                         disabled={isToggling}
                         onClick={() => handleToggle(student.id, isAssigned)}
-                        style={{ minWidth: "125px", justifyContent: "center" }}
                       >
                         {isToggling ? (
                           "Updating…"

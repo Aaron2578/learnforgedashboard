@@ -52,6 +52,7 @@ import {
   Award,
   BadgeCheck,
   BarChart3,
+  Bell,
 } from "lucide-react";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
@@ -61,7 +62,7 @@ import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
-import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName } from "../lib/driveUtils.js";
+import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName, deleteStorageAttachment, downloadStorageBlob } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, partitionStudentsByCompletion } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
@@ -249,7 +250,25 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   const [assignmentQuestionFile, setAssignmentQuestionFile] = useState(null);
   const [assignmentQuestionUrl, setAssignmentQuestionUrl] = useState("");
   const [assignmentExistingQuestionFile, setAssignmentExistingQuestionFile] = useState(null);
+  const [assignmentStoreInStorage, setAssignmentStoreInStorage] = useState(true);
+  const [assignmentSubmissionMode, setAssignmentSubmissionMode] = useState("both");
   const [assignmentCourseFilter, setAssignmentCourseFilter] = useState("all");
+  const [trainerNotificationOpen, setTrainerNotificationOpen] = useState(false);
+  const [readTrainerNotifIds, setReadTrainerNotifIds] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("trainer_read_notif_ids") || "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+  const trainerNotificationRef = useRef(null);
+  const trainerNotifContextRef = useRef({
+    myTrainerAssignmentIds: new Set(),
+    myAssignedStudentIds: new Set(),
+    studentsById: {},
+    assignments: [],
+  });
   const [showSubmissionsModal, setShowSubmissionsModal] = useState(false);
   const [selectedAssignmentForSubmissions, setSelectedAssignmentForSubmissions] = useState(null);
   const [gradingState, setGradingState] = useState({});
@@ -523,7 +542,29 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       .on("postgres_changes", { event: "*", schema: "public", table: "assessment_recipients" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "assessment_attempts" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "assignments" }, debouncedTrainerReload)
-      .on("postgres_changes", { event: "*", schema: "public", table: "assignment_submissions" }, debouncedTrainerReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "assignment_submissions" }, (payload) => {
+        debouncedTrainerReload();
+        const row = payload?.new;
+        if (!row) return;
+        const isSubmissionEvent =
+          payload.eventType === "INSERT" ||
+          (payload.eventType === "UPDATE" &&
+            (payload.old?.file_path !== row.file_path ||
+              payload.old?.submitted_at !== row.submitted_at ||
+              payload.old?.submission_link !== row.submission_link));
+        if (!isSubmissionEvent) return;
+        const ctx = trainerNotifContextRef.current;
+        if (ctx.myTrainerAssignmentIds.has(row.assignment_id) || ctx.myAssignedStudentIds.has(row.student_id)) {
+          const stName = ctx.studentsById[row.student_id]?.full_name || ctx.studentsById[row.student_id]?.email || "A student";
+          const asTitle = ctx.assignments.find((a) => a.id === row.assignment_id)?.title || "an assignment";
+          const fileName = row.file_path
+            ? getSubmissionFileName(row.file_path, "assignment file")
+            : row.submission_link
+            ? "submission link"
+            : "submission";
+          setToast(`Student upload: ${stName} submitted ${fileName} for “${asTitle}” (View under Student Upload).`);
+        }
+      })
       .on("postgres_changes", { event: "*", schema: "public", table: "assignment_recipients" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_students" }, debouncedTrainerReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "course_enrollments" }, debouncedTrainerReload)
@@ -1114,6 +1155,80 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       myTrainerAssignmentIds.has(s.assignment_id) || myAssignedStudentIds.has(s.student_id)
     );
   }, [assignmentSubmissions, myTrainerAssignmentIds, myAssignedStudentIds]);
+
+  trainerNotifContextRef.current = {
+    myTrainerAssignmentIds,
+    myAssignedStudentIds,
+    studentsById,
+    assignments,
+  };
+
+  useEffect(() => {
+    function handleDocClick(event) {
+      if (trainerNotificationRef.current && !trainerNotificationRef.current.contains(event.target)) {
+        setTrainerNotificationOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleDocClick);
+    return () => document.removeEventListener("mousedown", handleDocClick);
+  }, []);
+
+  const trainerPendingUploadsCount = useMemo(() => {
+    return myTrainerSubmissions.filter(
+      (s) => (s.file_path || s.submission_link) && (s.grade === null || s.grade === undefined)
+    ).length;
+  }, [myTrainerSubmissions]);
+
+  const trainerUploadNotifications = useMemo(() => {
+    const readSet = new Set(readTrainerNotifIds);
+    return [...myTrainerSubmissions]
+      .filter((s) => Boolean(s.file_path || s.submission_link || s.submitted_at))
+      .sort((a, b) => new Date(b.submitted_at || 0).getTime() - new Date(a.submitted_at || 0).getTime())
+      .slice(0, 25)
+      .map((s) => {
+        const notifId = `tr-sub-${s.id}-${s.submitted_at || ""}`;
+        const student = studentsById[s.student_id];
+        const assignment = assignments.find((a) => a.id === s.assignment_id);
+        const studentLabel = student?.full_name || student?.email || "Student";
+        const fileLabel = s.file_path
+          ? getSubmissionFileName(s.file_path, "Uploaded file")
+          : s.submission_link
+          ? "External submission link"
+          : "Written response";
+        return {
+          id: notifId,
+          submission: s,
+          title: `${studentLabel} submitted assignment`,
+          body: `${assignment?.title || "Coursework"} · ${fileLabel}`,
+          time: s.submitted_at
+            ? new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(s.submitted_at))
+            : "Recently",
+          read: readSet.has(notifId),
+        };
+      });
+  }, [myTrainerSubmissions, readTrainerNotifIds, studentsById, assignments]);
+
+  const unreadTrainerNotifCount = useMemo(
+    () => trainerUploadNotifications.filter((n) => !n.read).length,
+    [trainerUploadNotifications]
+  );
+
+  function markTrainerNotifsRead(ids) {
+    setReadTrainerNotifIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids])).slice(-150);
+      try {
+        localStorage.setItem("trainer_read_notif_ids", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }
+
+  function openStudentUploadView(notifId = null) {
+    if (notifId) markTrainerNotifsRead([notifId]);
+    setTrainerNotificationOpen(false);
+    setActiveTab("Materials & Drive");
+    setMaterialActiveSubTab("submissions");
+  }
 
   // Load chat messages when a conversation is selected
   useEffect(() => {
@@ -1761,6 +1876,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     setAssignmentQuestionFile(null);
     setAssignmentQuestionUrl("");
     setAssignmentExistingQuestionFile(null);
+    setAssignmentStoreInStorage(true);
+    setAssignmentSubmissionMode("both");
   }
 
   function openCreateAssignmentModal(switchTab = false) {
@@ -1774,6 +1891,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     setAssignmentQuestionFile(null);
     setAssignmentQuestionUrl("");
     setAssignmentExistingQuestionFile(null);
+    setAssignmentStoreInStorage(true);
+    setAssignmentSubmissionMode("both");
     setShowAssignmentModal(true);
     if (switchTab) setActiveTab("Assignments");
   }
@@ -1834,6 +1953,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           }
         : null
     );
+    const resolvedMode = assignment.submission_mode || (assignment.store_submission_in_storage === false ? "link" : "both");
+    setAssignmentSubmissionMode(resolvedMode);
+    setAssignmentStoreInStorage(resolvedMode !== "link" && assignment.store_submission_in_storage !== false);
     setShowAssignmentModal(true);
   }
 
@@ -1868,20 +1990,29 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const qUrl = assignmentQuestionUrl.trim() || null;
 
       if (editingAssignment) {
-        const { error: updateErr } = await supabase
+        const updateAssignPayload = {
+          title: assignmentTitle.trim(),
+          description: assignmentDesc.trim(),
+          course_id: assignmentCourseId || null,
+          total_marks: Number(assignmentTotalMarks) || 100,
+          due_at: dueIso,
+          question_file_path: qFilePath,
+          question_file_name: qFileName,
+          question_file_type: qFileType,
+          question_url: qUrl,
+          store_submission_in_storage: assignmentStoreInStorage,
+          submission_mode: assignmentSubmissionMode,
+        };
+        let { error: updateErr } = await supabase
           .from("assignments")
-          .update({
-            title: assignmentTitle.trim(),
-            description: assignmentDesc.trim(),
-            course_id: assignmentCourseId || null,
-            total_marks: Number(assignmentTotalMarks) || 100,
-            due_at: dueIso,
-            question_file_path: qFilePath,
-            question_file_name: qFileName,
-            question_file_type: qFileType,
-            question_url: qUrl,
-          })
+          .update(updateAssignPayload)
           .eq("id", editingAssignment.id);
+
+        if (updateErr && /store_submission_in_storage|submission_mode|column|schema cache/i.test(updateErr.message || "")) {
+          const { store_submission_in_storage: _s, submission_mode: _m, ...legacyPayload } = updateAssignPayload;
+          const retry = await supabase.from("assignments").update(legacyPayload).eq("id", editingAssignment.id);
+          updateErr = retry.error;
+        }
 
         if (updateErr) throw updateErr;
 
@@ -1897,24 +2028,34 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         setToast("Assignment updated successfully!");
       } else {
-        const { data: newAssign, error: insertErr } = await supabase
+        const insertAssignPayload = {
+          title: assignmentTitle.trim(),
+          description: assignmentDesc.trim(),
+          course_id: assignmentCourseId || null,
+          trainer_id: activeTrainerId,
+          total_marks: Number(assignmentTotalMarks) || 100,
+          due_at: dueIso,
+          question_file_path: qFilePath,
+          question_file_name: qFileName,
+          question_file_type: qFileType,
+          question_url: qUrl,
+          published: true,
+          created_by: user.id,
+          store_submission_in_storage: assignmentStoreInStorage,
+          submission_mode: assignmentSubmissionMode,
+        };
+        let { data: newAssign, error: insertErr } = await supabase
           .from("assignments")
-          .insert({
-            title: assignmentTitle.trim(),
-            description: assignmentDesc.trim(),
-            course_id: assignmentCourseId || null,
-            trainer_id: activeTrainerId,
-            total_marks: Number(assignmentTotalMarks) || 100,
-            due_at: dueIso,
-            question_file_path: qFilePath,
-            question_file_name: qFileName,
-            question_file_type: qFileType,
-            question_url: qUrl,
-            published: true,
-            created_by: user.id,
-          })
+          .insert(insertAssignPayload)
           .select()
           .single();
+
+        if (insertErr && /store_submission_in_storage|submission_mode|column|schema cache/i.test(insertErr.message || "")) {
+          const { store_submission_in_storage: _s, submission_mode: _m, ...legacyPayload } = insertAssignPayload;
+          const retry = await supabase.from("assignments").insert(legacyPayload).select().single();
+          newAssign = retry.data;
+          insertErr = retry.error;
+        }
 
         if (insertErr) throw insertErr;
 
@@ -2197,6 +2338,28 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     }
   }
 
+  async function handleOpenSubmissionFileDirect(sub) {
+    const filePath = sub?.file_path;
+    const linkUrl = sub?.submission_link || (sub?.submission_type === "Link" ? sub?.answer_text : "");
+    if (!filePath && !linkUrl) return;
+    setError("");
+    try {
+      let targetUrl = await resolveStorageSignedUrl(supabase, filePath, linkUrl, "assignment-files");
+      if (!targetUrl && filePath && !filePath.startsWith("data:") && !/^https?:\/\//i.test(filePath)) {
+        const { blob, errorMessage } = await downloadStorageBlob(supabase, filePath, "assignment-files");
+        if (blob) {
+          targetUrl = URL.createObjectURL(blob);
+        } else if (errorMessage) {
+          throw new Error(errorMessage);
+        }
+      }
+      if (!targetUrl) throw new Error("Could not open this uploaded file.");
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError("Could not open file: " + (err?.message || "Unknown error"));
+    }
+  }
+
   async function handleDownloadSubmissionFile(filePath) {
     if (!filePath) return;
     setError("");
@@ -2219,12 +2382,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     setBusy(true);
     setError("");
     try {
-      let cleanPath = sub.file_path;
-      if (cleanPath.startsWith("assignment-files:")) {
-        cleanPath = cleanPath.replace("assignment-files:", "");
-      }
       try {
-        await supabase.storage.from("assignment-files").remove([cleanPath]);
+        await deleteStorageAttachment(supabase, sub.file_path, "assignment-files");
       } catch (stErr) {
         console.warn("Storage removal warning:", stErr);
       }
@@ -4376,28 +4535,20 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
             return (
               <article
-                className={`card admin-assignment-card ${isCompleted ? "task-completed-card" : ""}`}
+                className={`card admin-assignment-card trainer-grouped-task-card ${isCompleted ? "task-completed-card" : ""}`}
                 key={group.groupKey}
-                style={{ padding: "18px" }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
-                  <div className="trainer-note-main" style={{ display: "flex", gap: "12px", alignItems: "flex-start", flex: "1 1 260px", minWidth: 0 }}>
+                <div className="trainer-task-card-header">
+                  <div className="trainer-note-main">
                     <span
-                      className="portal-item-icon"
-                      style={{
-                        width: "40px",
-                        height: "40px",
-                        flexShrink: 0,
-                        background: isCompleted ? "#ecfdf5" : "#eef2ff",
-                        color: isCompleted ? "#059669" : "#4f46e5",
-                      }}
+                      className={`portal-item-icon task-card-hero-icon ${isCompleted ? "is-done" : ""}`}
                     >
                       {isNotesMode ? <FileText size={19} /> : <CheckCircle2 size={19} />}
                     </span>
 
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="trainer-students-filter-row" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <strong style={{ fontSize: "15.5px", color: "var(--ink)", textDecoration: isCompleted ? "line-through" : "none", overflowWrap: "anywhere" }}>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <strong className="task-card-heading" style={{ textDecoration: isCompleted ? "line-through" : "none" }}>
                           {record.title}
                         </strong>
                         {course && <span className="course-code-badge" style={{ fontSize: "11px" }}>{course.code}</span>}
@@ -4412,20 +4563,22 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         )}
                       </div>
 
-                      <p style={{ margin: "5px 0 0", fontSize: "12.5px", color: "var(--muted)" }}>
-                        {isNotesMode ? "Shared with" : "Assigned to"}{" "}
-                        <strong>{group.items.length} student{group.items.length === 1 ? "" : "s"}</strong>
-                        {course ? ` · ${course.name}` : ""}
+                      <div className="task-card-meta-row">
+                        <span>
+                          {isNotesMode ? "Shared with" : "Assigned to"}{" "}
+                          <strong>{group.items.length} student{group.items.length === 1 ? "" : "s"}</strong>
+                        </span>
+                        {course && <span>· {course.name}</span>}
                         {!isNotesMode && record.due_at && (
-                          <span style={{ marginLeft: "10px", color: "#d97706", fontWeight: 600 }}>
-                            Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(record.due_at))}
+                          <span className="task-card-due-chip">
+                            <Clock3 size={11} /> Due: {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(record.due_at))}
                           </span>
                         )}
-                      </p>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="trainer-note-actions" style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                  <div className="trainer-note-actions">
                     {!isNotesMode && (
                       <button
                         className="button compact"
@@ -4437,9 +4590,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       </button>
                     )}
                     <button
-                      className="button compact"
+                      className="button compact trainer-task-assign-btn"
                       type="button"
-                      style={{ background: "#e0e7ff", color: "#3730a3", borderColor: "#c7d2fe", fontWeight: 600 }}
                       onClick={() => {
                         setSelectedNoteToShare({ ...record, _existingStudentIds: group.studentIds });
                         setNoteShareTargetStudentIds([]);
@@ -4458,50 +4610,35 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <Pencil size={12} /> Edit
                     </button>
                     <button
-                      className="quiet-icon danger-icon"
+                      className="button compact danger"
                       type="button"
                       onClick={() => handleDeleteTaskGroup(group, isNotesMode)}
                       aria-label={isNotesMode ? "Delete note" : "Delete task"}
                       title={isNotesMode ? "Delete note for all shared students" : "Delete task for all assigned students"}
                     >
-                      <Trash2 size={15} />
+                      <Trash2 size={12} /> Delete
                     </button>
                   </div>
                 </div>
 
                 {cleanBody && (
-                  <p style={{ margin: "12px 0 0", fontSize: "13px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap", background: "#f8fafc", padding: "12px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                  <p className="task-body-callout">
                     {cleanBody}
                   </p>
                 )}
 
                 {driveUrl && (
-                  <div
-                    className="trainer-drive-bar"
-                    style={{
-                      marginTop: "12px",
-                      padding: "10px 14px",
-                      background: "#eff6ff",
-                      borderRadius: "8px",
-                      border: "1px solid #bfdbfe",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      flexWrap: "wrap",
-                      gap: "10px",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-                      <HardDrive size={16} style={{ color: "#2563eb", flexShrink: 0 }} />
-                      <span style={{ fontSize: "13px", fontWeight: 600, color: "#1e40af" }}>
+                  <div className="trainer-drive-bar">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <HardDrive size={16} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                      <span className="text-[13px] font-semibold truncate">
                         Google Drive Resource ({docType})
                       </span>
                     </div>
-                    <div className="trainer-drive-actions" style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    <div className="trainer-drive-actions">
                       <button
                         className="button compact"
                         type="button"
-                        style={{ fontSize: "11.5px", background: "#ffffff", borderColor: "#bfdbfe" }}
                         onClick={() =>
                           setViewingDoc({
                             title: record.title,
@@ -4513,38 +4650,29 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         <Eye size={12} /> Preview
                       </button>
                       <a
-                        className="button compact"
+                        className="button primary compact no-underline"
                         href={driveUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        style={{ fontSize: "11.5px", background: "#2563eb", color: "#ffffff", borderColor: "#2563eb", textDecoration: "none" }}
                       >
-                        <ExternalLink size={12} /> Open Drive Link
+                        <ExternalLink size={12} /> Open Drive
                       </a>
                     </div>
                   </div>
                 )}
 
                 {/* Assigned Students List Inside Single Card */}
-                <div
-                  style={{
-                    marginTop: "14px",
-                    padding: "12px",
-                    background: "#f8fafc",
-                    border: "1px solid var(--line)",
-                    borderRadius: "10px",
-                  }}
-                >
-                  <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--muted)", marginBottom: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--ink)" }}>
-                      <Users size={13} style={{ color: "#4f46e5" }} /> {isNotesMode ? "Shared With Students" : "Assigned Students"} ({sortedItems.length})
+                <div className="trainer-task-students-box">
+                  <div className="trainer-task-students-head">
+                    <span>
+                      <Users size={13} className="shrink-0" /> {isNotesMode ? "Shared With Students" : "Assigned Students"} ({sortedItems.length})
                     </span>
                     {!isNotesMode && (
-                      <span style={{ fontSize: "11px", fontWeight: 500 }}>Click status pill to mark Completed / Assigned</span>
+                      <small>Tap status to toggle Completed / Assigned</small>
                     )}
                   </div>
 
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  <div className="trainer-task-students-grid">
                     {sortedItems.map((item) => {
                       const st = studentsById[item.student_id];
                       const stName = st?.full_name || st?.email || "Student";
@@ -4552,53 +4680,47 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       return (
                         <div
                           key={item.id}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "8px",
-                            padding: "6px 10px",
-                            background: "#ffffff",
-                            border: `1px solid ${stDone ? "#bbf7d0" : "#e2e8f0"}`,
-                            borderRadius: "8px",
-                            fontSize: "12.5px",
-                            maxWidth: "100%",
-                          }}
+                          className={`trainer-task-student-chip ${stDone ? "is-done" : ""}`}
                         >
-                          <span
-                            className="student-avatar"
-                            style={{ width: "22px", height: "22px", fontSize: "10px", flexShrink: 0 }}
-                          >
-                            {stName.slice(0, 1).toUpperCase()}
-                          </span>
-                          <strong style={{ color: "var(--ink)", textDecoration: stDone ? "line-through" : "none" }}>
-                            {stName}
-                          </strong>
-                          {!isNotesMode && (
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span
+                              className="student-avatar shrink-0"
+                              style={{ width: "22px", height: "22px", fontSize: "10px" }}
+                            >
+                              {stName.slice(0, 1).toUpperCase()}
+                            </span>
+                            <strong className="truncate text-[12.5px]" style={{ color: "var(--ink)", textDecoration: stDone ? "line-through" : "none" }}>
+                              {stName}
+                            </strong>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!isNotesMode && (
+                              <button
+                                type="button"
+                                className={`badge ${stDone ? "green" : "amber"}`}
+                                style={{ border: "none", cursor: "pointer", padding: "3px 8px", fontSize: "11px" }}
+                                onClick={() => handleToggleTaskStatus(item)}
+                                title={stDone ? "Click to mark Assigned" : "Click to mark Completed"}
+                              >
+                                {stDone ? <><Check size={10} strokeWidth={3} /> Completed</> : <><Clock3 size={10} /> Assigned</>}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              className={`badge ${stDone ? "green" : "amber"}`}
-                              style={{ border: "none", cursor: "pointer", padding: "3px 8px", fontSize: "11px" }}
-                              onClick={() => handleToggleTaskStatus(item)}
-                              title={stDone ? "Click to mark Assigned" : "Click to mark Completed"}
+                              className="quiet-icon"
+                              style={{ padding: "2px", color: "var(--muted)" }}
+                              onClick={() =>
+                                handleDeleteTask(
+                                  item.id,
+                                  `Remove ${stName} from ${isNotesMode ? "note" : "task"} "${record.title}"?`
+                                )
+                              }
+                              title={`Remove ${stName}`}
+                              aria-label={`Remove ${stName}`}
                             >
-                              {stDone ? <><Check size={10} strokeWidth={3} /> Completed</> : <><Clock3 size={10} /> Assigned</>}
+                              <X size={13} />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="quiet-icon"
-                            style={{ padding: "2px", color: "var(--muted)" }}
-                            onClick={() =>
-                              handleDeleteTask(
-                                item.id,
-                                `Remove ${stName} from ${isNotesMode ? "note" : "task"} "${record.title}"?`
-                              )
-                            }
-                            title={`Remove ${stName}`}
-                            aria-label={`Remove ${stName}`}
-                          >
-                            <X size={13} />
-                          </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -4714,17 +4836,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </section>
 
         {/* Toolbar & Filter */}
-        <div className="trainer-filter-bar" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
-          <div className="trainer-scope-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "rgba(22, 163, 74, 0.1)", color: "#15803d", padding: "6px 14px", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px" }}>
+        <div className="trainer-filter-bar">
+          <div className="trainer-scope-pill">
             <Users size={14} /> My Assigned Students ({myAssignedStudents.length})
           </div>
 
-          <label className="trainer-filter-control" style={{ display: "inline-flex", alignItems: "center", gap: "6px", margin: 0 }}>
-            <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 600 }}>Filter Course:</span>
+          <label className="trainer-filter-control">
+            <span>Filter Course:</span>
             <select
               value={assignmentCourseFilter}
               onChange={(e) => setAssignmentCourseFilter(e.target.value)}
-              style={{ height: "34px", fontSize: "12px", padding: "0 8px", borderRadius: "6px", border: "1px solid var(--line)", background: "#fff" }}
             >
               <option value="all">All Courses ({myTrainerCourses.length})</option>
               {myTrainerCourses.map((c) => (
@@ -4782,27 +4903,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   </div>
 
                   {(assignment.question_file_path || assignment.question_url) && (
-                    <div
-                      style={{
-                        marginBottom: "12px",
-                        padding: "10px 12px",
-                        background: "#eef2ff",
-                        border: "1px solid #c7d2fe",
-                        borderRadius: "8px",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "8px",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12.5px", fontWeight: 700, color: "#3730a3" }}>
-                        <Paperclip size={13} />
-                        <span>{assignment.question_file_name || "Attached Question Document"}</span>
+                    <div className="trainer-assignment-question-box">
+                      <div className="trainer-assignment-question-title">
+                        <Paperclip size={13} className="shrink-0" />
+                        <span className="min-w-0 break-words">{assignment.question_file_name || "Attached Question Document"}</span>
                       </div>
-                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <div className="trainer-assignment-question-actions">
                         <button
                           type="button"
-                          className="button compact"
-                          style={{ background: "#fff", fontSize: "11.5px", minHeight: "28px" }}
+                          className="button compact trainer-question-btn"
                           onClick={() =>
                             openDocumentViewer({
                               title: assignment.question_file_name || `${assignment.title} · Questions`,
@@ -4819,8 +4928,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         {assignment.question_file_path && (
                           <button
                             type="button"
-                            className="button compact"
-                            style={{ background: "#fff", fontSize: "11.5px", minHeight: "28px" }}
+                            className="button compact trainer-question-btn"
                             onClick={() =>
                               triggerDocumentDownload(
                                 supabase,
@@ -4830,7 +4938,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                               )
                             }
                           >
-                            <Download size={12} /> Download File
+                            <Download size={12} /> Download
                           </button>
                         )}
                       </div>
@@ -4838,19 +4946,74 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   )}
 
                   {subs.length > 0 && (
-                    <div style={{ marginTop: "8px", padding: "8px 12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)", fontSize: "12px" }}>
-                      <strong style={{ color: "var(--ink)", display: "block", marginBottom: "4px" }}>
-                        Submissions: {subs.length} received ({subs.filter((s) => s.grade !== null).length} graded)
+                    <div className="assignment-uploaded-files-box">
+                      <strong className="assignment-uploaded-files-title">
+                        Submissions: {subs.length} received ({subs.filter((s) => s.grade !== null && s.grade !== undefined).length} graded)
                       </strong>
+                      {subs.filter((s) => s.file_path || s.submission_link).length > 0 && (
+                        <div className="assignment-uploaded-files-list">
+                          {subs
+                            .filter((s) => s.file_path || s.submission_link)
+                            .map((sub) => {
+                              const st = studentsById[sub.student_id];
+                              const stName = st?.full_name || st?.email || "Student";
+                              const subLink = sub.submission_link || (sub.submission_type === "Link" ? sub.answer_text : "");
+                              const fileLabel = sub.file_path
+                                ? getSubmissionFileName(sub.file_path, "Uploaded File")
+                                : "Submitted Link";
+                              return (
+                                <div key={`card-sub-${sub.id}`} className="assignment-uploaded-file-row">
+                                  <div className="assignment-uploaded-file-meta">
+                                    <FileText size={13} className="shrink-0" style={{ color: "var(--blue)" }} />
+                                    <div className="min-w-0">
+                                      <strong className="block truncate">{stName}</strong>
+                                      <small className="block truncate">{fileLabel}</small>
+                                    </div>
+                                  </div>
+                                  <div className="assignment-uploaded-file-btns">
+                                    {sub.file_path ? (
+                                      <button
+                                        type="button"
+                                        className="button compact primary"
+                                        onClick={() => handleOpenSubmissionFileDirect(sub)}
+                                        title={`Open ${fileLabel}`}
+                                      >
+                                        <ExternalLink size={12} /> <span>Open</span>
+                                      </button>
+                                    ) : subLink ? (
+                                      <a
+                                        className="button compact primary"
+                                        href={subLink}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        <ExternalLink size={12} /> <span>Open</span>
+                                      </a>
+                                    ) : null}
+                                    {sub.file_path && (
+                                      <button
+                                        type="button"
+                                        className="button compact"
+                                        onClick={() => handleDownloadSubmissionFile(sub.file_path)}
+                                        title={`Download ${fileLabel}`}
+                                      >
+                                        <Download size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                <div className="card-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "14px", borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
+                <div className="card-actions trainer-assignment-card-actions">
                   <button
                     className="button primary compact"
                     type="button"
-                    style={{ flex: "1 1 130px", minWidth: 0 }}
                     onClick={() => {
                       setSelectedAssignmentForSubmissions(assignment);
                       const state = {};
@@ -4861,12 +5024,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       setShowSubmissionsModal(true);
                     }}
                   >
-                    <CheckCircle2 size={13} /> Submissions ({subs.length})
+                    <CheckCircle2 size={14} /> <span>Submissions ({subs.length})</span>
                   </button>
                   <button
-                    className="button compact"
+                    className="button compact trainer-assign-pill-btn"
                     type="button"
-                    style={{ background: "#f0fdf4", color: "#166534", borderColor: "#bbf7d0", fontWeight: 600 }}
                     onClick={() => {
                       setSelectedAssignmentToAssign(assignment);
                       const currentRecips = recips.map((r) => r.student_id);
@@ -4875,7 +5037,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     }}
                     title="Assign or reassign this assignment individually to students"
                   >
-                    <Users size={12} /> Assign ({recips.length > 0 ? recips.length : myAssignedStudents.length})
+                    <Users size={14} /> <span>Assign ({recips.length > 0 ? recips.length : myAssignedStudents.length})</span>
                   </button>
                   <button
                     className="button compact"
@@ -4883,15 +5045,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     title="Edit assignment"
                     onClick={() => openEditAssignmentModal(assignment, recips)}
                   >
-                    <Pencil size={13} />
+                    <Pencil size={14} /> <span>Edit</span>
                   </button>
                   <button
-                    className="button compact danger-outline"
+                    className="button compact danger"
                     type="button"
                     title="Delete assignment"
                     onClick={() => handleDeleteAssignment(assignment.id)}
                   >
-                    <Trash2 size={13} />
+                    <Trash2 size={14} /> <span>Delete</span>
                   </button>
                 </div>
               </article>
@@ -5710,7 +5872,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             onClick={() => setMaterialActiveSubTab("submissions")}
           >
             <Upload size={15} />
-            <span>Student Submissions ({studentUploadedDocs.length})</span>
+            <span>Student Upload ({studentUploadedDocs.length})</span>
             {pendingEvalUploadsCount > 0 && (
               <span className="portal-tab-count pending">{pendingEvalUploadsCount}</span>
             )}
@@ -5830,6 +5992,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                                   <Download size={12} />
                                 </button>
                               )}
+                              {sub.file_path && (
+                                <button
+                                  className="button compact danger"
+                                  type="button"
+                                  onClick={() => handleDeleteStudentSubmissionFile(sub)}
+                                  title="Delete uploaded file"
+                                  aria-label={`Delete ${cleanName}`}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -5899,6 +6072,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                               title="Download submitted file"
                             >
                               <Download size={12} /> Download
+                            </button>
+                          )}
+                          {sub.file_path && (
+                            <button
+                              className="button compact danger"
+                              type="button"
+                              onClick={() => handleDeleteStudentSubmissionFile(sub)}
+                              title="Delete uploaded file"
+                            >
+                              <Trash2 size={12} /> Delete
                             </button>
                           )}
                         </div>
@@ -6480,7 +6663,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <span>Due {test.due_at ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(test.due_at)) : "Open deadline"}</span>
                     </div>
                     {test.external_url ? (
-                      <span className="badge" style={{ fontSize: "11px", background: "#fdf4ff", color: "#9333ea" }}>
+                      <span className="badge trainer-external-exam-badge">
                         External Exam Link
                       </span>
                     ) : (
@@ -8218,8 +8401,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             >
               <item.icon className="nav-icon" size={18} />
               <span>{item.label}</span>
-              {item.label === "Materials & Drive" && downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length > 0 && (
-                <span className="nav-count">{downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length}</span>
+              {item.label === "Materials & Drive" && (downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount) > 0 && (
+                <span className="nav-count" title="Pending student uploads & download requests">
+                  {downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount}
+                </span>
               )}
             </button>
           ))}
@@ -8427,6 +8612,62 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
 
             <ColorModeToggle className="topbar-theme-btn" />
+            <div className="notification-wrap" ref={trainerNotificationRef}>
+              <button
+                className="icon-button notification-button"
+                type="button"
+                aria-label={`Student upload notifications${unreadTrainerNotifCount ? `, ${unreadTrainerNotifCount} unread` : ""}`}
+                aria-expanded={trainerNotificationOpen}
+                onClick={() => setTrainerNotificationOpen((open) => !open)}
+                title="Student assignment upload notifications"
+              >
+                <Bell size={16} />
+                {unreadTrainerNotifCount > 0 && <span className="notification-dot" />}
+              </button>
+              {trainerNotificationOpen && (
+                <div className="notification-popover">
+                  <div className="popover-heading">
+                    <strong>Student Upload Alerts</strong>
+                    <button
+                      type="button"
+                      onClick={() => markTrainerNotifsRead(trainerUploadNotifications.map((n) => n.id))}
+                      disabled={!unreadTrainerNotifCount}
+                    >
+                      Mark all read
+                    </button>
+                  </div>
+                  {trainerUploadNotifications.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`notification-item ${item.read ? "read" : ""}`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => openStudentUploadView(item.id)}
+                    >
+                      <span className="notification-symbol"><Upload size={14} /></span>
+                      <span>
+                        <strong>{item.title}</strong>
+                        <span>{item.body}</span>
+                        <small>{item.time} · Click to open Student Upload</small>
+                      </span>
+                      {!item.read && <i className="unread-dot" />}
+                    </div>
+                  ))}
+                  {!trainerUploadNotifications.length && (
+                    <div className="empty-state">No student assignment uploads yet.</div>
+                  )}
+                  <div style={{ paddingTop: "10px", marginTop: "8px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "flex-end" }}>
+                    <button
+                      type="button"
+                      className="text-link"
+                      style={{ fontSize: "12px", fontWeight: 700 }}
+                      onClick={() => openStudentUploadView(null)}
+                    >
+                      Open Student Upload Tab →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             <span
               className="top-avatar"
               style={{ cursor: "pointer" }}
@@ -8502,7 +8743,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           {visibleTrainerNav.map((item) => {
             const pendingMaterialReqs =
               item.label === "Materials & Drive"
-                ? downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length
+                ? downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount
                 : 0;
             const badgeCount =
               item.label === "Internships"
@@ -8527,7 +8768,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           })}
         </nav>
 
-        <div className="content">
+        <div className={`content ${activeTab === "Code Lab" ? "code-lab-content" : ""}`}>
           {error && (
             <div className="portal-alert error" role="alert" style={{ marginBottom: "16px", display: "flex", flexDirection: "column", gap: "10px", alignItems: "stretch" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
@@ -8602,7 +8843,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div className="modal" style={{ maxWidth: "540px" }}>
             <div className="modal-heading">
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span className="portal-item-icon test" style={{ width: "38px", height: "38px", background: "#f5f3ff", color: "#7c3aed" }}>
+                <span className="portal-item-icon test" style={{ width: "38px", height: "38px" }}>
                   <ClipboardList size={18} />
                 </span>
                 <div>
@@ -8639,17 +8880,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </label>
 
               {/* Student Selection Checkboxes */}
-              <div style={{ marginTop: "14px", padding: "14px", background: "#f8fafc", borderRadius: "10px", border: "1px solid var(--line)" }}>
+              <div className="trainer-test-target-box">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "8px" }}>
                   <strong style={{ fontSize: "13.5px", color: "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <Users size={16} style={{ color: "#7c3aed" }} />
+                    <Users size={16} className="trainer-test-accent-icon" />
                     Target Students ({testTargetStudentIds.length} selected) *
                   </strong>
                   <div style={{ display: "flex", gap: "6px" }}>
                     <button
                       type="button"
-                      className="button compact"
-                      style={{ background: "#ede9fe", color: "#5b21b6", fontWeight: 700 }}
+                      className="button compact trainer-select-assigned-btn"
                       onClick={() => setTestTargetStudentIds(Array.from(myAssignedStudentIds))}
                     >
                       Select My Assigned ({myAssignedStudents.length})
@@ -8664,7 +8904,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   </div>
                 </div>
 
-                <div style={{ maxHeight: "200px", overflowY: "auto", border: "1px solid var(--line)", borderRadius: "6px", background: "#fff", padding: "4px" }}>
+                <div className="trainer-test-target-list">
                   {myAssignedStudents.map((student) => {
                     const isChecked = testTargetStudentIds.includes(student.id);
                     const isAlreadyAssigned = assessmentRecipients.some(
@@ -8674,17 +8914,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     return (
                       <label
                         key={student.id}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "8px",
-                          padding: "6px 8px",
-                          borderRadius: "4px",
-                          background: isChecked ? "#f5f3ff" : "#fff",
-                          cursor: "pointer",
-                          fontSize: "12.5px",
-                        }}
+                        className={`trainer-test-target-row ${isChecked ? "is-checked" : ""}`}
                       >
                         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                           <input
@@ -9152,7 +9382,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                       <span className="badge green">Present: {p}</span>
                       <span className="badge amber">Late: {l}</span>
                       <span className="badge rose">Absent: {a}</span>
-                      {h > 0 && <span className="badge" style={{ background: "#ede9fe", color: "#6d28d9" }}>Holiday: {h}</span>}
+                      {h > 0 && <span className="badge cal-holiday-pill">Holiday: {h}</span>}
                       <span className="badge blue">Overall: {pct}% Rate ({studentRecords.length} check-ins)</span>
                     </div>
                   );
@@ -9404,24 +9634,24 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               </label>
 
               {/* Question Sheet Upload (PDF / DOCX / Reference Link) */}
-              <div style={{ marginTop: "12px", padding: "12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                <strong style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12.5px", color: "var(--ink)", marginBottom: "8px" }}>
-                  <Paperclip size={14} style={{ color: "var(--blue)" }} />
+              <div className="assignment-modal-panel" style={{ marginTop: "12px" }}>
+                <strong className="assignment-modal-panel-title">
+                  <Paperclip size={14} className="shrink-0" style={{ color: "var(--blue)" }} />
                   <span>Attach Question Paper / File (PDF, DOCX, ZIP — Optional)</span>
                 </strong>
 
                 {assignmentExistingQuestionFile && !assignmentQuestionFile && (
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "8px 10px", background: "#eef2ff", border: "1px solid #c7d2fe", borderRadius: "6px", marginBottom: "8px", fontSize: "12px" }}>
-                    <span style={{ color: "#3730a3", fontWeight: 600 }}>
-                      Current file: {assignmentExistingQuestionFile.name}
+                  <div className="assignment-modal-attachment-pill">
+                    <span className="assignment-modal-attachment-name">
+                      <Paperclip size={14} className="shrink-0" />
+                      <span>Current file: <strong>{assignmentExistingQuestionFile.name}</strong></span>
                     </span>
                     <button
                       type="button"
                       className="button compact"
-                      style={{ fontSize: "11px", minHeight: "24px", padding: "2px 8px" }}
                       onClick={() => setAssignmentExistingQuestionFile(null)}
                     >
-                      Remove
+                      <Trash2 size={13} /> Remove
                     </button>
                   </div>
                 )}
@@ -9434,17 +9664,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     onChange={(e) => setAssignmentQuestionFile(e.target.files?.[0] || null)}
                   />
                   {assignmentQuestionFile && (
-                    <small style={{ color: "#15803d", fontWeight: 600, display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "4px" }}>
-                      <span>Selected: {assignmentQuestionFile.name} ({(assignmentQuestionFile.size / 1024).toFixed(0)} KB)</span>
+                    <div className="assignment-modal-file-note">
+                      <span>Selected: <strong>{assignmentQuestionFile.name}</strong> ({(assignmentQuestionFile.size / 1024).toFixed(0)} KB)</span>
                       <button
                         type="button"
-                        className="text-link"
-                        style={{ fontSize: "11px" }}
+                        className="button compact"
                         onClick={() => setAssignmentQuestionFile(null)}
                       >
                         Clear
                       </button>
-                    </small>
+                    </div>
                   )}
                 </label>
 
@@ -9459,17 +9688,55 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </label>
               </div>
 
+              {/* Student Upload & Cloud Storage Option */}
+              <div className="assignment-modal-storage-box" style={{ marginTop: "12px" }}>
+                <div className="assignment-modal-storage-head">
+                  <HardDrive size={15} className="shrink-0" />
+                  <div>
+                    <strong>Student Upload &amp; Cloud Storage Option</strong>
+                    <small>Store student submitted assignment files in Cloud Storage and notify on upload.</small>
+                  </div>
+                </div>
+                <label className="assignment-storage-check">
+                  <input
+                    type="checkbox"
+                    checked={assignmentStoreInStorage}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAssignmentStoreInStorage(checked);
+                      if (!checked) setAssignmentSubmissionMode("link");
+                      else if (assignmentSubmissionMode === "link") setAssignmentSubmissionMode("both");
+                    }}
+                  />
+                  <span>Store student uploaded assignment files in our Storage</span>
+                </label>
+                <label className="form-field" style={{ marginTop: "8px" }}>
+                  <span>Allowed Student Submission Type</span>
+                  <select
+                    value={assignmentSubmissionMode}
+                    onChange={(e) => {
+                      const mode = e.target.value;
+                      setAssignmentSubmissionMode(mode);
+                      setAssignmentStoreInStorage(mode !== "link");
+                    }}
+                  >
+                    <option value="both">File Upload (Store in Cloud Storage) or URL Link</option>
+                    <option value="file">File Upload Only (Required in Cloud Storage)</option>
+                    <option value="link">External Link / Text Only (Do Not Store Files)</option>
+                  </select>
+                </label>
+              </div>
+
               {/* Target Students */}
-              <div style={{ marginTop: "14px", padding: "12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                  <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>
+              <div className="assignment-modal-panel" style={{ marginTop: "14px" }}>
+                <div className="assignment-modal-roster-head">
+                  <strong>
                     Target Students ({assignmentTargetStudentIds.length} of {myAssignedStudents.length} selected)
                   </strong>
                   <div style={{ display: "flex", gap: "6px" }}>
                     <button
                       type="button"
                       className="button compact"
-                      style={{ fontSize: "11px" }}
                       onClick={() => setAssignmentTargetStudentIds(Array.from(myAssignedStudentIds))}
                     >
                       Select All
@@ -9477,7 +9744,6 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                     <button
                       type="button"
                       className="button compact"
-                      style={{ fontSize: "11px" }}
                       onClick={() => setAssignmentTargetStudentIds([])}
                     >
                       Clear
@@ -9485,11 +9751,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   </div>
                 </div>
 
-                <div style={{ maxHeight: "140px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "4px" }}>
+                <div className="assignment-student-check-list">
                   {myAssignedStudents.map((s) => {
                     const isChecked = assignmentTargetStudentIds.includes(s.id);
                     return (
-                      <label key={s.id} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", cursor: "pointer", padding: "3px 6px", borderRadius: "4px", background: isChecked ? "#eef2ff" : "#fff" }}>
+                      <label key={s.id} className={`assignment-student-check-row ${isChecked ? "is-checked" : ""}`}>
                         <input
                           type="checkbox"
                           checked={isChecked}
@@ -9618,8 +9884,16 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
                       <div style={{ marginTop: "10px", paddingTop: "10px", borderTop: "1px solid var(--line)" }}>
                         {/* Submission Deliverables (if any) */}
+                        {hasSubmission && sub.file_path && (
+                          <div className="assignment-modal-attachment-pill" style={{ marginBottom: "8px" }}>
+                            <span className="assignment-modal-attachment-name">
+                              <Paperclip size={13} className="shrink-0" />
+                              <span>Uploaded File: <strong>{cleanSubFileName}</strong></span>
+                            </span>
+                          </div>
+                        )}
                         {hasSubmission && (
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
+                          <div className="trainer-sub-modal-actions">
                             {(sub.file_path || subLink) && (
                               <button
                                 className="button primary compact"
@@ -9642,11 +9916,19 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                                 <button
                                   className="button compact"
                                   type="button"
+                                  onClick={() => handleOpenSubmissionFileDirect(sub)}
+                                  title={`Open ${cleanSubFileName}`}
+                                >
+                                  <ExternalLink size={13} /> Open
+                                </button>
+                                <button
+                                  className="button compact"
+                                  type="button"
                                   onClick={() => handleDownloadSubmissionFile(sub.file_path)}
                                   style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: "#f0fdf4", borderColor: "#bbf7d0", color: "#166534" }}
                                   title={`Download ${cleanSubFileName}`}
                                 >
-                                  <Download size={13} /> Download ({cleanSubFileName.slice(0, 24)}{cleanSubFileName.length > 24 ? "…" : ""})
+                                  <Download size={13} /> Download
                                 </button>
                                 <button
                                   className="button compact"
@@ -9679,9 +9961,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         )}
 
                         {/* Inline Grading Form for All Students */}
-                        <div className="trainer-inline-grade-row" style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", background: "#f8fafc", padding: "12px", borderRadius: "8px" }}>
-                          <label className="trainer-grade-score" style={{ display: "flex", alignItems: "center", gap: "6px", margin: 0 }}>
-                            <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>Score:</span>
+                        <div className="trainer-inline-grade-row">
+                          <label className="trainer-grade-score">
+                            <span>Score:</span>
                             <input
                               type="number"
                               min="0"
@@ -9695,9 +9977,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                                   [draftKey]: { ...(prev[draftKey] || {}), grade: e.target.value },
                                 }))
                               }
-                              style={{ width: "70px", height: "32px", fontSize: "12px", padding: "0 6px" }}
                             />
-                            <span style={{ fontSize: "12px", color: "var(--muted)" }}>/ {selectedAssignmentForSubmissions.total_marks || 100}</span>
+                            <small>/ {selectedAssignmentForSubmissions.total_marks || 100}</small>
                           </label>
 
                           <input
@@ -9710,34 +9991,35 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                                 [draftKey]: { ...(prev[draftKey] || {}), feedback: e.target.value },
                               }))
                             }
-                            style={{ flex: "1 1 160px", minWidth: 0, height: "32px", fontSize: "12px", padding: "0 8px" }}
                           />
 
-                          <button
-                            className="button primary compact"
-                            type="button"
-                            disabled={savingGradeId === draftKey}
-                            onClick={() => handleSaveGrade(selectedAssignmentForSubmissions.id, student.id, sub?.id, selectedAssignmentForSubmissions.total_marks || 100)}
-                          >
-                            <Check size={12} /> {savingGradeId === draftKey ? "Saving..." : sub?.graded_at ? "Update Grade" : "Save Grade"}
-                          </button>
-
-                          {!sub?.file_path && !subLink && (
+                          <div className="trainer-grading-btns">
                             <button
-                              className="button compact"
+                              className="button primary compact trainer-grade-save-btn"
                               type="button"
-                              onClick={() =>
-                                setEvaluatingSubmission({
-                                  assignment: selectedAssignmentForSubmissions,
-                                  student,
-                                  submission: sub || null,
-                                  course: assignCourse,
-                                })
-                              }
+                              disabled={savingGradeId === draftKey}
+                              onClick={() => handleSaveGrade(selectedAssignmentForSubmissions.id, student.id, sub?.id, selectedAssignmentForSubmissions.total_marks || 100)}
                             >
-                              <Eye size={12} /> Evaluate
+                              <Check size={14} /> <span>{savingGradeId === draftKey ? "Saving..." : sub?.graded_at ? "Update Grade" : "Save Grade"}</span>
                             </button>
-                          )}
+
+                            {!sub?.file_path && !subLink && (
+                              <button
+                                className="button compact trainer-grade-eval-btn"
+                                type="button"
+                                onClick={() =>
+                                  setEvaluatingSubmission({
+                                    assignment: selectedAssignmentForSubmissions,
+                                    student,
+                                    submission: sub || null,
+                                    course: assignCourse,
+                                  })
+                                }
+                              >
+                                <Eye size={14} /> <span>Evaluate</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         {sub?.graded_at && (
@@ -9767,7 +10049,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           <div className="modal" style={{ maxWidth: testDeliveryType === "built_in" ? "820px" : "600px" }}>
             <div className="modal-heading">
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span className="portal-item-icon test" style={{ width: "38px", height: "38px", background: "#f5f3ff", color: "#7c3aed" }}>
+                <span className="portal-item-icon test" style={{ width: "38px", height: "38px" }}>
                   <ClipboardList size={18} />
                 </span>
                 <div>
@@ -9872,7 +10154,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </div>
               )}
 
-              <div style={{ marginTop: "14px", padding: "12px", background: "#f8fafc", borderRadius: "8px", border: "1px solid var(--line)" }}>
+              <div className="trainer-test-target-box">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
                   <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>
                     Target Students ({testTargetStudentIds.length} of {myAssignedStudents.length} selected)
@@ -9897,11 +10179,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   </div>
                 </div>
 
-                <div style={{ maxHeight: "140px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "4px" }}>
+                <div className="trainer-test-target-list compact">
                   {myAssignedStudents.map((s) => {
                     const isChecked = testTargetStudentIds.includes(s.id);
                     return (
-                      <label key={s.id} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", cursor: "pointer", padding: "3px 6px", borderRadius: "4px", background: isChecked ? "#eef2ff" : "#fff" }}>
+                      <label key={s.id} className={`trainer-test-target-row compact ${isChecked ? "is-checked" : ""}`}>
                         <input
                           type="checkbox"
                           checked={isChecked}

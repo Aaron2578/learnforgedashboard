@@ -532,7 +532,7 @@ export default function AdminCredentialsView({
 
   return (
     <div className="admin-credentials-root">
-      <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+      <div className="page-heading flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
         <div className="min-w-0">
           <div className="eyebrow">Admin Security Vault</div>
           <h1>Credentials</h1>
@@ -540,50 +540,70 @@ export default function AdminCredentialsView({
             Manage Student and Trainer IDs, names, and login passwords in one place. Restricted strictly to Administrators.
           </p>
         </div>
-        <div className="heading-actions flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <div className="cal-view-switcher flex flex-wrap sm:flex-nowrap w-full sm:w-auto" role="group" aria-label="Credential directory type">
+        <div className="heading-actions credentials-heading-actions flex flex-col lg:flex-row lg:flex-wrap items-stretch lg:items-center gap-2 w-full xl:w-auto xl:justify-end">
+          <div
+            className="cal-view-switcher flex w-full lg:w-auto"
+            role="group"
+            aria-label="Credential directory type"
+          >
             <button
               type="button"
-              className={`cal-view-btn ${targetRole === "student" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 lg:flex-none justify-center whitespace-nowrap ${
+                targetRole === "student" ? "active" : ""
+              }`}
               onClick={() => setTargetRole("student")}
             >
               <Users size={14} /> Student Credentials
             </button>
             <button
               type="button"
-              className={`cal-view-btn ${targetRole === "trainer" ? "active" : ""}`}
+              className={`cal-view-btn flex-1 lg:flex-none justify-center whitespace-nowrap ${
+                targetRole === "trainer" ? "active" : ""
+              }`}
               onClick={() => setTargetRole("trainer")}
             >
               <GraduationCap size={14} /> Trainer Credentials
             </button>
           </div>
-          {unsetAccounts.length > 0 && (
+          <div className="credentials-export-grid grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+            {unsetAccounts.length > 0 && (
+              <button
+                type="button"
+                className="button col-span-2 sm:col-span-1 justify-center whitespace-nowrap"
+                disabled={bulkRevealing}
+                onClick={handleApplyDefaultToUnset}
+                title={`Set default password (${DEFAULT_CREDENTIAL_PASSWORD}) for all unset ${roleLabelPlural.toLowerCase()}`}
+              >
+                <KeyRound size={14} /> Set Default Password ({unsetAccounts.length})
+              </button>
+            )}
             <button
               type="button"
-              className="button"
+              className="button col-span-2 sm:col-span-1 justify-center whitespace-nowrap"
               disabled={bulkRevealing}
-              onClick={handleApplyDefaultToUnset}
-              title={`Set default password (${DEFAULT_CREDENTIAL_PASSWORD}) for all unset ${roleLabelPlural.toLowerCase()}`}
+              onClick={toggleAllReveal}
+              title={revealAll ? "Hide all passwords" : "Show all passwords"}
             >
-              <KeyRound size={14} /> Set Default Password ({unsetAccounts.length})
+              {revealAll ? <EyeOff size={14} /> : <Eye size={14} />}
+              {bulkRevealing ? "Loading…" : revealAll ? "Hide All Passwords" : "Show All Passwords"}
             </button>
-          )}
-          <button
-            type="button"
-            className="button"
-            disabled={bulkRevealing}
-            onClick={toggleAllReveal}
-            title={revealAll ? "Hide all passwords" : "Show all passwords"}
-          >
-            {revealAll ? <EyeOff size={14} /> : <Eye size={14} />}
-            {bulkRevealing ? "Loading…" : revealAll ? "Hide All Passwords" : "Show All Passwords"}
-          </button>
-          <button type="button" className="button" disabled={bulkRevealing} onClick={() => handleExport("csv")}>
-            <Download size={14} /> Export CSV
-          </button>
-          <button type="button" className="button primary" disabled={bulkRevealing} onClick={() => handleExport("excel")}>
-            <FileSpreadsheet size={14} /> Export Excel
-          </button>
+            <button
+              type="button"
+              className="button justify-center whitespace-nowrap"
+              disabled={bulkRevealing}
+              onClick={() => handleExport("csv")}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+            <button
+              type="button"
+              className="button primary justify-center whitespace-nowrap"
+              disabled={bulkRevealing}
+              onClick={() => handleExport("excel")}
+            >
+              <FileSpreadsheet size={14} /> Export Excel
+            </button>
+          </div>
         </div>
       </div>
 
@@ -593,20 +613,20 @@ export default function AdminCredentialsView({
         </div>
       )}
 
-      <div className="admin-mini-stats-row grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <div className="card admin-mini-stat">
+      <div className="admin-mini-stats-row grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
+        <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Total {roleLabelPlural}</span>
           <strong>{accounts.length}</strong>
         </div>
-        <div className="card admin-mini-stat">
+        <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Passwords Set</span>
           <strong>{recordedCount}</strong>
         </div>
-        <div className="card admin-mini-stat">
+        <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Matching Results</span>
           <strong>{filteredRows.length}</strong>
         </div>
-        <div className="card admin-mini-stat">
+        <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Access Policy</span>
           <strong className="admin-mini-stat-badge">
             <ShieldCheck size={14} /> Admin Only
@@ -614,7 +634,7 @@ export default function AdminCredentialsView({
         </div>
       </div>
 
-      <section className="card data-panel full-panel">
+      <section className="card data-panel full-panel p-3.5 sm:p-5">
         <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
           <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[220px]">
             <Search size={15} />
@@ -628,7 +648,7 @@ export default function AdminCredentialsView({
           </label>
 
           <select
-            className="admin-filter-select"
+            className="admin-filter-select w-full lg:w-auto"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label="Filter by approval status"
@@ -639,7 +659,7 @@ export default function AdminCredentialsView({
           </select>
 
           <select
-            className="admin-filter-select"
+            className="admin-filter-select w-full lg:w-auto"
             value={courseFilter}
             onChange={(e) => setCourseFilter(e.target.value)}
             aria-label="Filter by course"
@@ -652,12 +672,145 @@ export default function AdminCredentialsView({
             ))}
           </select>
 
-          <button type="button" className="button" onClick={loadData} disabled={loading}>
+          <button
+            type="button"
+            className="button sm:col-span-2 lg:w-auto justify-center"
+            onClick={loadData}
+            disabled={loading}
+          >
             <RefreshCw size={14} className={loading ? "spin-icon" : ""} /> Refresh
           </button>
         </div>
 
-        <div className="table-wrap">
+        {/* Mobile & Small Tablet Cards (< md) */}
+        <div className="md:hidden">
+          {loading ? (
+            <div className="py-8 text-center">
+              <span className="loading-inline">
+                <span className="loading-spinner sm" aria-hidden="true" />
+                Loading {targetRole} credentials…
+              </span>
+            </div>
+          ) : filteredRows.length === 0 ? (
+            <div className="py-8 text-center text-sm opacity-75">
+              No {targetRole} credentials match the current filter.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {filteredRows.map((row) => {
+                const revealed = isRowRevealed(row.id);
+                const isDecryptingRow = revealingId === row.id;
+                return (
+                  <article key={row.id} className="cred-mobile-card">
+                    <div className="cred-mobile-card-top">
+                      <span className="cred-id-pill" title={row.id}>
+                        {row.accountCode}
+                      </span>
+                      <span className={`badge ${row.is_approved ? "green" : "amber"}`}>
+                        {row.is_approved ? "Approved" : "Pending"}
+                      </span>
+                    </div>
+
+                    <div className="cred-mobile-card-identity">
+                      <strong>{row.full_name || `Unnamed ${roleLabel}`}</strong>
+                      <small>{row.email || "—"}</small>
+                    </div>
+
+                    <div className="cred-student-cell">
+                      {row.assignedCourses.length > 0 ? (
+                        <div className="cred-course-list">
+                          {row.assignedCourses.map((c) => (
+                            <span key={c.id} className="cred-course-pill">
+                              {c.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="cred-course-empty">No course assigned</span>
+                      )}
+                      {row.timing && (
+                        <span className="cred-timing-pill mt-1">
+                          <Clock3 size={12} />
+                          <span>{row.timing}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="cred-mobile-password-box">
+                      <span className="cred-mobile-password-label">Password</span>
+                      <div className="cred-password-cell min-w-0">
+                        <code
+                          className={`cred-password-value truncate max-w-[155px] ${
+                            row.hasPassword ? "" : "is-empty"
+                          }`}
+                        >
+                          {row.hasPassword
+                            ? revealed
+                              ? row.decryptedPassword
+                              : "••••••••"
+                            : "Not set"}
+                        </code>
+                        {row.hasPassword && (
+                          <button
+                            type="button"
+                            className="quiet-icon shrink-0"
+                            disabled={isDecryptingRow}
+                            onClick={() => toggleRowReveal(row)}
+                            title={revealed ? "Hide password" : "Show password"}
+                            aria-label={revealed ? "Hide password" : "Show password"}
+                          >
+                            {isDecryptingRow ? (
+                              <RefreshCw size={14} className="spin-icon" />
+                            ) : revealed ? (
+                              <EyeOff size={15} />
+                            ) : (
+                              <Eye size={15} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="cred-mobile-actions">
+                      <button
+                        type="button"
+                        className="button compact flex-1 justify-center"
+                        onClick={() => copyRowCredentials(row)}
+                        title={`Copy ${targetRole} credentials`}
+                      >
+                        {copiedId === row.id ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedId === row.id ? "Copied" : "Copy"}
+                      </button>
+                      <button
+                        type="button"
+                        className="button compact primary flex-1 justify-center"
+                        onClick={() => openEditModal(row)}
+                        title={`Set or reset ${targetRole} password`}
+                      >
+                        <Pencil size={13} />
+                        {row.hasPassword ? "Reset" : "Set Password"}
+                      </button>
+                      {row.hasPassword && (
+                        <button
+                          type="button"
+                          className="button compact danger"
+                          onClick={() => handleClearPassword(row)}
+                          title="Remove stored password from list"
+                          aria-label="Remove stored password"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop & Tablet Table (>= md) */}
+        <div className="table-wrap hidden md:block">
           <table>
             <thead>
               <tr>
@@ -805,20 +958,20 @@ export default function AdminCredentialsView({
             if (e.target === e.currentTarget && !saving) setEditingAccount(null);
           }}
         >
-          <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "480px" }}>
+          <div className="modal w-full max-w-[480px] p-4 sm:p-6" role="dialog" aria-modal="true">
             <div className="modal-heading">
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span className="portal-item-icon assignment" style={{ width: "38px", height: "38px" }}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="portal-item-icon assignment shrink-0" style={{ width: "38px", height: "38px" }}>
                   <KeyRound size={18} />
                 </span>
-                <div>
-                  <h2>Manage {roleLabel} Credential</h2>
-                  <p>{editingAccount.full_name || editingAccount.email}</p>
+                <div className="min-w-0">
+                  <h2 className="truncate">Manage {roleLabel} Credential</h2>
+                  <p className="truncate">{editingAccount.full_name || editingAccount.email}</p>
                 </div>
               </div>
               <button
                 type="button"
-                className="quiet-icon"
+                className="quiet-icon shrink-0"
                 onClick={() => !saving && setEditingAccount(null)}
                 aria-label="Close modal"
               >
@@ -864,16 +1017,16 @@ export default function AdminCredentialsView({
                 </div>
               )}
 
-              <div className="form-actions">
+              <div className="form-actions flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
                 <button
                   type="button"
-                  className="button"
+                  className="button w-full sm:w-auto justify-center"
                   onClick={() => setEditingAccount(null)}
                   disabled={saving}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="button primary" disabled={saving}>
+                <button type="submit" className="button primary w-full sm:w-auto justify-center" disabled={saving}>
                   <KeyRound size={14} /> {saving ? "Saving…" : "Save Credential"}
                 </button>
               </div>
