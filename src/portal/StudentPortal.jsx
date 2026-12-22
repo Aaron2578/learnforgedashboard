@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Award, BookOpen, Briefcase, CalendarCheck, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
+  ArrowLeft, ArrowRight, Award, BadgeCheck, BookOpen, Briefcase, CalendarCheck, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
   Copy, Download, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
   Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Moon, Paperclip, Plus, RotateCcw, Send,
   Settings, Shield, ShieldCheck, Sparkles, Star, Sun, Trash2, Unlock, Upload, User, Users, X,
@@ -1731,11 +1731,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
               {/* Submission Receipt */}
               {submission && (
-                <div className="submission-receipt" style={{ marginTop: "12px", padding: "12px 14px", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <CheckCircle2 size={16} style={{ color: "#16a34a" }} />
-                      <span style={{ fontSize: "13px", fontWeight: 700, color: "#166534" }}>
+                <div className="submission-receipt assignment-completion-card">
+                  <div className="assignment-completion-head">
+                    <div className="assignment-completion-status">
+                      <CheckCircle2 size={16} className="assignment-completion-icon" />
+                      <span className="assignment-completion-title">
                         Status: Completed · Submitted {submission?.submitted_at ? dateLabel(submission.submitted_at, "Recently") : "Recently"}
                       </span>
                       <span className="badge blue" style={{ fontSize: "10.5px" }}>
@@ -1749,33 +1749,30 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     )}
                   </div>
 
-                  <div className="student-submission-files" style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "10px", width: "100%" }}>
+                  <div className="student-submission-files">
                     {submission.submission_link && (
                       <a
                         href={submission.submission_link}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="button compact student-submission-url-btn"
-                        style={{ background: "#ffffff", borderColor: "#93c5fd", color: "#1d4ed8", display: "inline-flex", alignItems: "center", gap: "5px", textDecoration: "none", maxWidth: "100%" }}
                       >
                         <ExternalLink size={13} /> Open Submitted URL ({String(submission.submission_link || "").slice(0, 32)}...)
                       </a>
                     )}
                     {submission.file_path && (
-                      <div className="student-submission-file-actions" style={{ display: "inline-flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                      <div className="student-submission-file-actions">
                         <button
-                          className="button compact"
+                          className="button compact assignment-download-btn"
                           type="button"
-                          style={{ background: "#ffffff", borderColor: "#86efac", color: "#15803d", display: "inline-flex", alignItems: "center", gap: "5px" }}
                           onClick={() => openSubmissionFile(submission.file_path)}
                         >
                           <Download size={13} /> Download Submitted Document
                         </button>
                         {!submission.graded_at && (
                           <button
-                            className="button compact"
+                            className="button compact assignment-remove-btn"
                             type="button"
-                            style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b", display: "inline-flex", alignItems: "center", gap: "5px" }}
                             onClick={() => removeSubmissionFile(assignment, submission)}
                             title="Delete uploaded file"
                           >
@@ -1787,13 +1784,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   </div>
 
                   {submission.answer_text && submission.submission_type === "File" && (
-                    <p style={{ margin: "8px 0 0", fontSize: "12.5px", color: "#334155" }}>
+                    <p className="assignment-completion-note">
                       <strong>Note:</strong> {submission.answer_text}
                     </p>
                   )}
 
                   {submission.feedback && (
-                    <div style={{ marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #dcfce7", fontSize: "12.5px", color: "#14532d" }}>
+                    <div className="assignment-completion-feedback">
                       <strong>Instructor Feedback:</strong> {submission.feedback}
                     </div>
                   )}
@@ -3484,15 +3481,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             <div className="metric-foot">Campus &amp; official holidays</div>
           </article>
           {classCompletionSummary.isAllCompleted || classCompletionSummary.completedCount > 0 ? (
-            <article className="card metric-card" style={{ borderColor: "#86efac", background: "#f0fdf4" }}>
+            <article className="card metric-card student-att-completed-card">
               <div className="metric-top">
                 <span>Class Status</span>
                 <span className="metric-icon green"><CheckCircle2 size={17} /></span>
               </div>
-              <div className="metric-value" style={{ color: "#166534", fontSize: "20px" }}>
+              <div className="metric-value student-att-completed-value">
                 {classCompletionSummary.isAllCompleted ? "Completed" : `${classCompletionSummary.completedCount}/${classCompletionSummary.totalCount}`}
               </div>
-              <div className="metric-foot" style={{ color: "#166534" }}>
+              <div className="metric-foot student-att-completed-foot">
                 {classCompletionSummary.isAllCompleted ? "All classes completed · Attendance closed" : "Completed classes locked"}
               </div>
             </article>
@@ -3826,16 +3823,16 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     return (
                       <div
                         key={rev.id}
-                        style={{
-                          padding: "11px 13px",
-                          borderRadius: "8px",
-                          background: "#f8fafc",
-                          border: "1px solid var(--line)",
-                        }}
+                        className="lf-review-card"
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
                           <div>
-                            <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                            <div className="lf-review-name-row">
+                              <strong style={{ fontSize: "12.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                              <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                                <BadgeCheck size={13} />
+                              </span>
+                            </div>
                             {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
                           </div>
                           <StarRow rating={rev.rating} size={12} />
@@ -3846,7 +3843,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           </div>
                         )}
                         {rev.review_text && (
-                          <p style={{ margin: "5px 0 4px", fontSize: "12px", color: "var(--ink)", lineHeight: 1.45, ...(showAllOverviewReviews ? {} : { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }) }}>
+                          <p className={`lf-review-text ${showAllOverviewReviews ? "" : "lf-review-text-clamp"}`}>
                             {rev.review_text}
                           </p>
                         )}
@@ -4002,7 +3999,12 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                     <div>
-                      <strong style={{ fontSize: "12.5px", color: "#1d4ed8", display: "block" }}>Your Submitted Rating &amp; Feedback</strong>
+                      <div className="lf-review-name-row">
+                        <strong style={{ fontSize: "12.5px", color: "#1d4ed8" }}>Your Submitted Rating &amp; Feedback</strong>
+                        <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                          <BadgeCheck size={14} />
+                        </span>
+                      </div>
                       {(myRev.student_name || myRev.designation) && (
                         <small style={{ fontSize: "11.5px", color: "var(--muted)" }}>
                           {myRev.student_name || activeStudent?.full_name}
@@ -4012,7 +4014,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                     </div>
                     <StarRow rating={myRev.rating} size={13} />
                   </div>
-                  <p style={{ margin: "6px 0 0", fontSize: "13px", color: "var(--ink)" }}>{myRev.review_text}</p>
+                  <p className="lf-review-text">{myRev.review_text}</p>
                 </div>
               ) : null}
 
@@ -4305,10 +4307,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       const meta = formatReviewerMeta(rev);
                       const revDate = getReviewTimestamp(rev);
                       return (
-                        <div key={rev.id} style={{ padding: "12px 14px", borderRadius: "10px", background: "#f8fafc", border: "1px solid var(--line)" }}>
+                        <div key={rev.id} className="lf-review-card">
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
                             <div>
-                              <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                              <div className="lf-review-name-row">
+                                <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                                <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                                  <BadgeCheck size={14} />
+                                </span>
+                              </div>
                               {meta && <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "1px" }}>{meta}</div>}
                             </div>
                             <StarRow rating={rev.rating} size={13} />
@@ -4319,7 +4326,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                             </div>
                           )}
                           {rev.review_text && (
-                            <p style={{ margin: "6px 0 6px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                            <p className="lf-review-text">
                               {rev.review_text}
                             </p>
                           )}

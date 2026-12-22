@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  BadgeCheck,
   BookOpen,
   CheckCircle2,
   Clock3,
@@ -277,7 +278,7 @@ export default function TrainerProfileReviewsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal w-full max-w-[660px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
+      <div className="modal trainer-profile-reviews-modal w-full max-w-[660px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         {/* Header */}
         <div className="modal-heading" style={{ marginBottom: "16px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
@@ -314,11 +315,11 @@ export default function TrainerProfileReviewsModal({
               )}
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div className="trainer-modal-header-actions">
             {isOwnProfile && onEditProfile && (
               <button
                 type="button"
-                className="button compact"
+                className="button compact trainer-modal-edit-btn"
                 onClick={() => {
                   onClose();
                   onEditProfile();
@@ -342,7 +343,7 @@ export default function TrainerProfileReviewsModal({
             marginBottom: "18px",
           }}
         >
-          <div style={{ padding: "14px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
+          <div className="trainer-modal-summary-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
               <span style={{ fontSize: "11px", textTransform: "uppercase", fontWeight: 700, color: "var(--muted)" }}>
                 Trainer Rating
@@ -364,7 +365,7 @@ export default function TrainerProfileReviewsModal({
             </div>
           </div>
 
-          <div style={{ padding: "14px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
+          <div className="trainer-modal-summary-card">
             <span style={{ fontSize: "11px", textTransform: "uppercase", fontWeight: 700, color: "var(--muted)" }}>
               Assigned Courses ({trainerCourses.length})
             </span>
@@ -843,9 +844,14 @@ export default function TrainerProfileReviewsModal({
                         </span>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                            <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
-                              {rev.student_name || "Student"}
-                            </strong>
+                            <div className="lf-review-name-row">
+                              <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
+                                {rev.student_name || "Student"}
+                              </strong>
+                              <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                                <BadgeCheck size={14} />
+                              </span>
+                            </div>
                             {rev.course_name && (
                               <span className="course-code-badge" style={{ fontSize: "10px", padding: "1px 6px" }}>
                                 <BookOpen size={9} /> {rev.course_name}
@@ -898,12 +904,12 @@ export default function TrainerProfileReviewsModal({
                     </div>
 
                     {rev.review_text && (
-                      <p style={{ margin: "8px 0 0", fontSize: "13px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                      <p className="lf-review-text">
                         {rev.review_text}
                       </p>
                     )}
                     {extraPraise && (
-                      <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
+                      <p className="lf-review-extra">
                         &ldquo;{extraPraise}&rdquo;
                       </p>
                     )}
@@ -914,7 +920,7 @@ export default function TrainerProfileReviewsModal({
               })}
             </div>
           ) : (
-            <div className="card portal-empty" style={{ padding: "24px", background: "#f8fafc" }}>
+            <div className="card portal-empty trainer-modal-empty">
               <Star size={22} />
               <strong>No reviews yet</strong>
               <span>

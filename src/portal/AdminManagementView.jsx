@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, BarChart3, BookOpen, Briefcase, CalendarClock, CalendarPlus, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
+  ArrowRight, BadgeCheck, BarChart3, BookOpen, Briefcase, CalendarClock, CalendarPlus, Check, CheckCircle2, Clock3, Copy, Database, ExternalLink, Eye,
   FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, Link2, Lock, LogOut, Mail, MapPin,
   Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Star, Trash2, Upload, Users, X
 } from "lucide-react";
@@ -3855,7 +3855,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
                       <div>
-                        <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                        <div className="lf-review-name-row">
+                          <strong style={{ fontSize: "13px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                          <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                            <BadgeCheck size={14} />
+                          </span>
+                        </div>
                         {meta && <div style={{ fontSize: "11px", color: "var(--muted)" }}>{meta}</div>}
                       </div>
                       <span className="badge amber" style={{ fontSize: "11px", padding: "2px 7px", background: "#fef3c7", color: "#92400e" }}>
@@ -3875,7 +3880,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       )}
                     </div>
                     {rev.review_text && (
-                      <p style={{ margin: "6px 0 4px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                      <p className="lf-review-text lf-review-text-clamp">
                         {rev.review_text}
                       </p>
                     )}
@@ -4900,16 +4905,16 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 return (
                   <article
                     key={rev.id}
-                    style={{
-                      padding: "14px",
-                      borderRadius: "10px",
-                      background: "#f8fafc",
-                      border: "1px solid var(--line)",
-                    }}
+                    className="lf-review-card"
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
                       <div>
-                        <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                        <div className="lf-review-name-row">
+                          <strong style={{ fontSize: "13.5px", color: "var(--ink)" }}>{rev.student_name || "Student"}</strong>
+                          <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                            <BadgeCheck size={14} />
+                          </span>
+                        </div>
                         {meta && <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "1px" }}>{meta}</div>}
                         {rev.reviewer_email && (
                           <div style={{ fontSize: "11px", color: "var(--muted)" }}>{rev.reviewer_email}</div>
@@ -4937,12 +4942,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     </div>
 
                     {rev.review_text && (
-                      <p style={{ margin: "8px 0 6px", fontSize: "12.5px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                      <p className="lf-review-text">
                         {rev.review_text}
                       </p>
                     )}
                     {extraPraise && (
-                      <p style={{ margin: "4px 0 6px", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
+                      <p className="lf-review-extra">
                         &ldquo;{extraPraise}&rdquo;
                       </p>
                     )}
@@ -5218,23 +5223,19 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 return (
                   <article
                     key={rev.id}
-                    style={{
-                      padding: "16px",
-                      borderRadius: "12px",
-                      background: "#f8fafc",
-                      border: "1px solid var(--line)",
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "space-between",
-                      gap: "10px",
-                    }}
+                    className="lf-review-card lf-review-card-spacious"
                   >
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
                         <div style={{ minWidth: 0 }}>
-                          <strong style={{ fontSize: "14px", color: "var(--ink)", display: "block" }}>
-                            {rev.student_name || "Student"}
-                          </strong>
+                          <div className="lf-review-name-row">
+                            <strong style={{ fontSize: "14px", color: "var(--ink)" }}>
+                              {rev.student_name || "Student"}
+                            </strong>
+                            <span className="lf-review-verified-icon" title="Authorised & Verified Review" aria-label="Authorised & Verified Review">
+                              <BadgeCheck size={15} />
+                            </span>
+                          </div>
                           {meta && <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "2px" }}>{meta}</div>}
                           {rev.reviewer_email && (
                             <div style={{ fontSize: "11px", color: "var(--muted)" }}>{rev.reviewer_email}</div>
@@ -5260,12 +5261,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       </div>
 
                       {rev.review_text && (
-                        <p style={{ margin: "10px 0 4px", fontSize: "13px", color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                        <p className="lf-review-text">
                           {rev.review_text}
                         </p>
                       )}
                       {extraPraise && (
-                        <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--muted)", fontStyle: "italic", lineHeight: 1.45 }}>
+                        <p className="lf-review-extra">
                           &ldquo;{extraPraise}&rdquo;
                         </p>
                       )}

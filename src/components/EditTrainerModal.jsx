@@ -46,7 +46,7 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal w-full max-w-[540px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
+      <div className="modal edit-trainer-modal w-full max-w-[540px] max-h-[92dvh] overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true">
         <div className="modal-heading">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span
@@ -88,7 +88,7 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
               type="email"
               disabled
               value={trainer.email || ""}
-              style={{ background: "#f8fafc", color: "var(--muted)" }}
+              className="edit-trainer-email-input"
             />
           </label>
 
@@ -118,15 +118,7 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
                 <button
                   key={preset}
                   type="button"
-                  className="button compact"
-                  style={{
-                    fontSize: "11px",
-                    padding: "3px 8px",
-                    background: timing === preset ? "#eff6ff" : "#f8fafc",
-                    borderColor: timing === preset ? "#93c5fd" : "#e2e8f0",
-                    color: timing === preset ? "#1d4ed8" : "#475569",
-                    fontWeight: timing === preset ? 700 : 500,
-                  }}
+                  className={`button compact edit-trainer-preset-btn ${timing === preset ? "is-selected" : ""}`}
                   onClick={() => setTiming(preset)}
                 >
                   <Clock3 size={11} /> {preset.split(" ")[0]} ({preset.match(/\((.*?)\)/)?.[1] || preset})
@@ -136,43 +128,16 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
           </label>
 
           {!isOwnProfile && (
-            <div
-              style={{
-                marginTop: "18px",
-                padding: "12px 14px",
-                background: isApproved ? "#f0fdf4" : "#fef2f2",
-                borderRadius: "8px",
-                border: `1px solid ${isApproved ? "#bbf7d0" : "#fecaca"}`,
-              }}
-            >
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                  fontSize: "13px",
-                  color: isApproved ? "#166534" : "#991b1b",
-                }}
-              >
+            <div className={`edit-trainer-status-box ${isApproved ? "is-active" : "is-suspended"}`}>
+              <label className="edit-trainer-status-label">
                 <input
                   type="checkbox"
                   checked={isApproved}
                   onChange={(e) => setIsApproved(e.target.checked)}
-                  style={{ width: "16px", height: "16px", cursor: "pointer", accentColor: "#16a34a" }}
                 />
                 <span>Account Active (Allowed to sign in &amp; instruct students)</span>
               </label>
-              <small
-                style={{
-                  display: "block",
-                  marginTop: "4px",
-                  color: isApproved ? "#15803d" : "#b91c1c",
-                  fontSize: "12px",
-                  marginLeft: "26px",
-                }}
-              >
+              <small className="edit-trainer-status-hint">
                 {isApproved
                   ? "Active: Instructor can access their trainer portal, courses, and assigned students."
                   : "Suspended: Instructor account is paused and cannot sign in."}
@@ -180,15 +145,11 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
             </div>
           )}
 
-          <div
-            className="modal-actions"
-            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "24px" }}
-          >
+          <div className="modal-actions edit-trainer-modal-actions">
             {onDelete && !isOwnProfile ? (
               <button
                 type="button"
-                className="button danger-icon"
-                style={{ color: "var(--red)", borderColor: "rgba(239, 68, 68, 0.3)" }}
+                className="button danger-icon edit-trainer-delete-btn"
                 onClick={() => {
                   if (window.confirm(`Are you sure you want to delete trainer ${trainer.full_name || trainer.email}?`)) {
                     onDelete(trainer);
@@ -198,9 +159,9 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
               >
                 <Trash2 size={13} /> Delete Trainer
               </button>
-            ) : <div />}
+            ) : <div className="edit-trainer-actions-spacer" />}
 
-            <div style={{ display: "flex", gap: "10px" }}>
+            <div className="edit-trainer-modal-actions-right">
               <button type="button" className="button" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
