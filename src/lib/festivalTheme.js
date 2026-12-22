@@ -132,7 +132,7 @@ export const FESTIVAL_ORDER = [
 ];
 
 function isValidFestivalOverride(value) {
-  return value === "auto" || value === "none" || Boolean(FESTIVAL_THEMES[value]);
+  return value === "none" || Boolean(FESTIVAL_THEMES[value]);
 }
 
 function formatSettingsError(action, error) {
@@ -141,44 +141,6 @@ function formatSettingsError(action, error) {
     return "Shared festival settings are not installed. Apply 20261222020000_global_festival_theme.sql in Supabase.";
   }
   return `Could not ${action} the shared festival theme: ${message}`;
-}
-
-/**
- * Automatically determines the active festival for a given Date.
- * Covers major annual festivals + yearly windows so every portal updates automatically by date.
- */
-export function detectFestivalForDate(date = new Date()) {
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1; // 1-12
-  const day = date.getDate(); // 1-31
-
-  // Exact yearly lunar festival ranges where applicable
-  const holiByYear = {
-    2025: [[3, 13, 15]],
-    2026: [[3, 3, 5]],
-    2027: [[3, 21, 23]],
-    2028: [[3, 10, 12]],
-  };
-  const diwaliByYear = {
-    2025: [[10, 19, 23]],
-    2026: [[11, 7, 10]],
-    2027: [[10, 28, 31]],
-    2028: [[10, 16, 19]],
-  };
-
-  if (month === 12 && day >= 20 && day <= 26) return FESTIVAL_THEMES.christmas;
-  if ((month === 12 && day >= 30) || (month === 1 && day <= 2)) return FESTIVAL_THEMES.new_year;
-  if (month === 1 && day >= 13 && day <= 16) return FESTIVAL_THEMES.pongal;
-  if (month === 1 && day >= 25 && day <= 26) return FESTIVAL_THEMES.republic_day;
-  if ((holiByYear[year] || [[3, 3, 5]]).some(([m, start, end]) => month === m && day >= start && day <= end)) {
-    return FESTIVAL_THEMES.holi;
-  }
-  if (month === 8 && day >= 14 && day <= 15) return FESTIVAL_THEMES.independence_day;
-  if ((diwaliByYear[year] || [[10, 20, 25]]).some(([m, start, end]) => month === m && day >= start && day <= end)) {
-    return FESTIVAL_THEMES.diwali;
-  }
-
-  return null;
 }
 
 export function getSavedFestivalOverride() {
@@ -208,12 +170,9 @@ function getTodayIso() {
   return `${y}-${m}-${day}`;
 }
 
-export function resolveFestival(override = getSavedFestivalOverride(), date = new Date()) {
+export function resolveFestival(override = getSavedFestivalOverride()) {
   if (override === "none") return null;
-  if (override && override !== "auto" && FESTIVAL_THEMES[override]) {
-    return FESTIVAL_THEMES[override];
-  }
-  return detectFestivalForDate(date);
+  return FESTIVAL_THEMES[override] || null;
 }
 
 export function applyFestivalTheme(override) {
@@ -310,7 +269,7 @@ export function useFestivalTheme() {
 
   useEffect(() => {
     const syncDom = (nextOverride) => {
-      const active = resolveFestival(nextOverride, new Date());
+      const active = resolveFestival(nextOverride);
       if (typeof document !== "undefined") {
         document.documentElement.dataset.festival = active?.id || "none";
       }
@@ -336,7 +295,7 @@ export function useFestivalTheme() {
       }
     };
 
-    // Automatically refresh festival theme & reminder at local midnight
+    // Reset the dismissed reminder state at local midnight.
     const now = new Date();
     const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2);
     const msUntilMidnight = Math.max(5000, nextMidnight.getTime() - now.getTime());
@@ -357,7 +316,6 @@ export function useFestivalTheme() {
   }, [override, todayKey]);
 
   const activeFestival = resolveFestival(override);
-  const autoFestival = detectFestivalForDate();
 
   const setFestivalOverride = async (nextOverride) => {
     if (!isValidFestivalOverride(nextOverride)) {
@@ -409,7 +367,6 @@ export function useFestivalTheme() {
   return {
     override,
     activeFestival,
-    autoFestival,
     dismissedToday,
     settingsError,
     setFestivalOverride,

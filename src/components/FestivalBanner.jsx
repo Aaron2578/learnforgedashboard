@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Bell, CalendarClock, Gift, Sparkles, X } from "lucide-react";
 import { FESTIVAL_ORDER, FESTIVAL_THEMES, useFestivalTheme } from "../lib/festivalTheme.js";
 
-function FestivalThemeSelect({ override, autoFestival, onChange, compact = false }) {
+function FestivalThemeSelect({ override, onChange, compact = false }) {
   return (
     <select
       className={`festival-theme-select${compact ? " compact" : ""}`}
@@ -11,7 +11,6 @@ function FestivalThemeSelect({ override, autoFestival, onChange, compact = false
       aria-label="Global festival theme selector"
       title="Set the festival theme for everyone"
     >
-      <option value="auto">Auto ({autoFestival ? autoFestival.name : "No Festival"})</option>
       {FESTIVAL_ORDER.map((key) => {
         const fest = FESTIVAL_THEMES[key];
         return <option key={key} value={key}>{fest.emoji} {fest.name}</option>;
@@ -35,7 +34,6 @@ export default function FestivalBanner({
   const {
     override,
     activeFestival,
-    autoFestival,
     dismissedToday,
     settingsError,
     setFestivalOverride,
@@ -62,7 +60,7 @@ export default function FestivalBanner({
   const themeError = themeSaveError || settingsError;
 
   const themeControl = role === "admin" && showThemeControl
-    ? <FestivalThemeSelect override={override} autoFestival={autoFestival} onChange={handleThemeChange} compact={compact} />
+    ? <FestivalThemeSelect override={override} onChange={handleThemeChange} compact={compact} />
     : role !== "admin"
     ? <span className="festival-theme-static">{activeFestival ? `${activeFestival.emoji} ${activeFestival.name} theme set by admin` : "Festival theme set by admin"}</span>
     : null;
