@@ -62,6 +62,8 @@ import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import FestivalBanner from "../components/FestivalBanner.jsx";
+import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName, deleteStorageAttachment, downloadStorageBlob } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, getDayOfWeekFromIso, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, partitionStudentsByCompletion } from "../lib/courseUtils.js";
@@ -71,7 +73,7 @@ import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton.jsx";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
-import { formatDurationSeconds } from "../lib/exportUtils.js";
+import { formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 import {
   TRAINER_LEAVE_TYPES,
   computeTrainerSessionSeconds,
@@ -144,6 +146,7 @@ function formatDateMedium(val, fallback = "Open deadline") {
 }
 
 export default function TrainerPortal({ user, profile, supabase, onSignOut, onExitToAdmin, isAdminPreview }) {
+  useFestivalTheme();
   const [activeTab, setActiveTab] = useState("Overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -1286,7 +1289,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       const enrolledIds = new Set(enrollments.filter((e) => e.course_id === attendanceCourseId).map((e) => e.student_id));
       pool = pool.filter((s) => enrolledIds.has(s.id));
     }
-    const q = (attendanceSearch || query || "").trim().toLowerCase();
+    const q = (attendanceSearch || query || "").trim();
     if (q) {
       pool = pool.filter((s) => {
         const sCourses = enrollments
@@ -1296,7 +1299,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             return c ? `${c.code} ${c.name}` : "";
           })
           .join(" ");
-        return `${s.full_name || ""} ${s.email || ""} ${s.timing || ""} ${sCourses}`.toLowerCase().includes(q);
+        return matchesStudentQuery(s, q, "", [s.timing || "", sCourses]);
       });
     }
     return pool;
@@ -1313,14 +1316,14 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         .map((e) => coursesById[e.course_id]?.code || "")
         .filter(Boolean)
         .join(", ");
-      const hay = `${s.full_name || ""} ${s.email || ""} ${s.timing || ""} ${sCourses}`.toLowerCase();
-      if (hay.includes(q)) {
+      const studentCode = formatStudentCode(s);
+      if (matchesStudentQuery(s, q, "", [s.timing || "", sCourses])) {
         items.push({
           id: `stu-${s.id}`,
           category: "Student",
           badge: "green",
           title: s.full_name || s.email || "Student",
-          subtitle: [s.email, sCourses, s.timing].filter(Boolean).join(" · "),
+          subtitle: [studentCode, s.email, sCourses, s.timing].filter(Boolean).join(" · "),
           onSelect: () => {
             setSelectedStudentDetail(s);
             setSearchFocused(false);
@@ -2964,6 +2967,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
     return (
       <div className="trainer-overview-view">
+        <FestivalBanner
+          role="trainer"
+          onOpenAttendance={() => setActiveTab("Attendance")}
+        />
         {/* Welcome Banner */}
         <section
           className="card trainer-hero-banner"
@@ -3441,14 +3448,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         {/* My Assigned Students Section with Enrolled Courses */}
         {(() => {
           const filteredOverviewStudents = myAssignedStudents.filter((student) => {
-            const q = (overviewStudentSearch || query || "").trim().toLowerCase();
+            const q = (overviewStudentSearch || query || "").trim();
             if (!q) return true;
             const sCourses = getTrainerStudentEnrollments(student.id)
               .map((e) => coursesById[e.course_id]?.code + " " + (coursesById[e.course_id]?.name || ""))
               .join(" ");
-            return `${student.full_name || ""} ${student.email || ""} ${student.timing || ""} ${sCourses}`
-              .toLowerCase()
-              .includes(q);
+            return matchesStudentQuery(student, q, "", [student.timing || "", sCourses]);
           });
 
           const partitionedOverview = partitionStudentsByCompletion(
@@ -4414,11 +4419,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
               <div style={{ maxHeight: "180px", overflowY: "auto", border: "1px solid var(--line)", borderRadius: "6px", background: "#fff", padding: "4px" }}>
                 {myAssignedStudents
-                  .filter((s) => {
-                    if (!taskStudentSearch.trim()) return true;
-                    const q = taskStudentSearch.trim().toLowerCase();
-                    return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
-                  })
+                  .filter((s) => matchesStudentQuery(s, taskStudentSearch))
                   .map((student) => {
                     const isChecked = taskSelectedStudents.includes(student.id);
                     return (
@@ -5081,9 +5082,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         const inCourse = enrollments.some((e) => e.student_id === s.id && e.course_id === gradebookCourseFilter);
         if (!inCourse) return false;
       }
-      const q = (gradebookSearch || query || "").trim().toLowerCase();
-      if (!q) return true;
-      return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
+      const q = (gradebookSearch || query || "").trim();
+      return matchesStudentQuery(s, q);
     });
 
     let totalAttSessions = 0;
@@ -7078,17 +7078,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     const todayStr = localDate();
 
     const filteredStudents = listToFilter.filter((s) => {
-      const q = (trainerStudentSearch || query || "").trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        (s.full_name || "").toLowerCase().includes(q) ||
-        (s.email || "").toLowerCase().includes(q) ||
-        enrollments
-          .filter((e) => e.student_id === s.id && myTrainerCourseIds.has(e.course_id))
-          .some((e) => {
-            const c = coursesById[e.course_id];
-            return c && (c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q));
-          });
+      const q = (trainerStudentSearch || query || "").trim();
+      const studentCoursesText = enrollments
+        .filter((e) => e.student_id === s.id && myTrainerCourseIds.has(e.course_id))
+        .map((e) => {
+          const c = coursesById[e.course_id];
+          return c ? `${c.code} ${c.name}` : "";
+        })
+        .join(" ");
+      const matchesSearch = matchesStudentQuery(s, q, "", [studentCoursesText]);
 
       const matchesTiming =
         trainerStudentTimingFilter === "all" ||
@@ -7158,7 +7156,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <input
               type="search"
               aria-label="Search assigned students"
-              placeholder="Search by student name, email, or course..."
+              placeholder="Search by Student ID, name, email, or course..."
               value={trainerStudentSearch}
               onChange={(e) => setTrainerStudentSearch(e.target.value)}
             />
@@ -7231,6 +7229,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                         <strong style={{ fontSize: "15px", color: "var(--ink)" }}>
                           {student.full_name || "Student"}
                         </strong>
+                        <span className="cred-id-pill" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
+                          {formatStudentCode(student)}
+                        </span>
                         {isAssigned && (
                           <span className="badge green" style={{ fontSize: "10.5px", padding: "1px 6px" }}>
                             Assigned
@@ -7652,7 +7653,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           return c ? `${c.code} ${c.name}` : "";
         })
         .join(" ");
-      return `${intern.full_name || ""} ${intern.email || ""} ${internCoursesStr}`.toLowerCase().includes(internQ);
+      return matchesStudentQuery(intern, internQ, "", [internCoursesStr]);
     });
     const internAssigns = myTrainerAssignments.filter((a) => myTrainerInternshipIds.has(a.course_id));
     const internAssignIds = new Set(internAssigns.map((a) => a.id));
@@ -8794,6 +8795,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </div>
               )}
             </div>
+          )}
+
+          {!loading && activeTab !== "Overview" && activeTab !== "Code Lab" && !previewingTrainerQuiz && (
+            <FestivalBanner role="trainer" compact={true} />
           )}
 
           {loading ? (

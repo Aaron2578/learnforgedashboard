@@ -5,6 +5,7 @@ import {
   Monitor, Paperclip, Pencil, Play, Plus, Send, ShieldCheck, Trash2, Users, X,
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
+import { matchesStudentQuery } from "../lib/exportUtils.js";
 import { uploadDocumentAttachment, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, deleteStorageAttachment, downloadStorageBlob } from "../lib/driveUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
@@ -419,9 +420,46 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       });
   }, [view, selectedConversation, messages, supabase, user.id]);
 
-  const filteredAssignments = useMemo(() => assignments.filter((item) => `${item.title} ${item.description}`.toLowerCase().includes(query.trim().toLowerCase())), [assignments, query]);
-  const filteredTests = useMemo(() => tests.filter((item) => `${item.title} ${item.description}`.toLowerCase().includes(query.trim().toLowerCase())), [tests, query]);
-  const filteredConversations = useMemo(() => conversations.filter((item) => `${item.subject} ${profiles[item.student_id]?.full_name ?? ""} ${profiles[item.student_id]?.email ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())), [conversations, profiles, query]);
+  const filteredAssignments = useMemo(() => {
+    const q = query.trim();
+    if (!q) return assignments;
+    const qLower = q.toLowerCase();
+    return assignments.filter((item) => {
+      if (`${item.title} ${item.description}`.toLowerCase().includes(qLower)) return true;
+      const recipientIds = assignmentRecipients[item.id] ?? [];
+      const rowStudentIds = submissions.filter((s) => s.assignment_id === item.id).map((s) => s.student_id);
+      const ids = Array.from(new Set([...recipientIds, ...rowStudentIds]));
+      return ids.some((sid) => {
+        const st = students.find((s) => s.id === sid) || profiles[sid];
+        return st ? matchesStudentQuery(st, q) : String(sid).toLowerCase().includes(qLower);
+      });
+    });
+  }, [assignments, assignmentRecipients, submissions, students, profiles, query]);
+  const filteredTests = useMemo(() => {
+    const q = query.trim();
+    if (!q) return tests;
+    const qLower = q.toLowerCase();
+    return tests.filter((item) => {
+      if (`${item.title} ${item.description}`.toLowerCase().includes(qLower)) return true;
+      const recipientIds = assessmentRecipients[item.id] ?? [];
+      const attemptStudentIds = attempts.filter((a) => a.assessment_id === item.id).map((a) => a.student_id);
+      const ids = Array.from(new Set([...recipientIds, ...attemptStudentIds]));
+      return ids.some((sid) => {
+        const st = students.find((s) => s.id === sid) || profiles[sid];
+        return st ? matchesStudentQuery(st, q) : String(sid).toLowerCase().includes(qLower);
+      });
+    });
+  }, [tests, assessmentRecipients, attempts, students, profiles, query]);
+  const filteredConversations = useMemo(() => {
+    const q = query.trim();
+    if (!q) return conversations;
+    return conversations.filter((item) => {
+      const student = profiles[item.student_id];
+      return student
+        ? matchesStudentQuery(student, q, "", [item.subject])
+        : `${item.subject} ${item.student_id || ""}`.toLowerCase().includes(q.toLowerCase());
+    });
+  }, [conversations, profiles, query]);
   const selectedThread = conversations.find((thread) => thread.id === selectedConversation);
   const threadMessages = messages.filter((message) => message.conversation_id === selectedConversation);
 

@@ -12,7 +12,9 @@ import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import ToastPopup from "../components/ToastPopup.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import FestivalBanner from "../components/FestivalBanner.jsx";
 import { useColorMode } from "../lib/colorMode.js";
+import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation, generateSafeUuid } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, getBatchScheduleLabel, getStudentBatchType } from "../lib/attendanceUtils.js";
 import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
@@ -245,6 +247,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState("");
   const { colorMode, setColorMode } = useColorMode();
+  useFestivalTheme();
   const [copiedProfileKey, setCopiedProfileKey] = useState("");
   const [studentPrefs, setStudentPrefs] = useState(() => {
     try {
@@ -3552,6 +3555,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const recentTest = recentAttempt ? tests.find((t) => t.id === recentAttempt.assessment_id) : null;
 
     return <>
+      <FestivalBanner
+        role="student"
+        onOpenAttendance={() => navigate("Attendance")}
+      />
       <div className="page-heading">
         <div>
           <div className="eyebrow">{new Intl.DateTimeFormat("en", { weekday: "long", year: "numeric", month: "long", day: "numeric" }).format(new Date())}</div>
@@ -5286,6 +5293,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       )}
 
       <div className={`content ${activeView === "Code Lab" ? "code-lab-content" : ""}`}>
+        {!loading &&
+          activeView !== "My learning" &&
+          activeView !== "Overview" &&
+          activeView !== "Code Lab" &&
+          !(activeView === "Tests" && selectedTest) && (
+            <FestivalBanner role="student" compact={true} />
+          )}
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
         {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}

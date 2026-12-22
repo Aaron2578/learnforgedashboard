@@ -6,6 +6,7 @@ import StudentPortal from "./StudentPortal.jsx";
 import TrainerPortal from "./TrainerPortal.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import { useFestivalTheme } from "../lib/festivalTheme.js";
 
 const pendingStudentPasswords = new Map();
 
@@ -196,6 +197,7 @@ function SetupScreen() {
 }
 
 export default function AuthGate() {
+  useFestivalTheme();
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(Boolean(supabase));

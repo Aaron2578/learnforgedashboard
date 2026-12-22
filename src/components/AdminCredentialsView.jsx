@@ -220,7 +220,9 @@ export default function AdminCredentialsView({
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
-      return haystack.includes(effectiveSearch);
+      if (haystack.includes(effectiveSearch)) return true;
+      const compactSearch = effectiveSearch.replace(/[\s-]+/g, "");
+      return compactSearch.length >= 2 && haystack.replace(/[\s-]+/g, "").includes(compactSearch);
     });
   }, [enrichedRows, statusFilter, courseFilter, effectiveSearch]);
 

@@ -32,6 +32,7 @@ import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import AssignMaterialModal from "../components/AssignMaterialModal";
 import { deleteStorageAttachment, getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { matchesStudentQuery } from "../lib/exportUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 
 const DOWNLOAD_REQUEST_RETENTION_DAYS = 30;
@@ -892,13 +893,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     const student = students[r.student_id];
     const material = materials.find((m) => m.id === r.material_id);
     const linkedNote = r.note_id ? studentNotes.find((n) => n.id === r.note_id) : null;
-    return (
-      student?.full_name?.toLowerCase().includes(term) ||
-      student?.email?.toLowerCase().includes(term) ||
-      material?.title?.toLowerCase().includes(term) ||
-      linkedNote?.title?.toLowerCase().includes(term) ||
-      r.reason?.toLowerCase().includes(term)
-    );
+    const extra = [material?.title || "", linkedNote?.title || "", r.reason || ""];
+    return student
+      ? matchesStudentQuery(student, term, "", extra)
+      : extra.join(" ").toLowerCase().includes(term);
   });
 
   // Filtered student uploaded files enriched with assignment + course info
@@ -926,8 +924,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
       const assignment = assignmentsList.find((a) => a.id === sub.assignment_id);
       const course = courses.find((c) => c.id === assignment?.course_id);
       const rawFileName = sub.file_path || "";
-      const haystack = `${student?.full_name || ""} ${student?.email || ""} ${assignment?.title || ""} ${course?.code || ""} ${course?.name || ""} ${rawFileName}`.toLowerCase();
-      return haystack.includes(term);
+      const extra = [assignment?.title || "", course?.code || "", course?.name || "", rawFileName];
+      return student
+        ? matchesStudentQuery(student, term, "", extra)
+        : extra.join(" ").toLowerCase().includes(term);
     });
   }, [studentUploads, students, assignmentsList, courses, term]);
 
@@ -937,8 +937,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     }
     return enrichedStudentUploads.filter(({ sub, student, assignment, course, cleanFileName }) => {
       if (!term) return true;
-      const haystack = `${student?.full_name || ""} ${student?.email || ""} ${assignment?.title || ""} ${course?.code || ""} ${course?.name || ""} ${cleanFileName} ${sub.file_path || ""}`.toLowerCase();
-      return haystack.includes(term);
+      const extra = [assignment?.title || "", course?.code || "", course?.name || "", cleanFileName, sub.file_path || ""];
+      return student
+        ? matchesStudentQuery(student, term, "", extra)
+        : extra.join(" ").toLowerCase().includes(term);
     });
   }, [enrichedStudentUploads, selectedCategoryFilter, term]);
 

@@ -95,3 +95,36 @@ export function formatStudentCode(student, savedCode) {
   const raw = String(student?.id || "").replace(/-/g, "").slice(0, 8).toUpperCase();
   return raw ? `LF-${raw}` : "LF-STU";
 }
+
+export function getStudentSearchText(student, savedCode = "", extraFields = []) {
+  const autoCode = formatStudentCode(student);
+  const customCode = savedCode || student?.student_code || "";
+  const rawId = String(student?.id || "");
+  const compactId = rawId.replace(/-/g, "");
+  const compactAutoCode = autoCode.replace(/[\s-]+/g, "");
+  const compactCustomCode = String(customCode).replace(/[\s-]+/g, "");
+  return [
+    student?.full_name,
+    student?.name,
+    student?.email,
+    autoCode,
+    compactAutoCode,
+    customCode,
+    compactCustomCode,
+    rawId,
+    compactId,
+    ...extraFields,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+export function matchesStudentQuery(student, queryText, savedCode = "", extraFields = []) {
+  const q = String(queryText || "").trim().toLowerCase();
+  if (!q) return true;
+  const haystack = getStudentSearchText(student, savedCode, extraFields);
+  if (haystack.includes(q)) return true;
+  const compactQ = q.replace(/[\s-]+/g, "");
+  return compactQ.length >= 2 && haystack.includes(compactQ);
+}

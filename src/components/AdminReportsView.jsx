@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { cleanAttendanceNote, normalizeAttendanceStatus } from "../lib/attendanceUtils.js";
 import { fetchCourseEnrollmentsSafe, fetchStudentProfilesSafe } from "../lib/courseUtils.js";
-import { downloadCsv, downloadExcel, formatDurationSeconds } from "../lib/exportUtils.js";
+import { downloadCsv, downloadExcel, formatDurationSeconds, formatStudentCode, getStudentSearchText } from "../lib/exportUtils.js";
 import {
   TRAINER_SESSION_STATUSES,
   computeTrainerSessionSeconds,
@@ -302,6 +302,8 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
         ...rec,
         studentName: student?.full_name || "Student",
         studentEmail: student?.email || "",
+        studentCode: student ? formatStudentCode(student) : "",
+        studentSearchMeta: student ? getStudentSearchText(student) : String(rec.student_id || ""),
         studentTiming: student?.timing || "Default",
         courseName: course?.name || "General / Campus",
         courseCode: course?.code || "",
@@ -314,6 +316,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
 
   const filteredAttendance = useMemo(() => {
     const term = (attSearch || globalQuery).trim().toLowerCase();
+    const compactTerm = term.replace(/[\s-]+/g, "");
     return enrichedAttendance.filter((row) => {
       if (attStudentFilter !== "all" && row.student_id !== attStudentFilter) return false;
       if (attCourseFilter !== "all" && row.course_id !== attCourseFilter) return false;
@@ -324,6 +327,8 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
       const hay = [
         row.studentName,
         row.studentEmail,
+        row.studentCode,
+        row.studentSearchMeta,
         row.courseName,
         row.courseCode,
         row.normalizedStatus,
@@ -333,7 +338,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
-      return hay.includes(term);
+      return hay.includes(term) || (compactTerm.length >= 2 && hay.includes(compactTerm));
     });
   }, [
     enrichedAttendance,

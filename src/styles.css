@@ -26582,6 +26582,841 @@ html[data-theme="dark"] .auth-spinner-ring::after {
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.65) !important;
 }
 
+/* ==========================================================================
+   FESTIVAL REMINDER BANNER & SEASONAL THEMES (LIGHT & DARK MODE)
+   ========================================================================== */
+@keyframes festivalFloat {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-7px) rotate(12deg);
+    opacity: 0.9;
+  }
+}
+
+.festival-minimized-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+
+.festival-restore-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.festival-restore-pill:hover {
+  border-color: var(--blue);
+  color: var(--ink);
+}
+
+.festival-banner {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  background: linear-gradient(135deg, #fff1f2 0%, #fefce8 52%, #ecfdf5 100%);
+  box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.12);
+}
+
+.festival-decor-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.festival-flake {
+  position: absolute;
+  font-size: 14px;
+  color: rgba(220, 38, 38, 0.28);
+  animation: festivalFloat 4.2s ease-in-out infinite;
+}
+
+.festival-flake.f1 { top: 12%; left: 18%; animation-delay: 0s; }
+.festival-flake.f2 { top: 65%; left: 38%; animation-delay: 0.9s; color: rgba(22, 163, 74, 0.28); }
+.festival-flake.f3 { top: 18%; right: 28%; animation-delay: 1.7s; color: rgba(245, 158, 11, 0.36); }
+.festival-flake.f4 { bottom: 16%; right: 12%; animation-delay: 2.4s; }
+.festival-flake.f5 { top: 44%; left: 60%; animation-delay: 3.1s; color: rgba(22, 163, 74, 0.28); }
+
+.festival-banner-main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.festival-emblem {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(220, 38, 38, 0.2);
+  font-size: 24px;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.festival-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.festival-eyebrow-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.festival-badge,
+.festival-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+}
+
+.festival-badge {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+  border: 1px solid rgba(220, 38, 38, 0.24);
+}
+
+.festival-date-chip {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.24);
+}
+
+.festival-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.festival-desc {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.festival-banner-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.festival-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.festival-action-btn {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  font-weight: 650;
+}
+
+.festival-action-btn:hover {
+  background: #ffffff;
+}
+
+.festival-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.festival-theme-select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  background: rgba(255, 255, 255, 0.9);
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.festival-close-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.72);
+  color: #475569;
+  cursor: pointer;
+}
+
+.festival-close-btn:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* Specific Festival Banner Palettes (Light Mode) */
+.festival-banner.festival-new_year {
+  border-color: rgba(79, 70, 229, 0.28);
+  background: linear-gradient(135deg, #eef2ff 0%, #fefce8 55%, #e0f2fe 100%);
+}
+.festival-banner.festival-new_year .festival-badge {
+  background: rgba(79, 70, 229, 0.14);
+  color: #4338ca;
+  border-color: rgba(79, 70, 229, 0.25);
+}
+
+.festival-banner.festival-diwali,
+.festival-banner.festival-pongal {
+  border-color: rgba(217, 119, 6, 0.3);
+  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 55%, #f5f3ff 100%);
+}
+.festival-banner.festival-diwali .festival-badge,
+.festival-banner.festival-pongal .festival-badge {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.28);
+}
+
+.festival-banner.festival-holi {
+  border-color: rgba(219, 39, 119, 0.26);
+  background: linear-gradient(135deg, #fdf2f8 0%, #ecfeff 55%, #fefce8 100%);
+}
+.festival-banner.festival-holi .festival-badge {
+  background: rgba(219, 39, 119, 0.14);
+  color: #be185d;
+  border-color: rgba(219, 39, 119, 0.26);
+}
+
+.festival-banner.festival-republic_day,
+.festival-banner.festival-independence_day {
+  border-color: rgba(234, 88, 12, 0.28);
+  background: linear-gradient(135deg, #fff7ed 0%, #ffffff 50%, #f0fdf4 100%);
+}
+.festival-banner.festival-republic_day .festival-badge,
+.festival-banner.festival-independence_day .festival-badge {
+  background: rgba(234, 88, 12, 0.14);
+  color: #c2410c;
+  border-color: rgba(234, 88, 12, 0.28);
+}
+
+/* Dark Mode Festival Banner */
+html[data-theme="dark"] .festival-banner {
+  background: linear-gradient(135deg, rgba(153, 27, 27, 0.34) 0%, rgba(15, 23, 42, 0.96) 52%, rgba(6, 95, 70, 0.34) 100%) !important;
+  border-color: rgba(248, 113, 113, 0.35) !important;
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.7) !important;
+}
+
+html[data-theme="dark"] .festival-banner.festival-new_year {
+  background: linear-gradient(135deg, rgba(67, 56, 202, 0.35) 0%, rgba(15, 23, 42, 0.96) 55%, rgba(14, 116, 144, 0.32) 100%) !important;
+  border-color: rgba(129, 140, 248, 0.38) !important;
+}
+
+html[data-theme="dark"] .festival-banner.festival-diwali,
+html[data-theme="dark"] .festival-banner.festival-pongal {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.34) 0%, rgba(15, 23, 42, 0.96) 55%, rgba(109, 40, 217, 0.3) 100%) !important;
+  border-color: rgba(251, 191, 36, 0.36) !important;
+}
+
+html[data-theme="dark"] .festival-banner.festival-holi {
+  background: linear-gradient(135deg, rgba(190, 24, 93, 0.32) 0%, rgba(15, 23, 42, 0.96) 55%, rgba(8, 145, 178, 0.3) 100%) !important;
+  border-color: rgba(244, 114, 182, 0.36) !important;
+}
+
+html[data-theme="dark"] .festival-banner.festival-republic_day,
+html[data-theme="dark"] .festival-banner.festival-independence_day {
+  background: linear-gradient(135deg, rgba(194, 65, 12, 0.32) 0%, rgba(15, 23, 42, 0.96) 50%, rgba(21, 128, 61, 0.32) 100%) !important;
+  border-color: rgba(251, 146, 60, 0.36) !important;
+}
+
+html[data-theme="dark"] .festival-emblem {
+  background: rgba(15, 23, 42, 0.85) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-theme="dark"] .festival-badge {
+  background: rgba(248, 113, 113, 0.18) !important;
+  color: #fecaca !important;
+  border-color: rgba(248, 113, 113, 0.36) !important;
+}
+
+html[data-theme="dark"] .festival-date-chip {
+  background: rgba(52, 211, 153, 0.18) !important;
+  color: #a7f3d0 !important;
+  border-color: rgba(52, 211, 153, 0.36) !important;
+}
+
+html[data-theme="dark"] .festival-title {
+  color: #f8fafc !important;
+}
+
+html[data-theme="dark"] .festival-desc {
+  color: #cbd5e1 !important;
+}
+
+html[data-theme="dark"] .festival-action-btn,
+html[data-theme="dark"] .festival-theme-select,
+html[data-theme="dark"] .festival-close-btn {
+  background: rgba(15, 23, 42, 0.86) !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="dark"] .festival-action-btn:hover,
+html[data-theme="dark"] .festival-close-btn:hover {
+  background: #1e293b !important;
+  color: #ffffff !important;
+}
+
+/* Global Subtle Festive Shell Themes (Top Accent Ribbon & Active Highlights) */
+html[data-festival="christmas"] .app-shell .topbar {
+  border-top: 3px solid transparent;
+  border-image: linear-gradient(90deg, #dc2626 0%, #f59e0b 50%, #16a34a 100%) 1;
+}
+
+html[data-festival="christmas"] .nav-link.active {
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.24) 0%, rgba(22, 163, 74, 0.14) 100%) !important;
+  border-color: rgba(248, 113, 113, 0.38) !important;
+}
+
+html[data-festival="christmas"] .nav-link.active .nav-icon {
+  color: #fda4af !important;
+}
+
+html[data-festival="diwali"] .app-shell .topbar,
+html[data-festival="pongal"] .app-shell .topbar {
+  border-top: 3px solid transparent;
+  border-image: linear-gradient(90deg, #f59e0b 0%, #eab308 50%, #8b5cf6 100%) 1;
+}
+
+html[data-festival="diwali"] .nav-link.active,
+html[data-festival="pongal"] .nav-link.active {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.24) 0%, rgba(168, 85, 247, 0.12) 100%) !important;
+  border-color: rgba(251, 191, 36, 0.38) !important;
+}
+
+html[data-festival="republic_day"] .app-shell .topbar,
+html[data-festival="independence_day"] .app-shell .topbar {
+  border-top: 3px solid transparent;
+  border-image: linear-gradient(90deg, #f97316 0%, #e2e8f0 50%, #16a34a 100%) 1;
+}
+
+html[data-festival="holi"] .app-shell .topbar {
+  border-top: 3px solid transparent;
+  border-image: linear-gradient(90deg, #ec4899 0%, #eab308 50%, #06b6d4 100%) 1;
+}
+
+html[data-festival="new_year"] .app-shell .topbar {
+  border-top: 3px solid transparent;
+  border-image: linear-gradient(90deg, #6366f1 0%, #facc15 50%, #22d3ee 100%) 1;
+}
+
+@media (max-width: 640px) {
+  .festival-banner {
+    padding: 14px 12px;
+    gap: 12px;
+  }
+
+  .festival-banner-main {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .festival-emblem {
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+    border-radius: 11px;
+  }
+
+  .festival-title {
+    font-size: 16px;
+  }
+
+  .festival-desc {
+    font-size: 12.5px;
+  }
+
+  .festival-banner-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .festival-quick-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .festival-quick-links .festival-action-btn:only-child {
+    grid-column: 1 / -1;
+  }
+
+  .festival-action-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 36px;
+  }
+
+  .festival-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .festival-theme-select-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .festival-theme-select {
+    width: 100%;
+  }
+}
+
+/* ==========================================================================
+   COMPACT PAGE-WIDE FESTIVAL REMINDER & FULL-PORTAL FESTIVAL THEME ACCENTS
+   ========================================================================== */
+.festival-banner.compact {
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  gap: 10px;
+}
+
+.festival-compact-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 260px;
+  flex-wrap: wrap;
+}
+
+.festival-compact-emoji {
+  font-size: 16px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.festival-compact-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.festival-compact-text {
+  font-size: 12.5px;
+  color: #334155;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.festival-compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.festival-theme-select.compact {
+  height: 30px;
+  font-size: 11.5px;
+  padding: 0 8px;
+}
+
+html[data-theme="dark"] .festival-compact-title {
+  color: #f8fafc !important;
+}
+
+html[data-theme="dark"] .festival-compact-text {
+  color: #cbd5e1 !important;
+}
+
+/* ==========================================================================
+   PORTAL-WIDE FESTIVAL COLOR TOKENS, STYLISH BUTTONS & THEMED CARDS
+   ========================================================================== */
+html[data-festival="christmas"] {
+  --blue: #b91c1c;
+  --blue-hover: #991b1b;
+  --blue-soft: rgba(220, 38, 38, 0.11);
+  --blue-glow: rgba(220, 38, 38, 0.24);
+  --fest-btn-grad: linear-gradient(135deg, #dc2626 0%, #b91c1c 62%, #15803d 100%);
+  --fest-btn-hover: linear-gradient(135deg, #b91c1c 0%, #991b1b 60%, #166534 100%);
+  --fest-btn-border: #b91c1c;
+  --fest-btn-shadow: 0 6px 16px -4px rgba(220, 38, 38, 0.42);
+  --fest-card-bd: rgba(220, 38, 38, 0.2);
+  --fest-card-hover-bd: rgba(220, 38, 38, 0.42);
+  --fest-card-top: rgba(220, 38, 38, 0.72);
+  --fest-card-tint: linear-gradient(180deg, rgba(220, 38, 38, 0.035) 0%, rgba(22, 163, 74, 0.025) 45%, transparent 100%);
+  --fest-card-shadow: 0 10px 26px -12px rgba(185, 28, 28, 0.22);
+  --fest-sec-bd: rgba(220, 38, 38, 0.28);
+  --fest-sec-bg: rgba(254, 242, 242, 0.85);
+}
+
+html[data-theme="dark"][data-festival="christmas"] {
+  --blue: #dc2626;
+  --blue-hover: #ef4444;
+  --blue-soft: rgba(239, 68, 68, 0.18);
+  --blue-glow: rgba(239, 68, 68, 0.36);
+  --fest-btn-grad: linear-gradient(135deg, #ef4444 0%, #b91c1c 62%, #16a34a 100%);
+  --fest-btn-hover: linear-gradient(135deg, #f87171 0%, #dc2626 60%, #22c55e 100%);
+  --fest-btn-border: #ef4444;
+  --fest-btn-shadow: 0 8px 22px -4px rgba(239, 68, 68, 0.5);
+  --fest-card-bd: rgba(248, 113, 113, 0.24);
+  --fest-card-hover-bd: rgba(248, 113, 113, 0.48);
+  --fest-card-top: rgba(248, 113, 113, 0.65);
+  --fest-card-tint: linear-gradient(180deg, rgba(220, 38, 38, 0.1) 0%, rgba(16, 185, 129, 0.05) 48%, transparent 100%);
+  --fest-card-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(248, 113, 113, 0.08);
+  --fest-sec-bd: rgba(248, 113, 113, 0.42);
+  --fest-sec-bg: rgba(220, 38, 38, 0.16);
+}
+
+html[data-festival="new_year"] {
+  --blue: #4f46e5;
+  --blue-hover: #4338ca;
+  --blue-soft: rgba(99, 102, 241, 0.12);
+  --blue-glow: rgba(99, 102, 241, 0.24);
+  --fest-btn-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 62%, #0284c7 100%);
+  --fest-btn-hover: linear-gradient(135deg, #4f46e5 0%, #4338ca 60%, #0369a1 100%);
+  --fest-btn-border: #4f46e5;
+  --fest-btn-shadow: 0 6px 16px -4px rgba(79, 70, 229, 0.42);
+  --fest-card-bd: rgba(99, 102, 241, 0.22);
+  --fest-card-hover-bd: rgba(99, 102, 241, 0.45);
+  --fest-card-top: rgba(99, 102, 241, 0.72);
+  --fest-card-tint: linear-gradient(180deg, rgba(99, 102, 241, 0.04) 0%, rgba(250, 204, 21, 0.025) 45%, transparent 100%);
+  --fest-card-shadow: 0 10px 26px -12px rgba(79, 70, 229, 0.22);
+  --fest-sec-bd: rgba(99, 102, 241, 0.3);
+  --fest-sec-bg: rgba(238, 242, 255, 0.85);
+}
+
+html[data-theme="dark"][data-festival="new_year"] {
+  --fest-card-bd: rgba(129, 140, 248, 0.26);
+  --fest-card-hover-bd: rgba(129, 140, 248, 0.5);
+  --fest-card-top: rgba(129, 140, 248, 0.68);
+  --fest-card-tint: linear-gradient(180deg, rgba(99, 102, 241, 0.12) 0%, rgba(250, 204, 21, 0.05) 48%, transparent 100%);
+  --fest-card-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.72);
+  --fest-sec-bd: rgba(129, 140, 248, 0.42);
+  --fest-sec-bg: rgba(99, 102, 241, 0.18);
+}
+
+html[data-festival="diwali"],
+html[data-festival="pongal"] {
+  --blue: #b45309;
+  --blue-hover: #92400e;
+  --blue-soft: rgba(217, 119, 6, 0.12);
+  --blue-glow: rgba(217, 119, 6, 0.24);
+  --fest-btn-grad: linear-gradient(135deg, #f59e0b 0%, #d97706 60%, #7c3aed 100%);
+  --fest-btn-hover: linear-gradient(135deg, #d97706 0%, #b45309 60%, #6d28d9 100%);
+  --fest-btn-border: #b45309;
+  --fest-btn-shadow: 0 6px 16px -4px rgba(217, 119, 6, 0.42);
+  --fest-card-bd: rgba(217, 119, 6, 0.22);
+  --fest-card-hover-bd: rgba(217, 119, 6, 0.45);
+  --fest-card-top: rgba(245, 158, 11, 0.78);
+  --fest-card-tint: linear-gradient(180deg, rgba(245, 158, 11, 0.045) 0%, rgba(124, 58, 237, 0.02) 45%, transparent 100%);
+  --fest-card-shadow: 0 10px 26px -12px rgba(180, 83, 9, 0.22);
+  --fest-sec-bd: rgba(217, 119, 6, 0.32);
+  --fest-sec-bg: rgba(255, 251, 235, 0.9);
+}
+
+html[data-theme="dark"][data-festival="diwali"],
+html[data-theme="dark"][data-festival="pongal"] {
+  --blue: #d97706;
+  --blue-hover: #f59e0b;
+  --blue-soft: rgba(245, 158, 11, 0.18);
+  --blue-glow: rgba(245, 158, 11, 0.34);
+  --fest-card-bd: rgba(251, 191, 36, 0.24);
+  --fest-card-hover-bd: rgba(251, 191, 36, 0.48);
+  --fest-card-top: rgba(251, 191, 36, 0.68);
+  --fest-card-tint: linear-gradient(180deg, rgba(245, 158, 11, 0.1) 0%, rgba(139, 92, 246, 0.06) 48%, transparent 100%);
+  --fest-card-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.72);
+  --fest-sec-bd: rgba(251, 191, 36, 0.42);
+  --fest-sec-bg: rgba(245, 158, 11, 0.16);
+}
+
+html[data-festival="republic_day"],
+html[data-festival="independence_day"] {
+  --blue: #c2410c;
+  --blue-hover: #9a3412;
+  --blue-soft: rgba(234, 88, 12, 0.11);
+  --blue-glow: rgba(234, 88, 12, 0.24);
+  --fest-btn-grad: linear-gradient(135deg, #ea580c 0%, #c2410c 58%, #15803d 100%);
+  --fest-btn-hover: linear-gradient(135deg, #c2410c 0%, #9a3412 58%, #166534 100%);
+  --fest-btn-border: #c2410c;
+  --fest-btn-shadow: 0 6px 16px -4px rgba(234, 88, 12, 0.4);
+  --fest-card-bd: rgba(234, 88, 12, 0.22);
+  --fest-card-hover-bd: rgba(22, 163, 74, 0.42);
+  --fest-card-top: rgba(234, 88, 12, 0.75);
+  --fest-card-tint: linear-gradient(180deg, rgba(234, 88, 12, 0.04) 0%, rgba(22, 163, 74, 0.025) 45%, transparent 100%);
+  --fest-card-shadow: 0 10px 26px -12px rgba(194, 65, 12, 0.2);
+  --fest-sec-bd: rgba(234, 88, 12, 0.3);
+  --fest-sec-bg: rgba(255, 247, 237, 0.9);
+}
+
+html[data-theme="dark"][data-festival="republic_day"],
+html[data-theme="dark"][data-festival="independence_day"] {
+  --fest-card-bd: rgba(251, 146, 60, 0.24);
+  --fest-card-hover-bd: rgba(52, 211, 153, 0.44);
+  --fest-card-top: rgba(251, 146, 60, 0.68);
+  --fest-card-tint: linear-gradient(180deg, rgba(234, 88, 12, 0.1) 0%, rgba(22, 163, 74, 0.06) 48%, transparent 100%);
+  --fest-card-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.72);
+  --fest-sec-bd: rgba(251, 146, 60, 0.4);
+  --fest-sec-bg: rgba(234, 88, 12, 0.16);
+}
+
+html[data-festival="holi"] {
+  --blue: #be185d;
+  --blue-hover: #9d174d;
+  --blue-soft: rgba(219, 39, 119, 0.11);
+  --blue-glow: rgba(219, 39, 119, 0.24);
+  --fest-btn-grad: linear-gradient(135deg, #ec4899 0%, #9333ea 58%, #0891b2 100%);
+  --fest-btn-hover: linear-gradient(135deg, #db2777 0%, #7e22ce 58%, #0e7490 100%);
+  --fest-btn-border: #be185d;
+  --fest-btn-shadow: 0 6px 16px -4px rgba(219, 39, 119, 0.42);
+  --fest-card-bd: rgba(219, 39, 119, 0.22);
+  --fest-card-hover-bd: rgba(8, 145, 178, 0.45);
+  --fest-card-top: rgba(236, 72, 153, 0.74);
+  --fest-card-tint: linear-gradient(180deg, rgba(236, 72, 153, 0.04) 0%, rgba(6, 182, 212, 0.03) 45%, transparent 100%);
+  --fest-card-shadow: 0 10px 26px -12px rgba(190, 24, 93, 0.22);
+  --fest-sec-bd: rgba(219, 39, 119, 0.3);
+  --fest-sec-bg: rgba(253, 242, 248, 0.9);
+}
+
+html[data-theme="dark"][data-festival="holi"] {
+  --fest-card-bd: rgba(244, 114, 182, 0.24);
+  --fest-card-hover-bd: rgba(34, 211, 238, 0.44);
+  --fest-card-top: rgba(244, 114, 182, 0.68);
+  --fest-card-tint: linear-gradient(180deg, rgba(236, 72, 153, 0.1) 0%, rgba(6, 182, 212, 0.07) 48%, transparent 100%);
+  --fest-card-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.72);
+  --fest-sec-bd: rgba(244, 114, 182, 0.4);
+  --fest-sec-bg: rgba(236, 72, 153, 0.16);
+}
+
+/* Unified Stylish Festival Primary & Secondary Buttons across ALL Pages */
+html[data-festival]:not([data-festival="none"]) .app-shell .button.primary:not(.is-assigned),
+html[data-festival]:not([data-festival="none"]) .auth-page .button.primary {
+  background: var(--fest-btn-grad) !important;
+  border-color: var(--fest-btn-border) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), var(--fest-btn-shadow) !important;
+  transition: transform 0.16s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+html[data-festival]:not([data-festival="none"]) .app-shell .button.primary:not(.is-assigned):hover:not(:disabled),
+html[data-festival]:not([data-festival="none"]) .auth-page .button.primary:hover:not(:disabled) {
+  background: var(--fest-btn-hover) !important;
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+html[data-festival]:not([data-festival="none"]) .app-shell .button:not(.primary):not(.danger):not(.danger-outline):not(.is-on):not(.is-off):not(.button-approve-accent):hover:not(:disabled) {
+  border-color: var(--fest-sec-bd) !important;
+  background: var(--fest-sec-bg) !important;
+}
+
+/* Unified Stylish Festival Cards across ALL Pages (Light & Dark Modes) */
+html[data-festival]:not([data-festival="none"]) .app-shell .card,
+html[data-festival]:not([data-festival="none"]) .app-shell .panel,
+html[data-festival]:not([data-festival="none"]) .app-shell .data-panel,
+html[data-festival]:not([data-festival="none"]) .app-shell .metric-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .summary-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .portal-item,
+html[data-festival]:not([data-festival="none"]) .app-shell .material-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .course-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .interactive-course-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .admin-assignment-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .subject-code-group,
+html[data-festival]:not([data-festival="none"]) .app-shell .student-card-item,
+html[data-festival]:not([data-festival="none"]) .app-shell .trainer-card-item,
+html[data-festival]:not([data-festival="none"]) .app-shell .trainer-student-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .trainer-ov-student-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .student-trainer-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .student-syllabus-card,
+html[data-festival]:not([data-festival="none"]) .app-shell .student-profile-panel {
+  border-color: var(--fest-card-bd) !important;
+  background-image: var(--fest-card-tint) !important;
+  box-shadow: inset 0 2.5px 0 0 var(--fest-card-top), var(--fest-card-shadow) !important;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+html[data-festival]:not([data-festival="none"]) .app-shell .card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .metric-card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .summary-card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .material-card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .interactive-course-card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .admin-assignment-card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .trainer-student-card:hover,
+html[data-festival]:not([data-festival="none"]) .app-shell .trainer-ov-student-card:hover {
+  border-color: var(--fest-card-hover-bd) !important;
+}
+
+html[data-festival]:not([data-festival="none"]) .app-shell .portal-tabs {
+  border-color: var(--fest-card-bd) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--fest-card-shadow);
+}
+
+html[data-festival="christmas"] .app-shell .student-id-card,
+html[data-festival="christmas"] .app-shell .trainer-hero-banner {
+  background: linear-gradient(135deg, #7f1d1d 0%, #991b1b 45%, #14532d 100%) !important;
+  border-color: rgba(248, 113, 113, 0.38) !important;
+}
+
+html[data-festival="diwali"] .app-shell .student-id-card,
+html[data-festival="diwali"] .app-shell .trainer-hero-banner,
+html[data-festival="pongal"] .app-shell .student-id-card,
+html[data-festival="pongal"] .app-shell .trainer-hero-banner {
+  background: linear-gradient(135deg, #78350f 0%, #b45309 50%, #581c87 100%) !important;
+  border-color: rgba(251, 191, 36, 0.38) !important;
+}
+
+html[data-festival="holi"] .app-shell .student-id-card,
+html[data-festival="holi"] .app-shell .trainer-hero-banner {
+  background: linear-gradient(135deg, #831843 0%, #6b21a8 52%, #155e75 100%) !important;
+  border-color: rgba(244, 114, 182, 0.38) !important;
+}
+
+html[data-festival="republic_day"] .app-shell .student-id-card,
+html[data-festival="republic_day"] .app-shell .trainer-hero-banner,
+html[data-festival="independence_day"] .app-shell .student-id-card,
+html[data-festival="independence_day"] .app-shell .trainer-hero-banner {
+  background: linear-gradient(135deg, #9a3412 0%, #1e293b 52%, #14532d 100%) !important;
+  border-color: rgba(251, 146, 60, 0.38) !important;
+}
+
+html[data-theme="dark"][data-festival="christmas"] .eyebrow,
+html[data-theme="dark"][data-festival="christmas"] .text-link,
+html[data-theme="dark"][data-festival="christmas"] .cal-more-link,
+html[data-theme="dark"][data-festival="christmas"] .cohort-tab.active {
+  color: #fca5a5 !important;
+}
+
+html[data-festival="christmas"] .app-shell .main-content {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(220, 38, 38, 0.06), transparent 36%),
+    radial-gradient(circle at 90% 8%, rgba(22, 163, 74, 0.06), transparent 34%);
+}
+
+html[data-theme="dark"][data-festival="christmas"] .app-shell .main-content {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(220, 38, 38, 0.12), transparent 38%),
+    radial-gradient(circle at 90% 8%, rgba(16, 185, 129, 0.1), transparent 36%);
+}
+
+html[data-festival="christmas"] .brand-mark,
+html[data-festival="christmas"] .top-avatar,
+html[data-festival="christmas"] .nav-count {
+  background: linear-gradient(135deg, #dc2626 0%, #15803d 100%) !important;
+}
+
+html[data-festival="christmas"] .portal-tab.active,
+html[data-festival="christmas"] .course-session-tab.active,
+html[data-festival="christmas"] .admin-quicknav-pill.active,
+html[data-festival="christmas"] .student-quicknav-pill.active,
+html[data-festival="christmas"] .trainer-quicknav-pill.active {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 60%, #15803d 100%) !important;
+  border-color: #b91c1c !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="dark"][data-festival="diwali"] .eyebrow,
+html[data-theme="dark"][data-festival="diwali"] .text-link,
+html[data-theme="dark"][data-festival="pongal"] .eyebrow,
+html[data-theme="dark"][data-festival="pongal"] .text-link {
+  color: #fcd34d !important;
+}
+
+html[data-festival="diwali"] .app-shell .main-content,
+html[data-festival="pongal"] .app-shell .main-content {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(245, 158, 11, 0.08), transparent 36%),
+    radial-gradient(circle at 90% 8%, rgba(124, 58, 237, 0.06), transparent 34%);
+}
+
+html[data-theme="dark"][data-festival="republic_day"] .eyebrow,
+html[data-theme="dark"][data-festival="republic_day"] .text-link,
+html[data-theme="dark"][data-festival="independence_day"] .eyebrow,
+html[data-theme="dark"][data-festival="independence_day"] .text-link {
+  color: #fdba74 !important;
+}
+
+html[data-theme="dark"][data-festival="holi"] .eyebrow,
+html[data-theme="dark"][data-festival="holi"] .text-link {
+  color: #f9a8d4 !important;
+}
+
+html[data-festival="holi"] .app-shell .main-content {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(236, 72, 153, 0.07), transparent 36%),
+    radial-gradient(circle at 90% 8%, rgba(6, 182, 212, 0.07), transparent 34%);
+}
+
+html[data-festival="new_year"] .app-shell .main-content {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.08), transparent 36%),
+    radial-gradient(circle at 90% 8%, rgba(250, 204, 21, 0.07), transparent 34%);
+}
+
+@media (max-width: 640px) {
+  .festival-banner.compact {
+    padding: 10px 12px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .festival-compact-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .festival-theme-select.compact {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+
+
 
 
 

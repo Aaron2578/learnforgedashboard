@@ -18,13 +18,14 @@ import CreateTrainerModal from "../components/CreateTrainerModal";
 import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal";
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton";
+import FestivalBanner from "../components/FestivalBanner";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
 import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchStudentProfilesSafe, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent, partitionStudentsByCompletion } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
-import { formatDurationSeconds } from "../lib/exportUtils.js";
+import { formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 import {
   TRAINER_SESSION_STATUSES,
   computeTrainerSessionSeconds,
@@ -66,6 +67,7 @@ function formatCourseDate(value) {
 
 function AdminManagementView({ view, supabase, user, query, onToast = () => {}, onNavigate }) {
   const [students, setStudents] = useState([]);
+  const [studentCodesById, setStudentCodesById] = useState({});
   const [trainers, setTrainers] = useState([]);
   const [trainerSessions, setTrainerSessions] = useState([]);
   const [trainerSessionTrainerFilter, setTrainerSessionTrainerFilter] = useState("all");
@@ -221,6 +223,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         submissionsResult,
         reviewsResult,
         trainerSessionsResult,
+        studentCredCodesResult,
       ] = await Promise.all([
         fetchStudentProfilesSafe(supabase),
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
@@ -253,6 +256,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           .order("login_at", { ascending: false, nullsFirst: false })
           .limit(300)
           .then((r) => (r.error ? { data: [] } : r)),
+        supabase.from("student_credentials").select("student_id, student_code").then((r) => (r.error ? { data: [] } : r)),
       ]);
       const failure = [studentResult, trainerResult, courseResult, enrollmentResult].find((result) => result?.error);
       let resolvedStudents = studentResult?.data ?? [];
@@ -279,6 +283,13 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       }
 
       setStudents(resolvedStudents);
+      const nextCodes = {};
+      for (const row of studentCredCodesResult?.data ?? []) {
+        if (row?.student_id && row?.student_code) {
+          nextCodes[row.student_id] = row.student_code;
+        }
+      }
+      setStudentCodesById(nextCodes);
       setTrainers(resolvedTrainers);
       setTrainerSessions(trainerSessionsResult?.data ?? []);
       setTrainerStudents(trainerStudentsResult?.data ?? []);
@@ -2197,7 +2208,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   }
 
   const filteredStudents = students.filter((student) => {
-    const matchesQuery = `${student.full_name} ${student.email}`.toLowerCase().includes(`${query} ${studentSearch}`.trim().toLowerCase());
+    const savedCode = studentCodesById[student.id] || "";
+    const matchesQuery =
+      matchesStudentQuery(student, query, savedCode) &&
+      matchesStudentQuery(student, studentSearch, savedCode);
     const studentComp = getStudentCompletionSummary(enrollments.filter((e) => e.student_id === student.id), student);
     const matchesStatus =
       studentStatus === "all" ||
@@ -3390,11 +3404,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             >
               {students
                 .filter((s) => s.is_approved)
-                .filter((s) => {
-                  if (!noteStudentSearch.trim()) return true;
-                  const q = noteStudentSearch.trim().toLowerCase();
-                  return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
-                })
+                .filter((s) => matchesStudentQuery(s, noteStudentSearch, studentCodesById[s.id]))
                 .map((student) => {
                   const isChecked = noteSelectedStudentIds.includes(student.id);
                   const isEnrolled = noteFormCourseId
@@ -3526,6 +3536,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       );
     })()}
     {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Overview" ? <>
+      <FestivalBanner
+        role="admin"
+        onOpenCalendar={() => onNavigate("Calendar")}
+        onOpenAttendance={() => onNavigate("Attendance")}
+      />
       <section className="metrics student-metrics">
         <article className="card metric-card">
           <div className="metric-top"><span>Total students</span><span className="metric-icon blue"><Users size={17} /></span></div>
@@ -3921,7 +3936,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       </section>
       <section className="card student-admin-directory">
         <div className="student-admin-toolbar">
-          <label className="search-box"><Search size={15} /><input type="search" aria-label="Search student accounts" placeholder="Search students by name or email" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} /></label>
+          <label className="search-box"><Search size={15} /><input type="search" aria-label="Search student accounts" placeholder="Search students by ID, name, or email" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} /></label>
           <div className="form-actions" role="group" aria-label="Filter students by approval or completion status">
             {[["all", "All"], ["pending", "Pending"], ["approved", "Approved"], ["completed", "Completed"]].map(([value, label]) => {
               const count =
@@ -3984,6 +3999,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     <div className="student-item-details">
                       <div className="student-item-name-row">
                         <strong className="student-item-name">{student.full_name || "Student"}</strong>
+                        <span className="cred-id-pill" style={{ fontSize: "10.5px", padding: "2px 7px" }}>
+                          {formatStudentCode(student, studentCodesById[student.id])}
+                        </span>
                         <span className={`portal-status ${student.is_approved ? "submitted" : "pending"}`}>
                           {student.is_approved ? "Approved" : "Pending Approval"}
                         </span>
@@ -5017,8 +5035,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         const isUnlocked = isStudentReviewUnlocked(s);
         if (ratingAccessFilter === "on" && !isUnlocked) return false;
         if (ratingAccessFilter === "off" && isUnlocked) return false;
-        if (!accessQueryLower) return true;
-        return `${s.full_name || ""} ${s.email || ""}`.toLowerCase().includes(accessQueryLower);
+        return matchesStudentQuery(s, accessQueryLower, studentCodesById[s.id]);
       });
       const totalUnlockedCount = students.filter((s) => isStudentReviewUnlocked(s)).length;
 
@@ -5480,9 +5497,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       const enrolledInternIds = new Set(internEnrollments.map((e) => e.student_id));
       const enrolledInterns = students.filter((s) => {
         if (!enrolledInternIds.has(s.id)) return false;
-        const q = query.trim().toLowerCase();
-        if (!q) return true;
-        return `${s.full_name || ""} ${s.email || ""} ${s.timing || ""}`.toLowerCase().includes(q);
+        return matchesStudentQuery(s, query, studentCodesById[s.id], [s.timing || ""]);
       });
       const mentorNames = new Set(
         courses
@@ -5791,8 +5806,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         }
         const student = studentsById[record.student_id];
         const course = coursesById[record.course_id];
-        const haystack = `${record.title} ${record.body} ${record.category || ""} ${student?.full_name || ""} ${student?.email || ""} ${course?.name || ""} ${course?.code || ""}`.toLowerCase();
-        return haystack.includes(query.trim().toLowerCase());
+        if (!query.trim()) return true;
+        const extra = [record.title, record.body, record.category || "", course?.name || "", course?.code || ""];
+        return student
+          ? matchesStudentQuery(student, query, studentCodesById[student.id], extra)
+          : extra.join(" ").toLowerCase().includes(query.trim().toLowerCase());
       });
 
       return (
@@ -6062,11 +6080,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       <div className="task-share-list">
                         {students
                           .filter((s) => s.is_approved && s.id !== record.student_id)
-                          .filter((s) => {
-                            if (!shareStudentSearch.trim()) return true;
-                            const q = shareStudentSearch.trim().toLowerCase();
-                            return (s.full_name || "").toLowerCase().includes(q) || (s.email || "").toLowerCase().includes(q);
-                          })
+                          .filter((s) => matchesStudentQuery(s, shareStudentSearch, studentCodesById[s.id]))
                           .map((s) => {
                             const isChecked = shareSelectedStudentIds.includes(s.id);
                             const isEnrolled = record.course_id

@@ -43,6 +43,8 @@ import AdminReportsView from "./components/AdminReportsView.jsx";
 import AdminStorageView from "./components/AdminStorageView.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
 import ColorModeToggle from "./components/ColorModeToggle.jsx";
+import FestivalBanner from "./components/FestivalBanner.jsx";
+import { useFestivalTheme } from "./lib/festivalTheme.js";
 import TrainerPortal from "./portal/TrainerPortal.jsx";
 import StudentPortal from "./portal/StudentPortal.jsx";
 import { downloadCsv } from "./lib/exportUtils.js";
@@ -355,6 +357,7 @@ function getInitialCredentialRole() {
 }
 
 function App({ user, profile, supabase, onSignOut }) {
+  useFestivalTheme();
   const [data, setData] = useState(readSavedData);
   const [activeView, setActiveView] = useState(getInitialAdminView);
   const [credentialRole, setCredentialRole] = useState(getInitialCredentialRole);
@@ -497,7 +500,7 @@ function App({ user, profile, supabase, onSignOut }) {
   const filteredStudents = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return data.students;
-    return data.students.filter((student) => [student.name, student.email, student.program, student.course].some((value) => value.toLowerCase().includes(term)));
+    return data.students.filter((student) => [student.id, student.student_code, student.name, student.email, student.program, student.course].filter(Boolean).some((value) => String(value).toLowerCase().includes(term)));
   }, [data.students, query]);
   const filteredCourses = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -511,8 +514,8 @@ function App({ user, profile, supabase, onSignOut }) {
     return sorted.filter((event) => [event.title, event.location, event.category].some((value) => value.toLowerCase().includes(term)));
   }, [data.events, query]);
   const searchLabel = {
-    Overview: "Search students...",
-    Students: "Search students...",
+    Overview: "Search students by ID, name, or email...",
+    Students: "Search students by ID, name, or email...",
     Trainers: "Search trainers...",
     Credentials: "Search student or trainer ID, name, course, or timing...",
     Reviews: "Search student reviews, trainer, designation...",
@@ -925,7 +928,15 @@ function App({ user, profile, supabase, onSignOut }) {
           })}
         </nav>
 
-        <div className={`content ${activeView === "Code Lab" ? "code-lab-content" : ""}`} key={activeView}>{(viewContent[activeView] || renderAdminManagementView)()}</div>
+        <div className={`content ${activeView === "Code Lab" ? "code-lab-content" : ""}`} key={activeView}>
+          {activeView !== "Overview" &&
+            activeView !== "Code Lab" &&
+            activeView !== "Trainer Portal" &&
+            activeView !== "Student Portal" && (
+              <FestivalBanner role="admin" compact={true} />
+            )}
+          {(viewContent[activeView] || renderAdminManagementView)()}
+        </div>
       </main>
       {modalOpen && <AddModal type={addType} onTypeChange={setAddType} onClose={() => setModalOpen(false)} onCreate={addRecord} />}
       {editingEvent && <EditEventModal event={editingEvent} onClose={() => setEditingEvent(null)} onSave={updateEvent} onDelete={removeEvent} />}
