@@ -363,22 +363,6 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   useEffect(() => { loadData(true); }, [loadData]);
 
-  // On initial load, perform a one-time clean to ensure attached file storage is reset to 0 bytes
-  useEffect(() => {
-    if (!supabase) return;
-    const cleanStorageKey = "tmdashboard_storage_cleaned_to_zero_v1";
-    if (!sessionStorage.getItem(cleanStorageKey)) {
-      cleanAllFileStorage(supabase)
-        .then(() => {
-          sessionStorage.setItem(cleanStorageKey, "true");
-          loadData(false);
-        })
-        .catch((err) => {
-          console.warn("Initial storage cleanup note:", err);
-        });
-    }
-  }, [supabase, loadData]);
-
   useEffect(() => {
     if (!supabase) return;
     const channel = supabase
