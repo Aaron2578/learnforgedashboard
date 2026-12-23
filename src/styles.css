@@ -19575,6 +19575,11 @@ html[data-theme="dark"] [style*="linear-gradient(transparent, rgb(248, 250, 252)
   transition: background 0.14s ease, outline-color 0.14s ease;
 }
 
+.attendance-calendar-root .cal-day-cell.selected,
+.attendance-calendar-root .cal-day-cell.selected:hover {
+  background: #eff6ff;
+}
+
 .attendance-calendar-root .cal-day-num {
   width: 24px;
   height: 24px;
@@ -19715,6 +19720,10 @@ html[data-theme="dark"] .attendance-calendar-root .cal-day-cell.today {
 html[data-theme="dark"] .attendance-calendar-root .cal-day-cell.selected {
   outline: 2px solid #818cf8 !important;
   outline-offset: -2px;
+  background: rgba(99, 102, 241, 0.2) !important;
+}
+
+html[data-theme="dark"] .attendance-calendar-root .cal-day-cell.selected:hover {
   background: rgba(99, 102, 241, 0.2) !important;
 }
 
