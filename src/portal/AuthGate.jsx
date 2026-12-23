@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabase.js";
 import StudentPortal from "./StudentPortal.jsx";
 import TrainerPortal from "./TrainerPortal.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
+import FestivalAnimations from "../components/FestivalAnimations.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { useColorMode } from "../lib/colorMode.js";
@@ -352,9 +353,12 @@ export default function AuthGate() {
       );
     }
     return (
-      <ErrorBoundary fallbackTitle="Student Portal Notice">
-        <StudentPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
-      </ErrorBoundary>
+      <>
+        <ErrorBoundary fallbackTitle="Student Portal Notice">
+          <StudentPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+        </ErrorBoundary>
+        <FestivalAnimations />
+      </>
     );
   }
   if (profile.role === "trainer") {
@@ -382,16 +386,22 @@ export default function AuthGate() {
       );
     }
     return (
-      <ErrorBoundary fallbackTitle="Trainer Portal Notice">
-        <TrainerPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
-      </ErrorBoundary>
+      <>
+        <ErrorBoundary fallbackTitle="Trainer Portal Notice">
+          <TrainerPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+        </ErrorBoundary>
+        <FestivalAnimations />
+      </>
     );
   }
   if (profile.role === "superuser" || profile.role === "admin") {
     return (
-      <ErrorBoundary fallbackTitle="Admin Portal Notice">
-        <App user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
-      </ErrorBoundary>
+      <>
+        <ErrorBoundary fallbackTitle="Admin Portal Notice">
+          <App user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+        </ErrorBoundary>
+        <FestivalAnimations />
+      </>
     );
   }
   return <main className="auth-page"><section className="auth-card"><h1>Account access is not available</h1><p>Your account has no permitted portal role.</p><button className="button" onClick={signOut}>Sign out</button></section></main>;

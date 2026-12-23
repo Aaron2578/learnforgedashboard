@@ -128,6 +128,34 @@ function SantaClausSvg() {
   );
 }
 
+function SantaSleighSvg() {
+  return (
+    <svg className="festival-santa-sleigh-svg" viewBox="0 0 170 96" aria-hidden="true">
+      <path d="M22 76c2 11 15 14 35 11l79-14c13-2 20-8 17-17" fill="none" stroke="#facc15" strokeWidth="4" strokeLinecap="round" />
+      <path d="M37 68c14 8 31 9 50 6l51-10c10-2 14-7 14-14l-8 4c-9 5-18 6-29 5l-61-8z" fill="#b91c1c" stroke="#7f1d1d" strokeWidth="3" />
+      <path d="M42 66c14 5 31 6 46 3l44-8" fill="none" stroke="#facc15" strokeWidth="2" />
+      <path d="M52 56h60" fill="none" stroke="#fbbf24" strokeWidth="3" strokeLinecap="round" />
+      <path d="M51 40c-8-4-10-12-5-17 8-7 20 1 24 11l-2 22H50z" fill="#15803d" stroke="#166534" strokeWidth="2" />
+      <path d="M55 27c4-5 9-5 13-1M59 34l11 1" fill="none" stroke="#facc15" strokeWidth="2" strokeLinecap="round" />
+      <path d="M77 46c1-10 8-17 19-17 12 0 20 8 20 20v16H76z" fill="#dc2626" stroke="#991b1b" strokeWidth="2" />
+      <path d="M78 53c7 5 25 6 37 0v9H78z" fill="#fff" />
+      <path d="M88 46h24" stroke="#1e293b" strokeWidth="4" />
+      <rect x="98" y="44" width="7" height="7" rx="1" fill="#facc15" />
+      <path d="M87 36c-2-12 5-20 15-20 10 0 16 7 15 18-3 8-9 12-15 12-8 0-13-4-15-10z" fill="#fde2c4" />
+      <path d="M85 35c1 10 8 16 17 16s16-7 16-17c-4 5-9 6-16 5-7 1-12 0-17-4z" fill="#fff" />
+      <circle cx="97" cy="33" r="1.5" fill="#0f172a" />
+      <circle cx="108" cy="33" r="1.5" fill="#0f172a" />
+      <circle cx="103" cy="38" r="2.2" fill="#ef4444" />
+      <path d="M86 27c1-12 10-18 20-16 8 1 13 7 14 15-8-4-18-4-27 3z" fill="#dc2626" />
+      <path d="M85 27c8-4 23-5 34 0v5c-10-3-24-3-34 1z" fill="#fff" />
+      <circle cx="120" cy="24" r="4" fill="#fff" />
+      <path d="M113 47c7-4 12-5 16-3" fill="none" stroke="#dc2626" strokeWidth="6" strokeLinecap="round" />
+      <circle cx="129" cy="43" r="3" fill="#fff" />
+      <path d="M39 70c-4 5-9 8-16 9" fill="none" stroke="#facc15" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 /**
  * Global animated festival overlay (falling particles + animated character greeting).
  * Activates automatically whenever an admin turns on a festival theme.
@@ -176,10 +204,11 @@ export default function FestivalAnimations() {
       </div>
 
       {/* Christmas Sleigh Flyby Banner */}
-      {festId === "christmas" && !minimized && (
+      {festId === "christmas" && (
         <div key={`fly-${flyKey}`} className="festival-santa-flyby" aria-hidden="true">
           <span className="festival-santa-flyby-trail">✨❄️</span>
-          <span className="festival-santa-flyby-sleigh">🦌🛷🎅</span>
+          <span className="festival-santa-flyby-sleigh"><SantaSleighSvg /></span>
+          <span className="festival-santa-flyby-reindeer">🦌🦌</span>
           <span className="festival-santa-flyby-tag">Merry Christmas!</span>
         </div>
       )}
