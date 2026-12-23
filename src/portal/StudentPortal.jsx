@@ -123,8 +123,34 @@ function getInitialStudentView() {
   return "My learning";
 }
 
+function fetchStudentNotes(supabase, studentId) {
+  return supabase
+    .from("student_notes")
+    .select("id, course_id, title, body, status, category, due_at, drive_url, material_id, created_at")
+    .eq("student_id", studentId)
+    .order("created_at", { ascending: false })
+    .then(async (res) => {
+      if (!res.error) return res;
+      return supabase
+        .from("student_notes")
+        .select("id, course_id, title, body, drive_url, material_id, created_at")
+        .eq("student_id", studentId)
+        .order("created_at", { ascending: false })
+        .then(async (fallbackRes) => {
+          if (!fallbackRes.error) return fallbackRes;
+          return supabase
+            .from("student_notes")
+            .select("id, course_id, title, body, created_at")
+            .eq("student_id", studentId)
+            .order("created_at", { ascending: false });
+        });
+    });
+}
+
 function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onExitToAdmin }) {
   const [activeView, setActiveView] = useState(getInitialStudentView);
+  const portalLoadVersionRef = useRef(0);
+  const studentNotesRequestRef = useRef(0);
   const [studentsList, setStudentsList] = useState([]);
   const [selectedStudentId, setSelectedStudentId] = useState("");
 
@@ -363,6 +389,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }
 
   const loadPortal = useCallback(async (forceLoading = false) => {
+    const loadVersion = ++portalLoadVersionRef.current;
+    const noteRequestVersion = ++studentNotesRequestRef.current;
     const studentId = effectiveUser?.id;
     if (!studentId) {
       setLoading(false);
@@ -371,31 +399,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     if (forceLoading) setLoading(true);
     setError("");
 
-    const noteQuery = supabase
-      .from("student_notes")
-      .select("id, course_id, title, body, status, category, due_at, drive_url, material_id, created_at")
-      .eq("student_id", studentId)
-      .order("created_at", { ascending: false })
-      .then(async (res) => {
-        if (res.error) {
-          return supabase
-            .from("student_notes")
-            .select("id, course_id, title, body, drive_url, material_id, created_at")
-            .eq("student_id", studentId)
-            .order("created_at", { ascending: false })
-            .then(async (fallbackRes) => {
-              if (fallbackRes.error) {
-                return supabase
-                  .from("student_notes")
-                  .select("id, course_id, title, body, created_at")
-                  .eq("student_id", studentId)
-                  .order("created_at", { ascending: false });
-              }
-              return fallbackRes;
-            });
-        }
-        return res;
-      });
+    const noteQuery = fetchStudentNotes(supabase, studentId);
 
     const materialRecipientsQuery = supabase
       .from("material_recipients")
@@ -494,12 +498,16 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         : Promise.resolve({ data: [], error: null }),
     ]);
 
+    if (loadVersion !== portalLoadVersionRef.current) return;
+
     setAssignments(assignmentResult.data ?? []);
     setAssignmentRecipients(assignmentRecipientsResult.data ?? []);
     setSubmissions(submissionResult.data ?? []);
     setTests(loadedTests);
     setCourses(courseResult.data ?? []);
-    setNotes(noteResult.data ?? []);
+    if (noteRequestVersion === studentNotesRequestRef.current) {
+      setNotes(noteResult.data ?? []);
+    }
     setAttendance(attendanceResult.data ?? []);
     setNotifications(notificationResult.data ?? []);
     setMaterials(materialResult.data ?? []);
@@ -567,6 +575,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setLoading(false);
   }, [supabase, effectiveUser?.id]);
 
+  const refreshStudentNotes = useCallback(async () => {
+    const studentId = effectiveUser?.id;
+    if (!studentId) return;
+
+    const requestVersion = ++studentNotesRequestRef.current;
+    const { data, error: notesError } = await fetchStudentNotes(supabase, studentId);
+    if (requestVersion !== studentNotesRequestRef.current) return;
+    if (notesError) {
+      console.warn("Could not refresh student notes:", notesError.message);
+      return;
+    }
+    setNotes(data ?? []);
+  }, [supabase, effectiveUser?.id]);
+
   useEffect(() => { loadPortal(true); }, [loadPortal]);
 
   // Debounced quiet reload to eliminate lag and prevent duplicate cascading fetches
@@ -577,6 +599,22 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       loadPortal(false);
     }, 120);
   }, [loadPortal]);
+
+  useEffect(() => {
+    if (activeView === "Notes") refreshStudentNotes();
+  }, [activeView, refreshStudentNotes]);
+
+  useEffect(() => {
+    const refreshVisiblePortal = () => {
+      if (document.visibilityState === "visible") refreshStudentNotes();
+    };
+    window.addEventListener("focus", refreshVisiblePortal);
+    document.addEventListener("visibilitychange", refreshVisiblePortal);
+    return () => {
+      window.removeEventListener("focus", refreshVisiblePortal);
+      document.removeEventListener("visibilitychange", refreshVisiblePortal);
+    };
+  }, [refreshStudentNotes]);
 
   // Real-time synchronization with instant memory patching for zero-latency UI updates
   useEffect(() => {
@@ -615,7 +653,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         } else if (payload.eventType === "DELETE" && payload.old) {
           setNotes((prev) => prev.filter((n) => n.id !== payload.old.id));
         }
-        debouncedReload();
+        refreshStudentNotes();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "course_materials" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "material_recipients" }, (payload) => {
@@ -676,7 +714,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       supabase.removeChannel(channel);
     };
-  }, [supabase, effectiveUser?.id, debouncedReload]);
+  }, [supabase, effectiveUser?.id, debouncedReload, refreshStudentNotes]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

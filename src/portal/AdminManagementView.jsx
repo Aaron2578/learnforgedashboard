@@ -23,7 +23,7 @@ import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
 import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchStudentProfilesSafe, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent, partitionStudentsByCompletion } from "../lib/courseUtils.js";
-import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
+import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 import {
@@ -1618,6 +1618,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         course_id: courseId,
         title,
         body,
+        category: itemCategory,
         drive_url: noteDriveUrl ? noteDriveUrl.trim() : null,
         created_by: user.id,
       }));
@@ -1643,7 +1644,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   async function deleteRecord(record) {
     const table = view === "Attendance" ? "attendance_records" : "student_notes";
-    const { error: deleteError } = await supabase.from(table).delete().eq("id", record.id);
+    const deleteQuery = supabase.from(table).delete();
+    const { error: deleteError } = view === "Notes" && record.groupIds?.length > 1
+      ? await deleteQuery.in("id", record.groupIds)
+      : await deleteQuery.eq("id", record.id);
     if (deleteError) setError(deleteError.message);
     else {
       onToast(
@@ -1698,13 +1702,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     }
 
     const table = "student_notes";
-    let { error: updateError } = await supabase.from(table).update(payload).eq("id", recordId);
+    const groupIds = view === "Notes" && editingRecord?.groupIds?.length > 1
+      ? editingRecord.groupIds
+      : [recordId];
+    const updatePayload = groupIds.length > 1
+      ? Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "student_id"))
+      : payload;
+    const updateQuery = supabase.from(table).update(updatePayload);
+    let { error: updateError } = groupIds.length > 1
+      ? await updateQuery.in("id", groupIds)
+      : await updateQuery.eq("id", recordId);
     if (updateError && (updateError.message?.includes("drive_url") || updateError.code === "PGRST204" || updateError.code === "42703")) {
-      const { drive_url, ...fallbackPayload } = payload;
+      const { drive_url, ...fallbackPayload } = updatePayload;
       if (drive_url && !fallbackPayload.body?.includes(drive_url)) {
         fallbackPayload.body = `${fallbackPayload.body || ""}\n\nDrive Link: ${drive_url}`.trim();
       }
-      const retryResult = await supabase.from(table).update(fallbackPayload).eq("id", recordId);
+      const fallbackQuery = supabase.from(table).update(fallbackPayload);
+      const retryResult = groupIds.length > 1
+        ? await fallbackQuery.in("id", groupIds)
+        : await fallbackQuery.eq("id", recordId);
       updateError = retryResult.error;
     }
     if (updateError) {
@@ -2153,6 +2169,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         course_id: noteRecord.course_id || null,
         title: noteRecord.title,
         body: noteRecord.body,
+        category: noteRecord.category || "Class Notes",
         drive_url: noteRecord.drive_url || null,
         material_id: noteRecord.material_id || null,
         created_by: user.id,
@@ -2164,6 +2181,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           course_id: noteRecord.course_id || null,
           title: noteRecord.title,
           body: noteRecord.body,
+          category: noteRecord.category || "Class Notes",
           created_by: user.id,
         }));
         await supabase.from("student_notes").insert(fallbackInserts);
@@ -2189,6 +2207,46 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   async function handleShareNoteWithAnotherStudent(noteRecord, targetStudentId) {
     return handleShareNoteWithStudents(noteRecord, [targetStudentId]);
+  }
+
+  async function removeNoteForStudent(group, studentId) {
+    const recipient = students.find((s) => s.id === studentId);
+    const recipientName = recipient?.full_name || recipient?.email || "this student";
+    if (!window.confirm(`Remove "${group.primary.title}" from ${recipientName}'s dashboard?`)) return;
+
+    setBusy(true);
+    try {
+      const studentNoteIds = group.items
+        .filter((item) => item.student_id === studentId)
+        .map((item) => item.id);
+      const materialIds = Array.from(new Set(
+        group.items
+          .filter((item) => item.student_id === studentId && item.material_id)
+          .map((item) => item.material_id)
+      ));
+
+      const { error: noteDeleteError } = await supabase
+        .from("student_notes")
+        .delete()
+        .in("id", studentNoteIds);
+      if (noteDeleteError) throw noteDeleteError;
+
+      if (materialIds.length > 0) {
+        const { error: recipientDeleteError } = await supabase
+          .from("material_recipients")
+          .delete()
+          .eq("student_id", studentId)
+          .in("material_id", materialIds);
+        if (recipientDeleteError) throw recipientDeleteError;
+      }
+
+      onToast(`Removed "${group.primary.title}" from ${recipientName}'s dashboard.`);
+      await loadData();
+    } catch (err) {
+      setError(`Could not remove note for ${recipientName}: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   const filteredStudents = students.filter((student) => {
@@ -3278,7 +3336,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             <div style={{ fontSize: "12.5px", color: "#166534", lineHeight: 1.4 }}>
               {isNotesView ? (
                 <>
-                  <strong>Individual Note Delivery:</strong> Each note is shared separately with the selected students and appears in their Notes session.
+                  <strong>Shared Note Card:</strong> One note and link are shared with every selected student and grouped together in the admin Notes tab.
                 </>
               ) : (
                 <>
@@ -5797,6 +5855,15 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           ? matchesStudentQuery(student, query, studentCodesById[student.id], extra)
           : extra.join(" ").toLowerCase().includes(query.trim().toLowerCase());
       });
+      const visibleSessionGroups = isNotesView
+        ? groupTaskRecords(visibleSessionRecords)
+        : visibleSessionRecords.map((record) => ({
+            primary: record,
+            items: [record],
+            ids: [record.id],
+            studentIds: [record.student_id],
+          }));
+      const sessionCardCount = isNotesView ? groupTaskRecords(sessionRecords).length : sessionRecords.length;
 
       return (
       <div className="admin-notes-section">
@@ -5828,7 +5895,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           ) : (
             <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
               <span className="badge blue" style={{ fontSize: "12px", padding: "5px 10px" }}>
-                <FileText size={13} /> {sessionRecords.length} {sessionRecords.length === 1 ? "Note" : "Notes"} Shared
+                <FileText size={13} /> {sessionCardCount} {sessionCardCount === 1 ? "Note" : "Notes"} Shared
               </span>
             </div>
           )}
@@ -5893,16 +5960,19 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         )}
 
         <section className="admin-work-list">
-          {visibleSessionRecords.map((record) => {
+          {visibleSessionGroups.map((group) => {
+              const record = group.primary;
+              const groupStudents = group.studentIds.map((id) => studentsById[id]).filter(Boolean);
               const student = studentsById[record.student_id];
               const course = coursesById[record.course_id];
               const driveUrl = record.drive_url || extractDriveUrl(record.body);
               const cleanBody = cleanNoteBody(record.body, driveUrl);
               const docType = getDriveDocTypeLabel(driveUrl);
               const isCompleted = !isNotesView && record.status === "completed";
+              const isGroupedNote = isNotesView && group.items.length > 1;
 
               return (
-                <article className={`card admin-assignment-card note-card ${isCompleted ? "task-completed-card" : ""}`} key={record.id}>
+                <article className={`card admin-assignment-card note-card ${isCompleted ? "task-completed-card" : ""}`} key={group.groupKey || record.id}>
                   <div className="panel-heading admin-task-card-head" style={{ alignItems: "flex-start" }}>
                     <div className="admin-assignment-title" style={{ flex: 1, minWidth: 0 }}>
                       <span className={`portal-item-icon assignment task-card-hero-icon ${isCompleted ? "is-done" : ""}`}>
@@ -5935,7 +6005,36 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         </div>
 
                         <div className="task-card-meta-row">
-                          <span>Student: <strong>{student?.full_name || student?.email || "Student"}</strong></span>
+                          {isNotesView ? (
+                            <span>
+                              {groupStudents.length > 1 ? "Students" : "Student"}:
+                              {" "}
+                              {group.studentIds.map((recipientId) => {
+                                const recipient = studentsById[recipientId];
+                                const recipientName = recipient?.full_name || recipient?.email || "Student";
+                                return (
+                                  <span
+                                    key={recipientId}
+                                    className="badge blue"
+                                    style={{ display: "inline-flex", alignItems: "center", gap: "4px", marginRight: "6px", padding: "3px 7px", borderRadius: "999px" }}
+                                  >
+                                    <strong>{recipientName}</strong>
+                                    <button
+                                      type="button"
+                                      onClick={() => removeNoteForStudent(group, recipientId)}
+                                      aria-label={`Remove note from ${recipientName}`}
+                                      title={`Remove note from ${recipientName}`}
+                                      style={{ border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer", display: "inline-flex", padding: "2px" }}
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </span>
+                          ) : (
+                            <span>Student: <strong>{student?.full_name || student?.email || "Student"}</strong></span>
+                          )}
                           {course && <span>· {course.name}</span>}
                           <span className="opacity-80">{formatCourseDate(record.created_at)}</span>
                           {!isNotesView && record.due_at && (
@@ -5962,38 +6061,51 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         className="button compact"
                         type="button"
                         onClick={() => {
-                          setSharingNoteRecord(sharingNoteRecord?.id === record.id ? null : record);
+                          setSharingNoteRecord(sharingNoteRecord?.id === record.id ? null : { ...record, studentIds: group.studentIds });
                           setShareTargetStudentId("");
                         }}
-                        title={isNotesView ? "Share this note with another student" : "Assign this task to another student separately"}
+                        title={isNotesView ? "Give the same note and link to additional students" : "Assign this task to another student separately"}
                       >
-                        <Users size={12} /> {isNotesView ? "Share with Student" : "Assign Another"}
+                        <Users size={12} /> {isNotesView ? "Share with More Students" : "Assign Another"}
                       </button>
                       <button
                         className="button compact"
                         type="button"
                         onClick={() => {
-                          setNotePrefillStudentId(record.student_id);
-                          setNoteRecipientType("single");
+                          if (isNotesView) {
+                            setNotePrefillStudentId(group.studentIds.length === 1 ? group.studentIds[0] : "");
+                            setNoteSelectedStudentIds(group.studentIds);
+                            setNoteFormCourseId(record.course_id || "");
+                          } else {
+                            setNotePrefillStudentId(record.student_id);
+                            setNoteRecipientType("single");
+                          }
                           setShowForm(true);
                         }}
                         title={isNotesView
-                          ? `Add another note specifically for ${student?.full_name || "this student"}`
+                          ? groupStudents.length > 1 ? "Create a new note preselected for these students" : `Create another note for ${student?.full_name || "this student"}`
                           : `Assign another task specifically for ${student?.full_name || "this student"}`}
                       >
-                        <Plus size={12} /> Add for Student
+                        <Plus size={12} /> {isNotesView ? "Create Another Note" : "Add for Student"}
                       </button>
-                      <button className="button compact" type="button" onClick={() => setEditingRecord(record)} title={isNotesView ? "Edit note details" : "Edit task details"}>
+                      <button
+                        className="button compact"
+                        type="button"
+                        onClick={() => setEditingRecord(isGroupedNote
+                          ? { ...record, groupIds: group.ids, groupStudentIds: group.studentIds }
+                          : record)}
+                        title={isNotesView ? "Edit note details" : "Edit task details"}
+                      >
                         <Pencil size={13} /> Edit
                       </button>
                       <button
                         className="button compact danger"
                         type="button"
-                        onClick={() => deleteRecord(record)}
+                        onClick={() => deleteRecord(isGroupedNote ? { ...record, groupIds: group.ids } : record)}
                         aria-label={isNotesView ? "Delete note" : "Delete task"}
-                        title={isNotesView ? "Delete note" : "Delete task"}
+                        title={isNotesView && groupStudents.length > 1 ? "Delete this note for all listed students" : isNotesView ? "Delete note" : "Delete task"}
                       >
-                        <Trash2 size={13} /> Delete
+                        <Trash2 size={13} /> {isNotesView && groupStudents.length > 1 ? "Delete All" : "Delete"}
                       </button>
                     </div>
                   </div>
@@ -6027,7 +6139,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           style={{ height: "32px", fontSize: "11.5px" }}
                           onClick={() => {
                             const eligibleIds = students
-                              .filter((s) => s.is_approved && s.id !== record.student_id)
+                              .filter((s) => s.is_approved && !group.studentIds.includes(s.id))
                               .map((s) => s.id);
                             setShareSelectedStudentIds(eligibleIds);
                           }}
@@ -6041,7 +6153,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                             style={{ height: "32px", fontSize: "11.5px" }}
                             onClick={() => {
                               const enrolled = enrollments
-                                .filter((e) => e.course_id === record.course_id && e.student_id !== record.student_id)
+                                .filter((e) => e.course_id === record.course_id && !group.studentIds.includes(e.student_id))
                                 .map((e) => e.student_id);
                               setShareSelectedStudentIds(enrolled);
                             }}
@@ -6064,7 +6176,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                       {/* Scrollable Checkbox List */}
                       <div className="task-share-list">
                         {students
-                          .filter((s) => s.is_approved && s.id !== record.student_id)
+                          .filter((s) => s.is_approved && !group.studentIds.includes(s.id))
                           .filter((s) => matchesStudentQuery(s, shareStudentSearch, studentCodesById[s.id]))
                           .map((s) => {
                             const isChecked = shareSelectedStudentIds.includes(s.id);

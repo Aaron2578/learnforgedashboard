@@ -14,6 +14,7 @@ export default function EditRecordModal({
 }) {
   const isAttendance = view === "Attendance";
   const isTask = view === "Tasks";
+  const isGroupedNote = !isAttendance && Array.isArray(record.groupIds) && record.groupIds.length > 1;
   const itemLabel = isTask ? "Task" : "Note";
   const itemLower = isTask ? "task" : "note";
   const [studentId, setStudentId] = useState(record.student_id || "");
@@ -33,7 +34,7 @@ export default function EditRecordModal({
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!studentId) {
+    if (!studentId && !isGroupedNote) {
       setError("Please select a student.");
       return;
     }
@@ -53,7 +54,7 @@ export default function EditRecordModal({
           note: note.trim(),
         }
       : {
-          student_id: studentId,
+          ...(!isGroupedNote ? { student_id: studentId } : {}),
           course_id: courseId || null,
           title: title.trim(),
           body: body.trim() || (driveUrl.trim() ? `Study notes and learning material via Google Drive.\n\nDrive Link: ${driveUrl.trim()}` : "Class note"),
@@ -99,24 +100,30 @@ export default function EditRecordModal({
         )}
 
         <form onSubmit={handleSubmit}>
-          <label className="form-field">
-            <span>Student *</span>
-            <select
-              required
-              value={studentId}
-              onChange={(e) => setStudentId(e.target.value)}
-              className="status-select"
-            >
-              <option value="" disabled>Select a student</option>
-              {students
-                .filter((s) => s.is_approved)
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.full_name || s.email} · {s.email}
-                  </option>
-                ))}
-            </select>
-          </label>
+          {isGroupedNote ? (
+            <div className="portal-alert success">
+              This note is shared with {record.groupStudentIds?.length || record.groupIds.length} students. Updates apply to all recipients.
+            </div>
+          ) : (
+            <label className="form-field">
+              <span>Student *</span>
+              <select
+                required
+                value={studentId}
+                onChange={(e) => setStudentId(e.target.value)}
+                className="status-select"
+              >
+                <option value="" disabled>Select a student</option>
+                {students
+                  .filter((s) => s.is_approved)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.full_name || s.email} · {s.email}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
 
           <label className="form-field" style={{ marginTop: "12px" }}>
             <span>Course (optional)</span>
