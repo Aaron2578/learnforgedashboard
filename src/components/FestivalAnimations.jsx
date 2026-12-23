@@ -140,6 +140,10 @@ export default function FestivalAnimations() {
   useEffect(() => {
     setMinimized(false);
     setFlyKey((k) => k + 1);
+    if (activeFestival?.id !== "christmas") return undefined;
+
+    const timeoutId = window.setTimeout(() => setMinimized(true), 10_000);
+    return () => window.clearTimeout(timeoutId);
   }, [activeFestival?.id]);
 
   if (!activeFestival) return null;
