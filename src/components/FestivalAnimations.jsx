@@ -163,16 +163,28 @@ function SantaSleighSvg() {
 export default function FestivalAnimations() {
   const { activeFestival } = useFestivalTheme();
   const [minimized, setMinimized] = useState(false);
+  const [minimizing, setMinimizing] = useState(false);
   const [flyKey, setFlyKey] = useState(0);
 
   useEffect(() => {
     setMinimized(false);
+    setMinimizing(false);
     setFlyKey((k) => k + 1);
     if (activeFestival?.id !== "christmas") return undefined;
 
-    const timeoutId = window.setTimeout(() => setMinimized(true), 10_000);
+    const timeoutId = window.setTimeout(() => setMinimizing(true), 10_000);
     return () => window.clearTimeout(timeoutId);
   }, [activeFestival?.id]);
+
+  useEffect(() => {
+    if (!minimizing) return undefined;
+
+    const timeoutId = window.setTimeout(() => {
+      setMinimized(true);
+      setMinimizing(false);
+    }, 800);
+    return () => window.clearTimeout(timeoutId);
+  }, [minimizing]);
 
   if (!activeFestival) return null;
 
@@ -227,11 +239,11 @@ export default function FestivalAnimations() {
           <span>{wish.pill}</span>
         </button>
       ) : (
-        <aside className={`festival-mascot-card festival-mascot-${festId}`} aria-label={wish.headline}>
+        <aside className={`festival-mascot-card festival-mascot-${festId}${minimizing ? " is-minimizing" : ""}`} aria-label={wish.headline}>
           <button
             type="button"
             className="festival-mascot-close"
-            onClick={() => setMinimized(true)}
+            onClick={() => setMinimizing(true)}
             aria-label="Minimize festival greeting"
             title="Minimize"
           >
