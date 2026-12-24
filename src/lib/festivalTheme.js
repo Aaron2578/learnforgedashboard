@@ -17,11 +17,11 @@ export const FESTIVAL_THEMES = {
     accentSecondary: "#16a34a",
     accentGold: "#f59e0b",
     adminReminder:
-      "Christmas celebration mode is active. Remember to review holiday schedules on the Calendar and mark Christmas holidays on Student Attendance.",
+      "Wishing you and the LearnForge community a joyful Christmas filled with peace, happiness, and success.",
     trainerReminder:
-      "Merry Christmas! Warm wishes to you and your students — check class timings and holiday attendance notes for the festive week.",
+      "Wishing you and your students a joyful Christmas filled with happiness, peace, and success.",
     studentReminder:
-      "Merry Christmas! Check your upcoming assignment due dates, holiday attendance status, and festive study schedule.",
+      "Wishing you a joyful Christmas filled with peace, happiness, and success in your studies.",
   },
   new_year: {
     id: "new_year",

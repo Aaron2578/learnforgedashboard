@@ -6131,7 +6131,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         </button>
                       )}
                       <button
-                        className="button compact"
+                        className={isNotesView ? "button compact admin-note-action" : "button compact"}
                         type="button"
                         onClick={() => {
                           setSharingNoteRecord(sharingNoteRecord?.id === record.id ? null : { ...record, studentIds: group.studentIds });
@@ -6142,7 +6142,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         <Users size={12} /> {isNotesView ? "Share with More Students" : "Assign Another"}
                       </button>
                       <button
-                        className="button compact"
+                        className={isNotesView ? "button compact admin-note-action" : "button compact"}
                         type="button"
                         onClick={() => {
                           if (isNotesView) {

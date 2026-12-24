@@ -3627,10 +3627,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const recentTest = recentAttempt ? tests.find((t) => t.id === recentAttempt.assessment_id) : null;
 
     return <>
-      <FestivalBanner
-        role="student"
-        onOpenAttendance={() => navigate("Attendance")}
-      />
+      <FestivalBanner role="student" />
       <div className="page-heading">
         <div>
           <div className="eyebrow">{new Intl.DateTimeFormat("en", { weekday: "long", year: "numeric", month: "long", day: "numeric" }).format(new Date())}</div>

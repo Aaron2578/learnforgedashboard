@@ -139,18 +139,20 @@ export default function FestivalBanner({
           <strong className="festival-compact-title">{activeFestival.greeting}</strong>
           <span className="festival-compact-text">{reminderMessage}</span>
         </div>
-        <div className="festival-compact-actions">
-          {themeControl}
-          <button
-            type="button"
-            className="festival-close-btn"
-            onClick={dismissBannerToday}
-            aria-label="Dismiss festival reminder for today"
-            title="Minimize reminder for today"
-          >
-            <X size={14} />
-          </button>
-        </div>
+        {role === "admin" && (
+          <div className="festival-compact-actions">
+            {themeControl}
+            <button
+              type="button"
+              className="festival-close-btn"
+              onClick={dismissBannerToday}
+              aria-label="Dismiss festival reminder for today"
+              title="Minimize reminder for today"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {role === "admin" && themeError && <div className="festival-theme-error" role="alert">{themeError}</div>}
       </div>
     );
@@ -219,24 +221,26 @@ export default function FestivalBanner({
           </div>
         )}
 
-        <div className="festival-controls">
-          {role === "admin" && showThemeControl ? (
-            <label className="festival-theme-select-wrap" title="Set the global festival theme">
-              <span className="sr-only">Global festival theme</span>
-              {themeControl}
-            </label>
-          ) : role !== "admin" ? themeControl : null}
+        {role === "admin" && (
+          <div className="festival-controls">
+            {showThemeControl && (
+              <label className="festival-theme-select-wrap" title="Set the global festival theme">
+                <span className="sr-only">Global festival theme</span>
+                {themeControl}
+              </label>
+            )}
 
-          <button
-            type="button"
-            className="festival-close-btn"
-            onClick={dismissBannerToday}
-            aria-label="Dismiss festival reminder for today"
-            title="Minimize reminder for today"
-          >
-            <X size={15} />
-          </button>
-        </div>
+            <button
+              type="button"
+              className="festival-close-btn"
+              onClick={dismissBannerToday}
+              aria-label="Dismiss festival reminder for today"
+              title="Minimize reminder for today"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );
