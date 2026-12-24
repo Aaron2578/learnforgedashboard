@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
 
-const PARTICLE_PRESETS = {
-  christmas: ["❄", "❅", "✦", "❄", "✨", "❅", "❄", "✦", "❅", "❄", "✨", "❄"],
-  new_year: ["✨", "🎆", "✦", "🎉", "⭐", "✨", "🎇", "✦", "🎉", "⭐", "✨", "🎆"],
-  pongal: ["🌾", "✨", "☀️", "🌼", "✨", "🌾", "✦", "🌼", "✨", "🌾"],
-  republic_day: ["✦", "✿", "✨", "✦", "✿", "✨", "✦", "✿", "✨", "✦"],
-  holi: ["●", "✦", "●", "✨", "●", "✦", "●", "✨", "●", "✦", "●", "✨"],
-  independence_day: ["✦", "✿", "✨", "✦", "✿", "✨", "✦", "✿", "✨", "✦"],
-  diwali: ["🪔", "✨", "✦", "💫", "✨", "🪔", "✦", "✨", "💫", "🪔", "✨", "✦"],
+const THEME_PARTICLES = {
+  christmas: ["❄", "❅", "❄", "✦", "❄", "❅", "❄", "❄", "✦", "❅", "❄", "❄"],
+  new_year: ["✦", "✧", "★", "✩", "✶", "✦", "★", "✧", "✩", "✶", "✦", "★"],
+  pongal: ["✿", "❀", "✾", "❁", "✿", "❀", "✾", "❁", "✿", "❀", "✾", "❁"],
+  republic_day: ["✿", "✦", "✿", "✦", "✿", "✦", "✿", "✦", "✿", "✦", "✿", "✦"],
+  holi: ["✿", "❀", "✾", "❁", "✿", "❀", "✾", "❁", "✿", "❀", "✾", "❁"],
+  independence_day: ["✿", "✦", "✿", "✦", "✿", "✦", "✿", "✦", "✿", "✦", "✿", "✦"],
+  diwali: ["✦", "✧", "★", "✩", "✶", "✦", "★", "✧", "✩", "✶", "✦", "★"],
 };
 
 const FESTIVAL_WISHES = {
@@ -157,8 +157,7 @@ function SantaSleighSvg() {
 }
 
 /**
- * Global animated festival overlay (falling particles + animated character greeting).
- * Activates automatically whenever an admin turns on a festival theme.
+ * Shows the active festival wishes, with motion effects reserved for Christmas.
  */
 export default function FestivalAnimations() {
   const { activeFestival } = useFestivalTheme();
@@ -189,7 +188,7 @@ export default function FestivalAnimations() {
   if (!activeFestival) return null;
 
   const festId = activeFestival.id;
-  const particles = PARTICLE_PRESETS[festId] || PARTICLE_PRESETS.christmas;
+  const particles = THEME_PARTICLES[festId] || [];
   const wish = FESTIVAL_WISHES[festId] || {
     headline: activeFestival.greeting,
     subline: activeFestival.badge,
@@ -198,22 +197,23 @@ export default function FestivalAnimations() {
 
   return (
     <div className={`festival-fx-root festival-fx-${festId}`} aria-live="polite">
-      {/* Ambient falling / floating particles */}
-      <div className="festival-fx-particles" aria-hidden="true">
-        {particles.map((symbol, idx) => (
-          <span
-            key={`${festId}-p-${idx}`}
-            className={`festival-fx-particle p-${(idx % 6) + 1}`}
-            style={{
-              left: `${4 + idx * 8}%`,
-              animationDelay: `${(idx % 5) * 1.15}s`,
-              animationDuration: `${6.5 + (idx % 4) * 1.6}s`,
-            }}
-          >
-            {symbol}
-          </span>
-        ))}
-      </div>
+      {particles.length > 0 && (
+        <div className="festival-fx-particles" aria-hidden="true">
+          {particles.map((symbol, idx) => (
+            <span
+              key={`${festId}-p-${idx}`}
+              className={`festival-fx-particle p-${(idx % 6) + 1}`}
+              style={{
+                left: `${4 + idx * 8}%`,
+                animationDelay: `${(idx % 5) * 1.15}s`,
+                animationDuration: `${6.5 + (idx % 4) * 1.6}s`,
+              }}
+            >
+              {symbol}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Christmas Sleigh Flyby Banner */}
       {festId === "christmas" && (
@@ -225,16 +225,16 @@ export default function FestivalAnimations() {
         </div>
       )}
 
-      {/* Animated Character / Greeting Card */}
+      {/* Animated Christmas character or static festival wishes */}
       {minimized ? (
         <button
           type="button"
           className={`festival-mascot-pill festival-pill-${festId}`}
           onClick={() => {
             setMinimized(false);
-            setFlyKey((k) => k + 1);
+            if (festId === "christmas") setFlyKey((k) => k + 1);
           }}
-          title="Show festival greeting animation"
+          title={festId === "christmas" ? "Show festival greeting animation" : "Show festival wishes"}
         >
           <span>{wish.pill}</span>
         </button>
@@ -243,17 +243,20 @@ export default function FestivalAnimations() {
           <button
             type="button"
             className="festival-mascot-close"
-            onClick={() => setMinimizing(true)}
-            aria-label="Minimize festival greeting"
-            title="Minimize"
+            onClick={() => {
+              if (festId === "christmas") setMinimizing(true);
+              else setMinimized(true);
+            }}
+            aria-label={festId === "christmas" ? "Minimize festival greeting" : "Hide festival wishes"}
+            title={festId === "christmas" ? "Minimize" : "Hide"}
           >
             <X size={13} />
           </button>
 
           <div
             className="festival-mascot-avatar"
-            onClick={() => setFlyKey((k) => k + 1)}
-            title="Click to replay festive animation"
+            onClick={festId === "christmas" ? () => setFlyKey((k) => k + 1) : undefined}
+            title={festId === "christmas" ? "Click to replay festive animation" : undefined}
           >
             {festId === "christmas" ? (
               <SantaClausSvg />

@@ -25307,7 +25307,7 @@ html[data-theme="dark"] .lf-review-verified-icon svg {
 /* =====================================================================
    FESTIVAL ANIMATIONS (SANTA CLAUS, FALLING PARTICLES & WISH CARDS)
    ===================================================================== */
-@keyframes festivalSnowDrift {
+@keyframes festivalThemeParticleFall {
   0% {
     transform: translate3d(0, -10vh, 0) rotate(0deg);
     opacity: 0;
@@ -25397,7 +25397,7 @@ html[data-theme="dark"] .lf-review-verified-icon svg {
   line-height: 1;
   user-select: none;
   opacity: 0;
-  animation-name: festivalSnowDrift;
+  animation-name: festivalThemeParticleFall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
 }
@@ -25413,24 +25413,48 @@ html[data-theme="dark"] .festival-fx-christmas .festival-fx-particle {
 }
 
 .festival-fx-new_year .festival-fx-particle,
-.festival-fx-diwali .festival-fx-particle,
-.festival-fx-pongal .festival-fx-particle {
-  color: #f59e0b;
+.festival-fx-diwali .festival-fx-particle {
+  color: #fbbf24;
+  text-shadow: 0 0 7px rgba(245, 158, 11, 0.48);
 }
 
-.festival-fx-holi .festival-fx-particle.p-1,
-.festival-fx-holi .festival-fx-particle.p-4 {
+.festival-fx-pongal .festival-fx-particle.p-1,
+.festival-fx-pongal .festival-fx-particle.p-4 {
+  color: #f97316;
+}
+
+.festival-fx-pongal .festival-fx-particle.p-2,
+.festival-fx-pongal .festival-fx-particle.p-5 {
+  color: #eab308;
+}
+
+.festival-fx-pongal .festival-fx-particle.p-3,
+.festival-fx-pongal .festival-fx-particle.p-6 {
+  color: #16a34a;
+}
+
+.festival-fx-holi .festival-fx-particle.p-1 {
   color: #ec4899;
 }
 
-.festival-fx-holi .festival-fx-particle.p-2,
-.festival-fx-holi .festival-fx-particle.p-5 {
+.festival-fx-holi .festival-fx-particle.p-2 {
   color: #06b6d4;
 }
 
-.festival-fx-holi .festival-fx-particle.p-3,
-.festival-fx-holi .festival-fx-particle.p-6 {
+.festival-fx-holi .festival-fx-particle.p-3 {
   color: #f59e0b;
+}
+
+.festival-fx-holi .festival-fx-particle.p-4 {
+  color: #8b5cf6;
+}
+
+.festival-fx-holi .festival-fx-particle.p-5 {
+  color: #f97316;
+}
+
+.festival-fx-holi .festival-fx-particle.p-6 {
+  color: #14b8a6;
 }
 
 .festival-fx-republic_day .festival-fx-particle.p-1,
@@ -25444,14 +25468,15 @@ html[data-theme="dark"] .festival-fx-christmas .festival-fx-particle {
 .festival-fx-independence_day .festival-fx-particle.p-2,
 .festival-fx-republic_day .festival-fx-particle.p-5,
 .festival-fx-independence_day .festival-fx-particle.p-5 {
-  color: #22c55e;
+  color: #f8fafc;
+  text-shadow: 0 0 3px #475569, 0 0 7px rgba(255, 255, 255, 0.8);
 }
 
 .festival-fx-republic_day .festival-fx-particle.p-3,
 .festival-fx-independence_day .festival-fx-particle.p-3,
 .festival-fx-republic_day .festival-fx-particle.p-6,
 .festival-fx-independence_day .festival-fx-particle.p-6 {
-  color: #3b82f6;
+  color: #22a447;
 }
 
 .festival-santa-flyby {
@@ -25532,6 +25557,9 @@ html[data-theme="dark"] .festival-fx-christmas .festival-fx-particle {
   box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.28);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+}
+
+.festival-fx-christmas .festival-mascot-card {
   animation: festivalMascotPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
@@ -25588,6 +25616,9 @@ html[data-theme="dark"] .festival-mascot-christmas {
 
 .festival-mascot-avatar {
   flex-shrink: 0;
+}
+
+.festival-fx-christmas .festival-mascot-avatar {
   cursor: pointer;
   animation: festivalMascotBob 2.8s ease-in-out infinite;
 }
@@ -28139,6 +28170,46 @@ html[data-festival="christmas"] .nav-count {
   background: linear-gradient(135deg, #dc2626 0%, #15803d 100%) !important;
 }
 
+html[data-festival="christmas"] .brand-mark {
+  position: relative;
+  overflow: visible;
+}
+
+html[data-festival="christmas"] .brand-mark::before,
+html[data-festival="christmas"] .brand-mark::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+html[data-festival="christmas"] .brand-mark::before {
+  top: -7px;
+  right: 2px;
+  z-index: 2;
+  width: 18px;
+  height: 15px;
+  border-radius: 12px 2px 0 0;
+  background: linear-gradient(145deg, #ef4444, #b91c1c);
+  clip-path: polygon(0 100%, 20% 43%, 72% 0, 100% 100%);
+  transform: rotate(24deg);
+}
+
+html[data-festival="christmas"] .brand-mark::after {
+  top: 0;
+  right: -2px;
+  z-index: 3;
+  width: 20px;
+  height: 8px;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 100% 0, #fff 0 3px, transparent 3.5px),
+    linear-gradient(#fff, #fff);
+  background-size: 7px 7px, 16px 4px;
+  background-position: right top, left bottom;
+  background-repeat: no-repeat;
+  transform: rotate(24deg);
+}
+
 html[data-festival="christmas"] .portal-tab.active,
 html[data-festival="christmas"] .course-session-tab.active,
 html[data-festival="christmas"] .admin-quicknav-pill.active,
@@ -28147,6 +28218,55 @@ html[data-festival="christmas"] .trainer-quicknav-pill.active {
   background: linear-gradient(135deg, #dc2626 0%, #b91c1c 60%, #15803d 100%) !important;
   border-color: #b91c1c !important;
   color: #ffffff !important;
+}
+
+html[data-festival="christmas"] .festive-tab-icon {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-festival="christmas"] .festive-tab-icon > svg {
+  color: #15803d !important;
+}
+
+html[data-festival="christmas"] .portal-tab.active .festive-tab-icon > svg,
+html[data-festival="christmas"] .admin-quicknav-pill.active .festive-tab-icon > svg,
+html[data-festival="christmas"] .student-quicknav-pill.active .festive-tab-icon > svg,
+html[data-festival="christmas"] .trainer-quicknav-pill.active .festive-tab-icon > svg {
+  color: #ffffff !important;
+}
+
+html[data-festival="christmas"] .festive-tab-icon::before,
+html[data-festival="christmas"] .festive-tab-icon::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+
+html[data-festival="christmas"] .festive-tab-icon::before {
+  top: -5px;
+  right: 0;
+  width: 11px;
+  height: 9px;
+  border-radius: 7px 1px 0 0;
+  background: linear-gradient(145deg, #ef4444, #b91c1c);
+  clip-path: polygon(0 100%, 20% 43%, 72% 0, 100% 100%);
+  transform: rotate(24deg);
+}
+
+html[data-festival="christmas"] .festive-tab-icon::after {
+  top: 0;
+  right: -2px;
+  width: 13px;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(#fff, #fff);
+  box-shadow: 6px -5px 0 -0.5px #fff;
+  transform: rotate(24deg);
 }
 
 html[data-theme="dark"][data-festival="diwali"] .eyebrow,

@@ -2290,7 +2290,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             type="button"
             onClick={() => setDriveSubTab("materials")}
           >
-            <HardDrive size={15} />
+            <span className="festive-tab-icon"><HardDrive size={15} /></span>
             <span>Course Materials &amp; Guides ({filtered.length})</span>
           </button>
           <button
@@ -2298,7 +2298,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             type="button"
             onClick={() => setDriveSubTab("uploads")}
           >
-            <Upload size={15} />
+            <span className="festive-tab-icon"><Upload size={15} /></span>
             <span>My Uploaded Files ({myUploads.length})</span>
           </button>
         </div>
@@ -5352,7 +5352,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 onClick={() => navigate(item.label)}
                 aria-current={activeView === item.label ? "page" : undefined}
               >
-                <item.icon size={14} />
+                <span className="festive-tab-icon"><item.icon size={14} /></span>
                 <span>{item.label}</span>
                 {badgeCount > 0 && <span className="student-quicknav-badge">{badgeCount}</span>}
               </button>

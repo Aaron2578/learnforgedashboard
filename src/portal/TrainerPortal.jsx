@@ -5863,7 +5863,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             type="button"
             onClick={() => setMaterialActiveSubTab("files")}
           >
-            <HardDrive size={15} />
+            <span className="festive-tab-icon"><HardDrive size={15} /></span>
             <span>Materials ({myMaterials.length})</span>
           </button>
           <button
@@ -5871,7 +5871,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             type="button"
             onClick={() => setMaterialActiveSubTab("submissions")}
           >
-            <Upload size={15} />
+            <span className="festive-tab-icon"><Upload size={15} /></span>
             <span>Student Upload ({studentUploadedDocs.length})</span>
             {pendingEvalUploadsCount > 0 && (
               <span className="portal-tab-count pending">{pendingEvalUploadsCount}</span>
@@ -5882,7 +5882,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             type="button"
             onClick={() => setMaterialActiveSubTab("requests")}
           >
-            <Download size={15} />
+            <span className="festive-tab-icon"><Download size={15} /></span>
             <span>Download Requests</span>
             {pendingRequests.length > 0 && (
               <span className="portal-tab-count pending">{pendingRequests.length}</span>
@@ -8761,7 +8761,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 }}
                 aria-current={activeTab === item.label ? "page" : undefined}
               >
-                <item.icon size={14} />
+                <span className="festive-tab-icon"><item.icon size={14} /></span>
                 <span>{item.label}</span>
                 {badgeCount > 0 && <span className="trainer-quicknav-badge">{badgeCount}</span>}
               </button>

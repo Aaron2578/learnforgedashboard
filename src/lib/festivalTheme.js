@@ -16,11 +16,11 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#dc2626",
     accentSecondary: "#16a34a",
     accentGold: "#f59e0b",
-    adminReminder:
+    adminWish:
       "Wishing you and the LearnForge community a joyful Christmas filled with peace, happiness, and success.",
-    trainerReminder:
+    trainerWish:
       "Wishing you and your students a joyful Christmas filled with happiness, peace, and success.",
-    studentReminder:
+    studentWish:
       "Wishing you a joyful Christmas filled with peace, happiness, and success in your studies.",
   },
   new_year: {
@@ -32,12 +32,12 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#4f46e5",
     accentSecondary: "#eab308",
     accentGold: "#38bdf8",
-    adminReminder:
-      "Welcome the New Year! Review upcoming batch schedules, new enrollments, and Q1 academic goals.",
-    trainerReminder:
-      "Happy New Year! Check your student roster, upcoming assessments, and session schedule for the week ahead.",
-    studentReminder:
-      "Happy New Year! Wishing you great progress in your courses, labs, and upcoming assessments.",
+    adminWish:
+      "Wishing you and the LearnForge community a New Year filled with growth, joy, and meaningful achievements.",
+    trainerWish:
+      "Wishing you and your students an inspiring New Year filled with curiosity, progress, and success.",
+    studentWish:
+      "Wishing you a bright New Year filled with confidence, learning, and exciting new achievements.",
   },
   pongal: {
     id: "pongal",
@@ -48,12 +48,12 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#d97706",
     accentSecondary: "#15803d",
     accentGold: "#facc15",
-    adminReminder:
-      "Pongal festival week! Ensure festive holidays are updated in Calendar & Student Attendance.",
-    trainerReminder:
-      "Happy Pongal! Check batch schedules and holiday attendance entries for your assigned students.",
-    studentReminder:
-      "Happy Pongal! Review your holiday attendance status and upcoming class schedule.",
+    adminWish:
+      "May this Pongal bring prosperity, gratitude, and happiness to you and the LearnForge community.",
+    trainerWish:
+      "Wishing you and your students a joyful Pongal filled with warmth, togetherness, and abundance.",
+    studentWish:
+      "Wishing you a joyful Pongal full of happiness, fresh beginnings, and success.",
   },
   republic_day: {
     id: "republic_day",
@@ -64,12 +64,12 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#ea580c",
     accentSecondary: "#15803d",
     accentGold: "#2563eb",
-    adminReminder:
-      "Republic Day holiday reminder: check campus holiday calendar and attendance statuses.",
-    trainerReminder:
-      "Happy Republic Day! Check your batch holiday schedule and upcoming session plans.",
-    studentReminder:
-      "Happy Republic Day! Wishing you a proud celebration — check your holiday attendance note.",
+    adminWish:
+      "Wishing you and the LearnForge community a proud Republic Day filled with unity, hope, and inspiration.",
+    trainerWish:
+      "Wishing you and your students a meaningful Republic Day filled with pride, unity, and inspiration.",
+    studentWish:
+      "Wishing you a proud and joyful Republic Day filled with hope and inspiration.",
   },
   holi: {
     id: "holi",
@@ -80,12 +80,12 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#db2777",
     accentSecondary: "#06b6d4",
     accentGold: "#f59e0b",
-    adminReminder:
-      "Happy Holi! Verify any festive holiday entries in Calendar and Student Attendance.",
-    trainerReminder:
-      "Happy Holi! Check today’s batch schedule and holiday notes for your students.",
-    studentReminder:
-      "Happy Holi! Wishing you a joyful festival — stay on track with your coursework and tasks.",
+    adminWish:
+      "Wishing you and the LearnForge community a joyful Holi filled with bright colors, laughter, and togetherness.",
+    trainerWish:
+      "Wishing you and your students a vibrant Holi full of color, happiness, and friendship.",
+    studentWish:
+      "Wishing you a colorful Holi filled with laughter, warmth, and joyful moments.",
   },
   independence_day: {
     id: "independence_day",
@@ -96,12 +96,12 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#ea580c",
     accentSecondary: "#15803d",
     accentGold: "#1d4ed8",
-    adminReminder:
-      "Independence Day holiday reminder: confirm campus holiday entries in Calendar & Attendance.",
-    trainerReminder:
-      "Happy Independence Day! Check your batch schedule and holiday attendance notes.",
-    studentReminder:
-      "Happy Independence Day! Review your holiday schedule and upcoming coursework.",
+    adminWish:
+      "Wishing you and the LearnForge community a proud Independence Day filled with unity, hope, and inspiration.",
+    trainerWish:
+      "Wishing you and your students a joyful Independence Day filled with pride, courage, and hope.",
+    studentWish:
+      "May your Independence Day shine with freedom, unity, and hope.",
   },
   diwali: {
     id: "diwali",
@@ -112,12 +112,12 @@ export const FESTIVAL_THEMES = {
     accentPrimary: "#d97706",
     accentSecondary: "#7c3aed",
     accentGold: "#fbbf24",
-    adminReminder:
-      "Diwali festival reminder: update holiday dates on Calendar & Attendance and notify batches.",
-    trainerReminder:
-      "Happy Diwali! Check festive holiday schedules and upcoming assignment deadlines for your students.",
-    studentReminder:
-      "Happy Diwali! Wishing you brightness and success — check your holiday schedule and assignments.",
+    adminWish:
+      "Wishing you and the LearnForge community a bright Diwali filled with light, prosperity, and joyful moments.",
+    trainerWish:
+      "Wishing you and your students a bright Diwali filled with warmth, joy, and success.",
+    studentWish:
+      "May this Diwali fill your days with light, happiness, and new possibilities.",
   },
 };
 
@@ -141,6 +141,14 @@ function formatSettingsError(action, error) {
     return "Shared festival settings are not installed. Apply 20261222020000_global_festival_theme.sql in Supabase.";
   }
   return `Could not ${action} the shared festival theme: ${message}`;
+}
+
+function syncFestivalFavicon(festivalId) {
+  if (typeof document === "undefined") return;
+  const icon = document.querySelector('link[rel="icon"]');
+  if (icon) {
+    icon.href = festivalId === "christmas" ? "/favicon-christmas.svg" : "/favicon.svg";
+  }
 }
 
 export function getSavedFestivalOverride() {
@@ -186,6 +194,7 @@ export function applyFestivalTheme(override) {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.festival = festivalId;
     }
+    syncFestivalFavicon(festivalId);
   } catch {}
   try {
     window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: { override, festivalId } }));
@@ -200,6 +209,7 @@ export function useFestivalTheme() {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.festival = active?.id || "none";
     }
+    syncFestivalFavicon(active?.id || "none");
     return saved;
   });
 
@@ -273,6 +283,7 @@ export function useFestivalTheme() {
       if (typeof document !== "undefined") {
         document.documentElement.dataset.festival = active?.id || "none";
       }
+      syncFestivalFavicon(active?.id || "none");
     };
     syncDom(override);
 

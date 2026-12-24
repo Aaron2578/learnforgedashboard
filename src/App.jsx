@@ -920,7 +920,7 @@ function App({ user, profile, supabase, onSignOut }) {
                 onClick={() => changeView(item.label)}
                 aria-current={activeView === item.label ? "page" : undefined}
               >
-                <item.icon size={14} />
+                <span className="festive-tab-icon"><item.icon size={14} /></span>
                 <span>{item.label}</span>
                 {badgeCount > 0 && <span className="admin-quicknav-badge">{badgeCount}</span>}
               </button>

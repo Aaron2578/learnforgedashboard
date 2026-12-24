@@ -21,7 +21,7 @@ function FestivalThemeSelect({ override, onChange, compact = false }) {
 }
 
 /**
- * Gives admins a shared festival theme control and displays reminders across portals.
+ * Gives admins a shared festival theme control and displays festival wishes across portals.
  */
 export default function FestivalBanner({
   role = "admin",
@@ -111,33 +111,33 @@ export default function FestivalBanner({
           type="button"
           className={`festival-restore-pill festival-pill-${activeFestival.id}`}
           onClick={restoreBanner}
-          title="Show festival reminder banner"
+          title="Show festival wishes"
         >
           <span>{activeFestival.emoji}</span>
-          <span>{activeFestival.greeting} Reminder</span>
+          <span>{activeFestival.greeting} Wishes</span>
         </button>
       </div>
     );
   }
 
-  const reminderMessage =
+  const wishMessage =
     role === "trainer"
-      ? activeFestival.trainerReminder
+      ? activeFestival.trainerWish
       : role === "student"
-      ? activeFestival.studentReminder
-      : activeFestival.adminReminder;
+      ? activeFestival.studentWish
+      : activeFestival.adminWish;
 
   if (compact) {
     return (
       <div
         className={`festival-banner compact festival-${activeFestival.id}`}
         role="region"
-        aria-label={`${activeFestival.name} festival reminder`}
+        aria-label={`${activeFestival.name} festival wishes`}
       >
         <div className="festival-compact-left">
           <span className="festival-compact-emoji" aria-hidden="true">{activeFestival.emoji}</span>
           <strong className="festival-compact-title">{activeFestival.greeting}</strong>
-          <span className="festival-compact-text">{reminderMessage}</span>
+          <span className="festival-compact-text">{wishMessage}</span>
         </div>
         {role === "admin" && (
           <div className="festival-compact-actions">
@@ -146,8 +146,8 @@ export default function FestivalBanner({
               type="button"
               className="festival-close-btn"
               onClick={dismissBannerToday}
-              aria-label="Dismiss festival reminder for today"
-              title="Minimize reminder for today"
+              aria-label="Hide festival wishes for today"
+              title="Hide festival wishes for today"
             >
               <X size={14} />
             </button>
@@ -162,15 +162,17 @@ export default function FestivalBanner({
     <section
       className={`festival-banner festival-${activeFestival.id}`}
       role="region"
-      aria-label={`${activeFestival.name} festival reminder`}
+      aria-label={`${activeFestival.name} festival wishes`}
     >
-      <div className="festival-decor-particles" aria-hidden="true">
-        <span className="festival-flake f1">✦</span>
-        <span className="festival-flake f2">❄</span>
-        <span className="festival-flake f3">✦</span>
-        <span className="festival-flake f4">❄</span>
-        <span className="festival-flake f5">✦</span>
-      </div>
+      {activeFestival.id === "christmas" && (
+        <div className="festival-decor-particles" aria-hidden="true">
+          <span className="festival-flake f1">✦</span>
+          <span className="festival-flake f2">❄</span>
+          <span className="festival-flake f3">✦</span>
+          <span className="festival-flake f4">❄</span>
+          <span className="festival-flake f5">✦</span>
+        </div>
+      )}
 
       <div className="festival-banner-main">
         <div className="festival-emblem" aria-hidden="true">
@@ -191,7 +193,7 @@ export default function FestivalBanner({
             )}
           </div>
           <h2 className="festival-title">{activeFestival.greeting}</h2>
-          <p className="festival-desc">{reminderMessage}</p>
+          <p className="festival-desc">{wishMessage}</p>
         </div>
       </div>
 
@@ -234,8 +236,8 @@ export default function FestivalBanner({
               type="button"
               className="festival-close-btn"
               onClick={dismissBannerToday}
-              aria-label="Dismiss festival reminder for today"
-              title="Minimize reminder for today"
+              aria-label="Hide festival wishes for today"
+              title="Hide festival wishes for today"
             >
               <X size={15} />
             </button>

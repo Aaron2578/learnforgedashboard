@@ -1078,7 +1078,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           aria-selected={activeTab === "materials"}
           onClick={() => setActiveTab("materials")}
         >
-          <HardDrive size={15} className="shrink-0" />
+          <span className="festive-tab-icon"><HardDrive size={15} className="shrink-0" /></span>
           <span className="portal-tab-label">Materials by Subject Code</span>
           <span className="portal-tab-count-chip">{materials.length}</span>
         </button>
@@ -1090,7 +1090,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           aria-selected={activeTab === "student_uploads"}
           onClick={() => setActiveTab("student_uploads")}
         >
-          <Upload size={15} className="shrink-0" />
+          <span className="festive-tab-icon"><Upload size={15} className="shrink-0" /></span>
           <span className="portal-tab-label">Student Uploaded Files</span>
           <span className="portal-tab-count-chip">{studentUploads.length}</span>
         </button>
@@ -1102,7 +1102,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           aria-selected={activeTab === "requests"}
           onClick={() => setActiveTab("requests")}
         >
-          <Lock size={15} className="shrink-0" />
+          <span className="festive-tab-icon"><Lock size={15} className="shrink-0" /></span>
           <span className="portal-tab-label">Student Download Requests</span>
           {pendingRequestsCount > 0 ? (
             <span className="nav-count shrink-0">{pendingRequestsCount}</span>
