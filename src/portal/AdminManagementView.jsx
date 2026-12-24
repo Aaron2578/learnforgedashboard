@@ -166,6 +166,8 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [assessmentRecipients, setAssessmentRecipients] = useState([]);
   const [materialRecipients, setMaterialRecipients] = useState([]);
   const [allStudentNotes, setAllStudentNotes] = useState([]);
+  const [noteDownloadRequests, setNoteDownloadRequests] = useState([]);
+  const [noteDownloadRequestsLoaded, setNoteDownloadRequestsLoaded] = useState(false);
   const [sharingNoteRecord, setSharingNoteRecord] = useState(null);
   const [shareTargetStudentId, setShareTargetStudentId] = useState("");
   const [sharingBusy, setSharingBusy] = useState(false);
@@ -220,6 +222,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         assessmentRecipientsResult,
         materialRecipientsResult,
         allNotesResult,
+        noteDownloadRequestsResult,
         submissionsResult,
         reviewsResult,
         trainerSessionsResult,
@@ -247,6 +250,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           }
           return r;
         }),
+        view === "Notes" || view === "Tasks"
+          ? supabase.from("download_requests").select("id, student_id, material_id, note_id, status, reviewed_at")
+          : Promise.resolve({ data: [] }),
         supabase.from("assignment_submissions").select("id, file_path").not("file_path", "is", null).then((r) => r.error ? { data: [] } : r),
         supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
         supabase
@@ -299,6 +305,19 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       setAssessments(assessmentsResult?.data ?? []);
       setAssessmentRecipients(assessmentRecipientsResult?.data ?? []);
       setMaterialRecipients(materialRecipientsResult?.data ?? []);
+      if (view === "Notes" || view === "Tasks") {
+        if (noteDownloadRequestsResult?.error) {
+          setNoteDownloadRequests([]);
+          setNoteDownloadRequestsLoaded(false);
+          setError(`Could not load note download permissions: ${noteDownloadRequestsResult.error.message}`);
+        } else {
+          setNoteDownloadRequests(noteDownloadRequestsResult?.data ?? []);
+          setNoteDownloadRequestsLoaded(true);
+        }
+      } else {
+        setNoteDownloadRequests([]);
+        setNoteDownloadRequestsLoaded(false);
+      }
       if (reviewsResult?.error) {
         const msg = (reviewsResult.error.message || "").toLowerCase();
         if (msg.includes("trainer_reviews") || reviewsResult.error.code === "42P01") {
@@ -372,6 +391,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       .on("postgres_changes", { event: "*", schema: "public", table: "course_enrollments" }, () => loadData())
       .on("postgres_changes", { event: "*", schema: "public", table: "attendance_records" }, () => loadData())
       .on("postgres_changes", { event: "*", schema: "public", table: "student_notes" }, () => loadData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "download_requests" }, () => loadData())
       .on("postgres_changes", { event: "*", schema: "public", table: "trainer_sessions" }, () => loadData())
       .subscribe();
 
@@ -1880,6 +1900,59 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
       await loadData();
     } catch (err) {
       setError(`Could not permit note: ${err.message}`);
+    }
+  }
+
+  async function handleToggleNoteDownloadAccess(note, studentName, revokeAccess) {
+    setBusy(true);
+    setError("");
+
+    try {
+      const targetColumn = note.material_id ? "material_id" : "note_id";
+      const targetId = note.material_id || note.id;
+      const { data: existingRequest, error: existingRequestError } = await supabase
+        .from("download_requests")
+        .select("id")
+        .eq("student_id", note.student_id)
+        .eq(targetColumn, targetId)
+        .maybeSingle();
+      if (existingRequestError) throw existingRequestError;
+      if (revokeAccess && !existingRequest) {
+        throw new Error(`Could not find the active download permission for "${note.title}". Refresh the page and try again.`);
+      }
+
+      const now = new Date().toISOString();
+      const status = revokeAccess ? "revoked" : "approved";
+      const notes = `Download access ${revokeAccess ? "revoked" : "granted"} by administrator from the Notes tab.`;
+      const approval = {
+        status,
+        reason: notes,
+        admin_notes: notes,
+        reviewed_by: user.id,
+        reviewed_at: now,
+      };
+      const { error: saveError } = existingRequest
+        ? await supabase
+            .from("download_requests")
+            .update(approval)
+            .eq("id", existingRequest.id)
+        : await supabase
+            .from("download_requests")
+            .insert({
+              ...approval,
+              student_id: note.student_id,
+              [targetColumn]: targetId,
+            });
+      if (saveError) throw saveError;
+
+      onToast(
+        `Download access ${revokeAccess ? "revoked" : "granted"} for "${note.title}" ${revokeAccess ? "from" : "to"} ${studentName}.`
+      );
+      await loadData();
+    } catch (err) {
+      setError(`Could not ${revokeAccess ? "revoke" : "grant"} note download access: ${err.message}`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -6108,6 +6181,43 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         <Trash2 size={13} /> {isNotesView && groupStudents.length > 1 ? "Delete All" : "Delete"}
                       </button>
                     </div>
+                  </div>
+
+                  <div className="student-download-access">
+                    <details>
+                      <summary className="button compact student-download-access-summary">
+                        <Lock size={12} /> Manage Student Downloads
+                      </summary>
+                      <div className="student-download-access-list">
+                        {groupStudents.map((assignedStudent) => {
+                          const studentNote = group.items.find((item) => item.student_id === assignedStudent.id);
+                          if (!studentNote) return null;
+                          const targetColumn = studentNote.material_id ? "material_id" : "note_id";
+                          const targetId = studentNote.material_id || studentNote.id;
+                          const hasDownloadAccess = noteDownloadRequests.some((request) =>
+                            request.student_id === assignedStudent.id
+                            && request[targetColumn] === targetId
+                            && request.status === "approved"
+                          );
+                          const studentName = assignedStudent.full_name || assignedStudent.email || "Student";
+
+                          return (
+                            <div className="student-download-access-row" key={assignedStudent.id}>
+                              <span className="student-download-access-name">{studentName}</span>
+                              <button
+                                className={`button compact student-download-access-toggle ${hasDownloadAccess ? "danger-outline" : "button-approve-accent"}`}
+                                type="button"
+                                disabled={busy || !noteDownloadRequestsLoaded}
+                                onClick={() => handleToggleNoteDownloadAccess(studentNote, studentName, hasDownloadAccess)}
+                                title={`${hasDownloadAccess ? "Revoke" : "Grant"} download permission for ${studentName}`}
+                              >
+                                {hasDownloadAccess ? "Revoke" : "Grant"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
                   </div>
 
                   {sharingNoteRecord?.id === record.id && (

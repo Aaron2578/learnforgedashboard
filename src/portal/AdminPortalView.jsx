@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle, ArrowRight, Award, BookOpen, CalendarClock, Camera, CheckCircle2, ClipboardList,
+  AlertCircle, ArrowRight, Award, BookOpen, CalendarClock, Camera, CheckCircle2, ClipboardList, Lock,
   Clock, Clock3, Download, ExternalLink, Eye, EyeOff, FileText, HardDrive, Mail, MapPin, MessageSquare,
   Monitor, Paperclip, Pencil, Play, Plus, Send, ShieldCheck, Trash2, Users, X,
 } from "lucide-react";
@@ -277,6 +277,8 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const [profiles, setProfiles] = useState({});
   const [students, setStudents] = useState([]);
   const [assignmentRecipients, setAssignmentRecipients] = useState({});
+  const [assignmentDownloadPermissions, setAssignmentDownloadPermissions] = useState({});
+  const [assignmentDownloadPermissionsLoaded, setAssignmentDownloadPermissionsLoaded] = useState(false);
   const [assessmentRecipients, setAssessmentRecipients] = useState({});
   const [selectedConversation, setSelectedConversation] = useState("");
   const [reply, setReply] = useState("");
@@ -296,9 +298,10 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
 
   const loadAdminData = useCallback(async (forceLoading = false) => {
     if (forceLoading) setLoading(true);
+    if (view === "Assignments") setAssignmentDownloadPermissionsLoaded(false);
     setError("");
     if (view === "Assignments") {
-      const [assignmentResult, submissionResult, studentResult, recipientResult] = await Promise.all([
+      const [assignmentResult, submissionResult, studentResult, recipientResult, downloadPermissionResult] = await Promise.all([
         supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url, store_submission_in_storage, submission_mode").order("created_at", { ascending: false }).then(async (r) => {
           if (r.error) {
             const fb = await supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false });
@@ -317,8 +320,9 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         }),
         supabase.from("profiles").select("id, full_name, email").eq("role", "student").eq("is_approved", true),
         supabase.from("assignment_recipients").select("assignment_id, student_id"),
+        supabase.from("assignment_download_permissions").select("assignment_id, student_id, can_download"),
       ]);
-      const failed = [assignmentResult, submissionResult, studentResult, recipientResult].find((result) => result.error);
+      const failed = [assignmentResult, submissionResult, studentResult, recipientResult, downloadPermissionResult].find((result) => result.error);
       if (failed) setError(failed.error.message);
       else {
         setAssignments(assignmentResult.data ?? []);
@@ -329,6 +333,14 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
           result[row.assignment_id] = [...(result[row.assignment_id] ?? []), row.student_id];
           return result;
         }, {}));
+        setAssignmentDownloadPermissions((downloadPermissionResult.data ?? []).reduce((result, row) => {
+          result[row.assignment_id] = {
+            ...(result[row.assignment_id] ?? {}),
+            [row.student_id]: Boolean(row.can_download),
+          };
+          return result;
+        }, {}));
+        setAssignmentDownloadPermissionsLoaded(true);
         const studentIds = [...new Set((submissionResult.data ?? []).map((submission) => submission.student_id))];
         if (studentIds.length) {
           const { data: studentProfiles, error: profileError } = await supabase.from("profiles").select("id, full_name, email").in("id", studentIds);
@@ -393,6 +405,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => loadAdminData())
       .on("postgres_changes", { event: "*", schema: "public", table: "assignments" }, () => loadAdminData())
       .on("postgres_changes", { event: "*", schema: "public", table: "assignment_submissions" }, () => loadAdminData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "assignment_download_permissions" }, () => loadAdminData())
       .on("postgres_changes", { event: "*", schema: "public", table: "assessments" }, () => loadAdminData())
       .on("postgres_changes", { event: "*", schema: "public", table: "assessment_attempts" }, () => loadAdminData())
       .subscribe();
@@ -806,6 +819,38 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     }
   }
 
+  async function toggleAssignmentDownloadPermission(assignment, student, currentlyAllowed) {
+    setBusy(true);
+    setError("");
+
+    try {
+      const canDownload = !currentlyAllowed;
+      const { error: permissionError } = await supabase
+        .from("assignment_download_permissions")
+        .upsert({
+          assignment_id: assignment.id,
+          student_id: student.id,
+          can_download: canDownload,
+          updated_by: user.id,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "assignment_id,student_id" });
+      if (permissionError) throw permissionError;
+
+      setAssignmentDownloadPermissions((current) => ({
+        ...current,
+        [assignment.id]: {
+          ...(current[assignment.id] ?? {}),
+          [student.id]: canDownload,
+        },
+      }));
+      onToast(`Question paper download ${canDownload ? "granted to" : "revoked from"} ${student.full_name || student.email || "student"} for "${assignment.title}".`);
+    } catch (err) {
+      setError(`Could not ${currentlyAllowed ? "revoke" : "grant"} assignment download access: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function deleteAssignment(assignment) {
     if (!assignment) return;
     if (!window.confirm(`Delete “${assignment.title}” and its submissions? This cannot be undone.`)) return;
@@ -1043,6 +1088,36 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
               </button>
             </div>
           </div>
+          {(assignment.question_file_path || assignment.question_url) && (
+            <div className="student-download-access">
+              <details>
+                <summary className="button compact student-download-access-summary">
+                  <Lock size={12} /> Manage Student Downloads
+                </summary>
+                <div className="student-download-access-list">
+                  {assignedStudents.map((assignedStudent) => {
+                    const hasDownloadAccess = Boolean(assignmentDownloadPermissions[assignment.id]?.[assignedStudent.id]);
+                    const studentName = assignedStudent.full_name || assignedStudent.email || "Student";
+                    return (
+                      <div className="student-download-access-row" key={assignedStudent.id}>
+                        <span className="student-download-access-name">{studentName}</span>
+                        <button
+                          className={`button compact student-download-access-toggle ${hasDownloadAccess ? "danger-outline" : "button-approve-accent"}`}
+                          type="button"
+                          disabled={busy || !assignmentDownloadPermissionsLoaded}
+                          onClick={() => toggleAssignmentDownloadPermission(assignment, assignedStudent, hasDownloadAccess)}
+                          title={`${hasDownloadAccess ? "Revoke" : "Grant"} question paper download access for ${studentName}`}
+                        >
+                          {hasDownloadAccess ? "Revoke" : "Grant"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {!assignedStudents.length && <span>No students are assigned to this assignment.</span>}
+                </div>
+              </details>
+            </div>
+          )}
           {(assignment.question_file_path || assignment.question_url) && (
             <div className="admin-question-paper-box">
               <div className="admin-question-paper-info">

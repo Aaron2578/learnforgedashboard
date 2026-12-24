@@ -209,6 +209,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   const [assignments, setAssignments] = useState([]);
   const [assignmentRecipients, setAssignmentRecipients] = useState([]);
+  const [assignmentDownloadPermissionIds, setAssignmentDownloadPermissionIds] = useState(() => new Set());
   const [submissions, setSubmissions] = useState([]);
   const [tests, setTests] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -412,6 +413,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       .select("assessment_id")
       .eq("student_id", studentId)
       .then((res) => (res.error ? { data: [] } : res));
+    const assignmentDownloadPermissionsQuery = supabase
+      .from("assignment_download_permissions")
+      .select("assignment_id, can_download")
+      .eq("student_id", studentId);
 
     const [
       assignmentResult,
@@ -429,6 +434,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       assessmentRecipientsResult,
       enrollmentResult,
       assignmentRecipientsResult,
+      assignmentDownloadPermissionResult,
       trainerAssignmentsRpc,
       trainerProfilesResult,
       reviewsResult,
@@ -455,6 +461,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       assessmentRecipientsQuery,
       fetchCourseEnrollmentsSafe(supabase, studentId).then((r) => (r.error ? { data: [] } : r)),
       supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => (r.error ? { data: [] } : r)),
+      assignmentDownloadPermissionsQuery,
       supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
       supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => (r.error ? { data: [] } : r)),
       supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
@@ -482,7 +489,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         .limit(90)
         .then((r) => (r.error ? { data: [] } : r)),
     ]);
-    const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult].find((result) => result.error);
+    const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult, assignmentDownloadPermissionResult].find((result) => result.error);
     if (failed) {
       console.warn("Portal coursework query warning:", failed.error);
     }
@@ -502,6 +509,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
     setAssignments(assignmentResult.data ?? []);
     setAssignmentRecipients(assignmentRecipientsResult.data ?? []);
+    setAssignmentDownloadPermissionIds(new Set(
+      (assignmentDownloadPermissionResult.data ?? [])
+        .filter((permission) => permission.can_download)
+        .map((permission) => permission.assignment_id)
+    ));
     setSubmissions(submissionResult.data ?? []);
     setTests(loadedTests);
     setCourses(courseResult.data ?? []);
@@ -625,6 +637,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "assignments" }, debouncedReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "assignment_download_permissions" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "assignment_submissions" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "assessments" }, debouncedReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "assessment_attempts" }, debouncedReload)
@@ -1077,7 +1090,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const currentQuestions = questions.filter((item) => item.assessment_id === selectedTest);
   const currentAttempt = attemptByTest.get(selectedTest);
 
-  async function openSecureViewer({ title, subtitle, url, filePath, fileName, fileType, bodyText = "", materialId, testId, noteId, downloadStatusOverride = null }) {
+  async function openSecureViewer({ title, subtitle, url, filePath, fileName, fileType, bodyText = "", materialId, testId, noteId, assignmentId, downloadStatusOverride = null }) {
     let finalUrl = url || "";
     let directDownload = null;
 
@@ -1100,6 +1113,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       testId ? requestByTest.get(testId) : null
     );
     const isUploadedFile = Boolean(filePath);
+    const downloadStatus = assignmentId
+      ? assignmentDownloadPermissionIds.has(assignmentId) ? "approved" : "rejected"
+      : resolveEffectiveDownloadStatus(existingRequest, isUploadedFile, downloadStatusOverride);
 
     setViewingDocument({
       title,
@@ -1114,7 +1130,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       materialId,
       testId,
       noteId,
-      downloadStatus: resolveEffectiveDownloadStatus(existingRequest, isUploadedFile, downloadStatusOverride),
+      assignmentId,
+      downloadStatus,
     });
   }
 
@@ -1127,11 +1144,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       viewingDocument.testId ? requestByTest.get(viewingDocument.testId) : null
     );
     const isUploadedFile = Boolean(viewingDocument.isUploadedFile || viewingDocument.filePath);
-    const currentStatus = resolveEffectiveDownloadStatus(currentReq, isUploadedFile);
+    const currentStatus = viewingDocument.assignmentId
+      ? assignmentDownloadPermissionIds.has(viewingDocument.assignmentId) ? "approved" : "rejected"
+      : resolveEffectiveDownloadStatus(currentReq, isUploadedFile);
     if (currentStatus !== (viewingDocument.downloadStatus || null)) {
       setViewingDocument((curr) => (curr ? { ...curr, downloadStatus: currentStatus } : null));
     }
-  }, [downloadRequests, requestByMaterial, requestByNote, requestByTest, viewingDocument]);
+  }, [assignmentDownloadPermissionIds, downloadRequests, requestByMaterial, requestByNote, requestByTest, viewingDocument]);
 
   async function submitDownloadRequest(materialId, testId, reason = "", noteId = null) {
     setBusy(true);
@@ -1669,6 +1688,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <section className="portal-list">
         {filteredAssignments.map((assignment) => {
           const submission = submissionByAssignment.get(assignment.id);
+          const canDownloadQuestion = assignmentDownloadPermissionIds.has(assignment.id);
           const closed = isPast(assignment.due_at);
           const isFileSubmittedClosed = Boolean(submission?.file_path);
           const editing = submissionDraft === assignment.id && !isFileSubmittedClosed;
@@ -1723,7 +1743,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           filePath: assignment.question_file_path,
                           fileName: assignment.question_file_name,
                           fileType: assignment.question_file_type,
-                          downloadStatusOverride: "approved",
+                          assignmentId: assignment.id,
                         })
                       }
                     >
@@ -1733,6 +1753,8 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       <button
                         type="button"
                         className="button compact"
+                        disabled={!canDownloadQuestion}
+                        title={canDownloadQuestion ? "Download assignment question paper" : "Ask your administrator to grant download access"}
                         onClick={() =>
                           triggerDocumentDownload(
                             supabase,
@@ -1742,18 +1764,30 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                           ).catch((err) => setError(err.message))
                         }
                       >
-                        <Download size={13} /> Download
+                        {canDownloadQuestion ? <Download size={13} /> : <Lock size={13} />}
+                        {canDownloadQuestion ? "Download" : "Download Locked"}
                       </button>
                     )}
                     {assignment.question_url && (
-                      <a
-                        className="button compact"
-                        href={assignment.question_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <ExternalLink size={13} /> Open Link
-                      </a>
+                      canDownloadQuestion ? (
+                        <a
+                          className="button compact"
+                          href={assignment.question_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={13} /> Open Link
+                        </a>
+                      ) : (
+                        <button
+                          className="button compact"
+                          type="button"
+                          disabled
+                          title="Ask your administrator to grant download access"
+                        >
+                          <Lock size={13} /> Link Locked
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -5355,8 +5389,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         bodyText={viewingDocument.bodyText}
         userEmail={effectiveUser?.email || user?.email}
         isSuperuser={false}
+        allowOpenInNewTab={!viewingDocument.assignmentId || assignmentDownloadPermissionIds.has(viewingDocument.assignmentId)}
         downloadStatus={viewingDocument.downloadStatus}
-        onRequestDownload={(reason) =>
+        onRequestDownload={viewingDocument.assignmentId ? undefined : (reason) =>
           submitDownloadRequest(viewingDocument.materialId, viewingDocument.testId, reason, viewingDocument.noteId)
         }
         onDownload={async () => {

@@ -3150,6 +3150,79 @@ html[data-festival="holi"] .welcome-popup {
   overflow: hidden;
 }
 
+.admin-assignment-card.note-card .admin-task-card-head {
+  gap: 16px;
+  min-width: 0;
+}
+
+.admin-assignment-card.note-card .admin-assignment-title {
+  flex: 1 1 360px;
+}
+
+.admin-assignment-card.note-card .admin-task-actions {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.student-download-access {
+  width: 100%;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.student-download-access-summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  cursor: pointer;
+  list-style: none;
+}
+
+.student-download-access-summary::-webkit-details-marker {
+  display: none;
+}
+
+.student-download-access-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.student-download-access-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.student-download-access-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.student-download-access-toggle {
+  flex: 0 0 auto;
+  min-width: 84px;
+  justify-content: center;
+}
+
 .admin-assignment-card:hover {
   border-color: #cbd5e1;
   box-shadow: var(--shadow-md);
@@ -20555,6 +20628,25 @@ html[data-theme="dark"] .task-share-option.is-checked {
   .admin-assignment-card.note-card,
   .trainer-grouped-task-card {
     padding: 14px 12px !important;
+  }
+
+  .admin-assignment-card.note-card .admin-task-card-head {
+    gap: 12px;
+  }
+
+  .student-download-access-list {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 260px;
+    padding: 8px;
+  }
+
+  .student-download-access-row {
+    padding: 8px;
+  }
+
+  .student-download-access-toggle {
+    min-width: 76px;
+    min-height: 36px;
   }
 
   .task-card-hero-icon {

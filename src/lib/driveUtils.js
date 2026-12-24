@@ -259,29 +259,57 @@ function saveBlobDownload(blob, downloadName) {
   setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
 }
 
+function getDownloadName(fileName, filePath) {
+  const requestedName = fileName?.trim();
+  const pathName = getSubmissionFileName(filePath, "document");
+  if (!requestedName) return pathName;
+  if (/\.[a-z0-9]{1,8}$/i.test(requestedName)) return requestedName;
+  const extension = pathName.match(/(\.[a-z0-9]{1,8})$/i)?.[1];
+  return extension ? `${requestedName}${extension}` : requestedName;
+}
+
 export async function triggerDocumentDownload(supabase, filePath, fileName = "", fallbackUrl = "", defaultBucket = "course-materials") {
-  const targetName = fileName || getSubmissionFileName(filePath, "document");
-  const isStoragePath = Boolean(filePath && !filePath.startsWith("http") && !filePath.startsWith("data:"));
+  const targetName = getDownloadName(fileName, filePath);
+  const isStoragePath = Boolean(filePath && !/^https?:\/\//i.test(filePath) && !/^data:/i.test(filePath));
 
-  let url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl, defaultBucket);
-
-  if (!url && isStoragePath) {
+  if (isStoragePath) {
     const { blob, errorMessage } = await downloadStorageBlob(supabase, filePath, defaultBucket);
     if (blob) {
       saveBlobDownload(blob, targetName);
       return;
     }
-    if (fallbackUrl) {
-      url = fallbackUrl;
-    } else {
+
+    const url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl, defaultBucket);
+    if (!url) {
       throw new Error(
         /not found/i.test(errorMessage || "")
           ? "This uploaded file was not found in cloud storage (it may have been cleared). Please re-upload it or attach a Google Drive link."
           : (errorMessage || "No download link could be generated for this file.")
       );
     }
+
+    if (url.startsWith("data:")) {
+      const response = await fetch(url);
+      saveBlobDownload(await response.blob(), targetName);
+      return;
+    }
+
+    if (/supabase\.co\/storage\/v1\/object\//i.test(url)) {
+      try {
+        const response = await fetch(url);
+        if (response.ok) {
+          saveBlobDownload(await response.blob(), targetName);
+          return;
+        }
+      } catch {}
+    }
+
+    const finalDownloadUrl = isDriveUrl(url) ? getDriveDownloadExportUrl(url) : url;
+    window.open(finalDownloadUrl || url, "_blank", "noopener,noreferrer");
+    return;
   }
 
+  const url = await resolveStorageSignedUrl(supabase, filePath, fallbackUrl, defaultBucket);
   if (!url) throw new Error("No download link could be generated for this file.");
 
   if (url.startsWith("data:")) {

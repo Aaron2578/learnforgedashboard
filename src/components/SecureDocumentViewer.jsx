@@ -162,6 +162,7 @@ export default function SecureDocumentViewer({
   userEmail,
   isSuperuser = false,
   isTrainer = false,
+  allowOpenInNewTab = true,
   downloadStatus = null, // 'pending' | 'approved' | 'rejected' | 'revoked' | null
   onRequestDownload,
   onDownload,
@@ -432,7 +433,7 @@ export default function SecureDocumentViewer({
             )}
 
             {/* Direct Open in New Tab Button */}
-            {!isOfficeDoc && (url || directDownloadUrl) && (
+            {allowOpenInNewTab && !isOfficeDoc && (url || directDownloadUrl) && (
               <button
                 className="button compact"
                 type="button"
@@ -463,9 +464,11 @@ export default function SecureDocumentViewer({
           <span>
             <strong>Protected Institutional Material:</strong> You may view and study this document inside the dashboard.
           </span>
-          <span style={{ marginLeft: "auto", fontSize: "11.5px", color: "var(--muted)" }}>
-            Tip: Click <strong>Open in New Tab</strong> if your device or browser restricts embedded previews.
-          </span>
+          {allowOpenInNewTab && (
+            <span style={{ marginLeft: "auto", fontSize: "11.5px", color: "var(--muted)" }}>
+              Tip: Click <strong>Open in New Tab</strong> if your device or browser restricts embedded previews.
+            </span>
+          )}
           {downloadStatus === "approved" && (
             <span className="secure-approved-tag">
               <CheckCircle2 size={13} /> Approved by Admin
@@ -510,11 +513,11 @@ export default function SecureDocumentViewer({
                   <button className="button primary" type="button" onClick={() => setShowRequestDialog(true)}>
                     <Lock size={14} /> Request Download Access
                   </button>
-                ) : (
+                ) : allowOpenInNewTab ? (
                   <button className="button primary" type="button" onClick={handleOpenInNewTab}>
                     <ExternalLink size={14} /> Open File
                   </button>
-                )}
+                ) : null}
               </div>
             </div>
           ) : isTextPreview ? (
@@ -600,7 +603,7 @@ export default function SecureDocumentViewer({
                 }}
               >
                 <span>Having trouble reading the document in this frame?</span>
-                <button
+                {allowOpenInNewTab && <button
                   type="button"
                   className="text-link"
                   style={{
@@ -617,7 +620,7 @@ export default function SecureDocumentViewer({
                   onClick={handleOpenInNewTab}
                 >
                   <ExternalLink size={13} /> Open full document in new tab
-                </button>
+                </button>}
               </div>
             </>
           ) : !embedUrl && bodyText ? (
@@ -670,7 +673,7 @@ export default function SecureDocumentViewer({
                   ? "This link or file could not be loaded inside the embedded frame."
                   : "The attached file is no longer in cloud storage (or has no link). Please re-upload it or add a Google Drive link."}
               </p>
-              {url && (
+              {url && allowOpenInNewTab && (
                 <button
                   className="button primary compact"
                   type="button"

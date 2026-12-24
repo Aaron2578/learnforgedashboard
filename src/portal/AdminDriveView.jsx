@@ -83,6 +83,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
   const [formCourseId, setFormCourseId] = useState("");
   const [formDriveUrl, setFormDriveUrl] = useState("");
   const [selectedFile, setSelectedFile] = useState(null);
+  const [grantDownloadsOnAssign, setGrantDownloadsOnAssign] = useState(false);
 
   useEffect(() => {
     loadData(true);
@@ -314,6 +315,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
     setBusy(true);
     setError("");
+    const shouldGrantDownloadsOnAssign = grantDownloadsOnAssign;
 
     try {
       let uploadedFilePath = null;
@@ -383,7 +385,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
       // Immediately open student assignment modal so admin can pick students one by one
       if (insertedMat) {
-        setAssigningMaterial(insertedMat);
+        setAssigningMaterial({
+          ...insertedMat,
+          grantDownloadsOnAssign: shouldGrantDownloadsOnAssign,
+        });
       }
     } catch (err) {
       console.error("Failed to add material:", err);
@@ -473,20 +478,66 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
         });
 
         if (insertErr) {
-          await supabase.from("student_notes").insert({
+          const { error: fallbackInsertErr } = await supabase.from("student_notes").insert({
             student_id: studentId,
             course_id: material.course_id || null,
             title: material.title,
             body: bodyWithDrive,
             created_by: user?.id || null,
           });
+          if (fallbackInsertErr) throw fallbackInsertErr;
         }
       } catch (snErr) {
-        console.warn("student_notes insert note:", snErr);
+        throw new Error(`Could not assign note to student: ${snErr.message}`);
+      }
+
+      if (material.grantDownloadsOnAssign) {
+        const now = new Date().toISOString();
+        const adminNotes = "Download access granted by administrator during note import.";
+        const { data: existingRequest, error: existingRequestError } = await supabase
+          .from("download_requests")
+          .select("id")
+          .eq("student_id", studentId)
+          .eq("material_id", material.id)
+          .maybeSingle();
+        if (existingRequestError) throw existingRequestError;
+
+        const requestData = {
+          status: "approved",
+          reason: "Download access granted by administrator.",
+          admin_notes: adminNotes,
+          reviewed_by: user?.id || null,
+          reviewed_at: now,
+        };
+        const { data: approvedRequest, error: approvalError } = existingRequest
+          ? await supabase
+              .from("download_requests")
+              .update(requestData)
+              .eq("id", existingRequest.id)
+              .select()
+              .single()
+          : await supabase
+              .from("download_requests")
+              .insert({
+                ...requestData,
+                student_id: studentId,
+                material_id: material.id,
+              })
+              .select()
+              .single();
+        if (approvalError) throw approvalError;
+        setDownloadRequests((prev) => [
+          approvedRequest,
+          ...prev.filter((request) => request.id !== approvedRequest.id),
+        ]);
       }
 
       const studentName = students[studentId]?.full_name || students[studentId]?.email || "Student";
-      onToast(`✓ Assigned: Access to "${material.title}" granted to ${studentName}!`);
+      onToast(
+        material.grantDownloadsOnAssign
+          ? `✓ "${material.title}" assigned to ${studentName}; download access granted.`
+          : `✓ Assigned: Access to "${material.title}" granted to ${studentName}!`
+      );
       await loadData(false);
     } catch (err) {
       console.error("Assign error:", err);
@@ -559,6 +610,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     setFormCourseId("");
     setFormDriveUrl("");
     setSelectedFile(null);
+    setGrantDownloadsOnAssign(false);
     setFormSource("upload");
     setFormSelectedStudentIds([]);
     setFormStudentSearch("");
@@ -2236,9 +2288,21 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
               <div className="security-notice-callout">
                 <Shield size={15} />
                 <span>
-                  <strong>Student Protection Active:</strong> Students will only be able to view this file inside the dashboard. To download, students must submit a request and wait for your individual approval.
+                  <strong>Student Protection Active:</strong> Students can preview this file in the dashboard. You can grant downloads to assigned students now, or review their download requests later.
                 </span>
               </div>
+
+              <label className="assignment-storage-check" style={{ marginTop: "12px" }}>
+                <input
+                  type="checkbox"
+                  checked={grantDownloadsOnAssign}
+                  onChange={(event) => setGrantDownloadsOnAssign(event.target.checked)}
+                />
+                <span>
+                  <strong>Grant download access when I assign this note</strong>
+                  <small>After saving, each student you assign in the next step will be able to download it immediately.</small>
+                </span>
+              </label>
 
               <div className="form-actions">
                 <button
