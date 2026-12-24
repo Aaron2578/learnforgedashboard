@@ -61,8 +61,6 @@ export default function FestivalBanner({
 
   const themeControl = role === "admin" && showThemeControl
     ? <FestivalThemeSelect override={override} onChange={handleThemeChange} compact={compact} />
-    : role !== "admin"
-    ? <span className="festival-theme-static">{activeFestival ? `${activeFestival.emoji} ${activeFestival.name} theme set by admin` : "Festival theme set by admin"}</span>
     : null;
 
   if (!showReminder) {
