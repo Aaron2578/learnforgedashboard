@@ -3166,30 +3166,44 @@ html[data-festival="holi"] .welcome-popup {
 }
 
 .admin-assignment-card.note-card .admin-task-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 16px;
   min-width: 0;
 }
 
 .admin-assignment-card.note-card .admin-assignment-title {
-  flex: 1 1 360px;
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .admin-assignment-card.note-card .admin-task-actions {
   flex: 0 1 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
   max-width: 100%;
 }
 
 .student-download-access {
   width: 100%;
   min-width: 0;
-  margin-top: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
 .student-download-access-summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  width: fit-content;
+  min-width: 210px;
+  padding: 0 14px;
   cursor: pointer;
   list-style: none;
 }
@@ -3200,15 +3214,15 @@ html[data-festival="holi"] .welcome-popup {
 
 .student-download-access-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 8px;
   max-height: 240px;
   overflow: auto;
-  margin-top: 8px;
+  margin-top: 10px;
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--surface, var(--canvas));
 }
 
 .student-download-access-row {
@@ -3220,7 +3234,7 @@ html[data-festival="holi"] .welcome-popup {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--card);
+  background: var(--paper);
 }
 
 .student-download-access-name {
@@ -28388,12 +28402,6 @@ html[data-festival="new_year"] .app-shell .main-content {
   max-width: 100%;
 }
 
-.app-shell .admin-assignment-card.note-card .admin-task-actions > .admin-note-action {
-  flex: 0 0 100%;
-  grid-column: 1 / -1;
-  width: 100%;
-}
-
 .app-shell .portal-item-heading,
 .app-shell .admin-assignment-card > .panel-heading,
 .app-shell .trainer-task-card-header {
@@ -28424,6 +28432,22 @@ html[data-festival="new_year"] .app-shell .main-content {
 }
 
 @media (max-width: 640px) {
+  .app-shell .admin-assignment-card.note-card .admin-task-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .app-shell .admin-assignment-card.note-card .admin-task-actions > .admin-note-action {
+    flex: 0 0 100%;
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .app-shell .student-download-access-summary {
+    width: 100%;
+    justify-content: center;
+  }
+
   .app-shell .portal-list,
   .app-shell .admin-work-list {
     gap: 12px;

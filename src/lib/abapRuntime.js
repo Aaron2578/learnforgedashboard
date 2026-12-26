@@ -1,5 +1,6 @@
 // In-browser SAP ABAP S/4HANA transpiler & OpenSQL SQLite runtime powered by @abaplint
 let cachedSqlite = null;
+let cachedSqlitePromise = null;
 let cachedRuntimeMod = null;
 let cachedTranspilerMod = null;
 let cachedSqliteDbClass = null;
@@ -341,7 +342,7 @@ async function ensureAbapModulesLoaded() {
   }
   if (!cachedSqliteDbClass) {
     const dbMod = await import("@abaplint/database-sqlite");
-    cachedSqliteDbClass = dbMod.SQLiteDatabaseClient;
+    cachedSqliteDbClass = dbMod.SQLiteDatabaseClient || dbMod.default?.SQLiteDatabaseClient;
   }
 }
 
@@ -368,28 +369,43 @@ function stripEsmModuleWrapper(jsCode) {
 
 async function ensureAbapDatabase(abapInstance, schemas = []) {
   if (!cachedSqlite) {
-    cachedSqlite = new cachedSqliteDbClass({
-      sqlJs: {
-        locateFile: (file) => `/compilers/sql/${file}`,
-      },
-    });
-    await cachedSqlite.connect();
-    abapInstance.context.databaseConnections["DEFAULT"] = cachedSqlite;
-
-    if (schemas.length > 0) {
-      await cachedSqlite.execute(schemas);
+    if (!cachedSqlitePromise) {
+      cachedSqlitePromise = (async () => {
+        const client = new cachedSqliteDbClass({
+          sqlJs: {
+            locateFile: (file) => `/compilers/sql/${file}?v=1.17.0`,
+          },
+        });
+        await client.connect();
+        abapInstance.context.databaseConnections["DEFAULT"] = client;
+        try {
+          if (schemas.length > 0) {
+            await client.execute(schemas);
+          }
+          await client.execute(SAP_SEED_STATEMENTS);
+        } catch (dbErr) {
+          try {
+            await client.disconnect();
+          } catch {}
+          throw dbErr;
+        }
+        cachedSqlite = client;
+        return client;
+      })().finally(() => {
+        cachedSqlitePromise = null;
+      });
     }
-    await cachedSqlite.execute(SAP_SEED_STATEMENTS);
-  } else {
-    abapInstance.context.databaseConnections["DEFAULT"] = cachedSqlite;
-    if (abapInstance.builtin?.sy?.get) {
-      abapInstance.builtin.sy.get().dbsys?.set(cachedSqlite.name);
-    }
+    await cachedSqlitePromise;
+  }
+  abapInstance.context.databaseConnections["DEFAULT"] = cachedSqlite;
+  if (abapInstance.builtin?.sy?.get) {
+    abapInstance.builtin.sy.get().dbsys?.set(cachedSqlite.name);
   }
   return cachedSqlite;
 }
 
 export async function resetAbapDatabase() {
+  cachedSqlitePromise = null;
   if (cachedSqlite) {
     try {
       await cachedSqlite.disconnect();

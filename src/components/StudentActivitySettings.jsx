@@ -335,7 +335,7 @@ export default function StudentActivitySettings({ supabase, onToast }) {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <label className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 cursor-pointer">
+          <label className="activity-policy-option flex items-start gap-3 rounded-xl p-3.5 cursor-pointer">
             <input
               type="checkbox"
               className="mt-1 h-4 w-4"
@@ -344,16 +344,16 @@ export default function StudentActivitySettings({ supabase, onToast }) {
               onChange={(e) => updateDraft({ cameraRequired: e.target.checked })}
             />
             <div className="text-xs">
-              <strong className="flex items-center gap-1.5 text-sm text-slate-900 dark:text-slate-100">
+              <strong className="flex items-center gap-1.5 text-sm">
                 <Camera size={14} /> cameraRequired
               </strong>
-              <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+              <span className="mt-0.5 block">
                 Requires camera readiness indicator during quiz attempts.
               </span>
             </div>
           </label>
 
-          <label className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 cursor-pointer">
+          <label className="activity-policy-option flex items-start gap-3 rounded-xl p-3.5 cursor-pointer">
             <input
               type="checkbox"
               className="mt-1 h-4 w-4"
@@ -362,16 +362,16 @@ export default function StudentActivitySettings({ supabase, onToast }) {
               onChange={(e) => updateDraft({ tabSwitchDetection: e.target.checked })}
             />
             <div className="text-xs">
-              <strong className="flex items-center gap-1.5 text-sm text-slate-900 dark:text-slate-100">
+              <strong className="flex items-center gap-1.5 text-sm">
                 <Monitor size={14} /> tabSwitchDetection
               </strong>
-              <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+              <span className="mt-0.5 block">
                 Tracks tab switches and auto-submits after maxViolations.
               </span>
             </div>
           </label>
 
-          <label className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 cursor-pointer">
+          <label className="activity-policy-option flex items-start gap-3 rounded-xl p-3.5 cursor-pointer">
             <input
               type="checkbox"
               className="mt-1 h-4 w-4"
@@ -380,10 +380,10 @@ export default function StudentActivitySettings({ supabase, onToast }) {
               onChange={(e) => updateDraft({ showResultsToStudents: e.target.checked })}
             />
             <div className="text-xs">
-              <strong className="flex items-center gap-1.5 text-sm text-slate-900 dark:text-slate-100">
+              <strong className="flex items-center gap-1.5 text-sm">
                 <Eye size={14} /> showResultsToStudents
               </strong>
-              <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+              <span className="mt-0.5 block">
                 Shows server-graded score &amp; answer keys immediately after submission.
               </span>
             </div>

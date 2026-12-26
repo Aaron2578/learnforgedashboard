@@ -768,7 +768,7 @@ export async function getSqlDatabase() {
     const mod = await import("sql.js");
     const initSqlJs = mod.default || mod;
     cachedSqlJs = await initSqlJs({
-      locateFile: (file) => `/compilers/sql/${file}`,
+      locateFile: (file) => `/compilers/sql/${file}?v=1.17.0`,
     });
   }
   if (!cachedSqlDb) {

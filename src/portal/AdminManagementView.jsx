@@ -5979,7 +5979,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               className="status-select"
               value={selectedStudentFilter}
               onChange={(e) => setSelectedStudentFilter(e.target.value)}
-              style={{ height: "34px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "#ffffff", fontSize: "12.5px" }}
+              style={{ height: "34px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--line)", background: "var(--paper)", color: "var(--ink)", fontSize: "12.5px" }}
             >
               <option value="all">
                 👥 All Students ({sessionRecords.length} {isNotesView ? "notes" : "tasks"})
@@ -6183,43 +6183,6 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                     </div>
                   </div>
 
-                  <div className="student-download-access">
-                    <details>
-                      <summary className="button compact student-download-access-summary">
-                        <Lock size={12} /> Manage Student Downloads
-                      </summary>
-                      <div className="student-download-access-list">
-                        {groupStudents.map((assignedStudent) => {
-                          const studentNote = group.items.find((item) => item.student_id === assignedStudent.id);
-                          if (!studentNote) return null;
-                          const targetColumn = studentNote.material_id ? "material_id" : "note_id";
-                          const targetId = studentNote.material_id || studentNote.id;
-                          const hasDownloadAccess = noteDownloadRequests.some((request) =>
-                            request.student_id === assignedStudent.id
-                            && request[targetColumn] === targetId
-                            && request.status === "approved"
-                          );
-                          const studentName = assignedStudent.full_name || assignedStudent.email || "Student";
-
-                          return (
-                            <div className="student-download-access-row" key={assignedStudent.id}>
-                              <span className="student-download-access-name">{studentName}</span>
-                              <button
-                                className={`button compact student-download-access-toggle ${hasDownloadAccess ? "danger-outline" : "button-approve-accent"}`}
-                                type="button"
-                                disabled={busy || !noteDownloadRequestsLoaded}
-                                onClick={() => handleToggleNoteDownloadAccess(studentNote, studentName, hasDownloadAccess)}
-                                title={`${hasDownloadAccess ? "Revoke" : "Grant"} download permission for ${studentName}`}
-                              >
-                                {hasDownloadAccess ? "Revoke" : "Grant"}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </details>
-                  </div>
-
                   {sharingNoteRecord?.id === record.id && (
                     <div className="task-share-drawer">
                       <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
@@ -6394,6 +6357,45 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                           <Copy size={13} /> Copy Link
                         </button>
                       </div>
+                    </div>
+                  )}
+
+                  {groupStudents.length > 0 && (
+                    <div className="student-download-access">
+                      <details>
+                        <summary className="button compact student-download-access-summary">
+                          <Lock size={12} /> Manage Student Downloads ({groupStudents.length})
+                        </summary>
+                        <div className="student-download-access-list">
+                          {groupStudents.map((assignedStudent) => {
+                            const studentNote = group.items.find((item) => item.student_id === assignedStudent.id);
+                            if (!studentNote) return null;
+                            const targetColumn = studentNote.material_id ? "material_id" : "note_id";
+                            const targetId = studentNote.material_id || studentNote.id;
+                            const hasDownloadAccess = noteDownloadRequests.some((request) =>
+                              request.student_id === assignedStudent.id
+                              && request[targetColumn] === targetId
+                              && request.status === "approved"
+                            );
+                            const studentName = assignedStudent.full_name || assignedStudent.email || "Student";
+
+                            return (
+                              <div className="student-download-access-row" key={assignedStudent.id}>
+                                <span className="student-download-access-name">{studentName}</span>
+                                <button
+                                  className={`button compact student-download-access-toggle ${hasDownloadAccess ? "danger-outline" : "button-approve-accent"}`}
+                                  type="button"
+                                  disabled={busy || !noteDownloadRequestsLoaded}
+                                  onClick={() => handleToggleNoteDownloadAccess(studentNote, studentName, hasDownloadAccess)}
+                                  title={`${hasDownloadAccess ? "Revoke" : "Grant"} download permission for ${studentName}`}
+                                >
+                                  {hasDownloadAccess ? "Revoke" : "Grant"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
                     </div>
                   )}
                 </article>

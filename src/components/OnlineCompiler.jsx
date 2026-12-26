@@ -377,27 +377,48 @@ export default function OnlineCompiler({
 
   async function handleResetAbapDb() {
     setStatusMessage("Resetting SAP S/4HANA DDIC tables...");
-    const schema = await resetAbapDatabase();
-    setAbapSchema(schema);
-    setExecResult({
-      ok: true,
-      sqlResults: [],
-      stdout: "SAP S/4HANA training tables (MARA, MAKT, KNA1, VBAK, VBAP, ACDOCA, SFLIGHT) reset to initial state.",
-      stderr: "",
-      engine: "SAP ABAP S/4HANA Lab",
-    });
-    setStatusMessage("");
+    try {
+      const schema = await resetAbapDatabase();
+      setAbapSchema(schema);
+      setExecResult({
+        ok: true,
+        sqlResults: [],
+        stdout: "SAP S/4HANA training tables (MARA, MAKT, KNA1, VBAK, VBAP, ACDOCA, SFLIGHT) reset to initial state.",
+        stderr: "",
+        engine: "SAP ABAP S/4HANA Lab",
+      });
+    } catch (err) {
+      setExecResult({
+        ok: false,
+        sqlResults: [],
+        stdout: "",
+        stderr: err?.message || String(err),
+        engine: "SAP ABAP S/4HANA Lab",
+      });
+    } finally {
+      setStatusMessage("");
+    }
   }
 
   async function handlePreviewAbapTable(tbl) {
     setOutputTab("output");
-    const tableData = await previewAbapTable(tbl.table);
-    if (tableData) {
+    try {
+      const tableData = await previewAbapTable(tbl.table);
+      if (tableData) {
+        setExecResult({
+          ok: true,
+          sqlResults: [{ columns: tableData.columns, values: tableData.values }],
+          stdout: `SE16N Data Browser Preview: ${tbl.table} (${tbl.description}) — ${tbl.module}`,
+          stderr: "",
+          engine: "SAP S/4HANA DDIC (SE11 / SE16N)",
+        });
+      }
+    } catch (err) {
       setExecResult({
-        ok: true,
-        sqlResults: [{ columns: tableData.columns, values: tableData.values }],
-        stdout: `SE16N Data Browser Preview: ${tbl.table} (${tbl.description}) — ${tbl.module}`,
-        stderr: "",
+        ok: false,
+        sqlResults: [],
+        stdout: "",
+        stderr: err?.message || String(err),
         engine: "SAP S/4HANA DDIC (SE11 / SE16N)",
       });
     }
