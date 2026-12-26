@@ -57,6 +57,7 @@ import {
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
+import ActivityQuizManager from "../components/ActivityQuizManager.jsx";
 import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
@@ -98,6 +99,7 @@ const TRAINER_NAV = [
   { label: "Internships", icon: Briefcase },
   { label: "Attendance", icon: CalendarCheck },
   { label: "Tests", icon: ClipboardList },
+  { label: "Activity Quizzes", icon: ClipboardList },
   { label: "Gradebook", icon: BarChart3 },
   { label: "Syllabus", icon: GraduationCap },
   { label: "Code Lab", icon: Code2 },
@@ -2955,7 +2957,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     const submissions = myTrainerSubmissions;
     const pendingGrading = submissions.filter((s) => s.grade === null || s.grade === undefined);
     const myAttempts = assessmentAttempts.filter((att) => myAssignedStudentIds.has(att.student_id));
-    const pendingRequestsCount = downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length;
+    const pendingRequestsCount = downloadRequests.filter((r) => !r.request_hidden && r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length;
     const overviewTimerSec = activeTodaySession
       ? computeTrainerSessionSeconds(activeTodaySession, nowTickMs)
       : todayTotalDurationSeconds;
@@ -5803,7 +5805,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     const myMaterials = materials.filter(
       (m) => myTrainerCourseIds.has(m.course_id) || m.uploaded_by === activeTrainerId
     );
-    const myDownloadRequests = downloadRequests.filter((r) => myAssignedStudentIds.has(r.student_id));
+    const myDownloadRequests = downloadRequests.filter((r) => !r.request_hidden && myAssignedStudentIds.has(r.student_id));
     const pendingRequests = myDownloadRequests.filter((r) => r.status === "pending");
     const studentUploadedDocs = myTrainerSubmissions.filter((s) => s.file_path || s.submission_link);
     const pendingEvalUploadsCount = studentUploadedDocs.filter((s) => s.grade === null || s.grade === undefined).length;
@@ -8402,9 +8404,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             >
               <item.icon className="nav-icon" size={18} />
               <span>{item.label}</span>
-              {item.label === "Materials & Drive" && (downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount) > 0 && (
+              {item.label === "Materials & Drive" && (downloadRequests.filter((r) => !r.request_hidden && r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount) > 0 && (
                 <span className="nav-count" title="Pending student uploads & download requests">
-                  {downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount}
+                  {downloadRequests.filter((r) => !r.request_hidden && r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount}
                 </span>
               )}
             </button>
@@ -8744,7 +8746,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           {visibleTrainerNav.map((item) => {
             const pendingMaterialReqs =
               item.label === "Materials & Drive"
-                ? downloadRequests.filter((r) => r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount
+                ? downloadRequests.filter((r) => !r.request_hidden && r.status === "pending" && myAssignedStudentIds.has(r.student_id)).length + trainerPendingUploadsCount
                 : 0;
             const badgeCount =
               item.label === "Internships"
@@ -8830,6 +8832,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             renderMaterialsAndDrive()
           ) : activeTab === "Tests" ? (
             renderTests()
+          ) : activeTab === "Activity Quizzes" ? (
+            <ActivityQuizManager
+              supabase={supabase}
+              user={user}
+              canManageAll={profile?.role === "admin" || profile?.role === "superuser"}
+              onToast={setToast}
+            />
           ) : activeTab === "Messages" ? (
             renderMessages()
           ) : activeTab === "Students" ? (

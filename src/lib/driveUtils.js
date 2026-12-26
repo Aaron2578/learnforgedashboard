@@ -125,6 +125,25 @@ export function parseStorageLocation(filePath, defaultBucket = "course-materials
   return { bucket, cleanPath };
 }
 
+function parseSupabaseStorageObjectUrl(value) {
+  const match = value.match(/^https?:\/\/[^/]+\/storage\/v1\/object\/(sign|public|authenticated)\/([^/?#]+)\/([^?#]+)/i);
+  if (!match) return null;
+
+  function decodePathSegment(segment) {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  }
+
+  return {
+    accessType: match[1].toLowerCase(),
+    bucket: decodePathSegment(match[2]),
+    cleanPath: match[3].split("/").map(decodePathSegment).join("/"),
+  };
+}
+
 export async function downloadStorageBlob(supabase, filePath, defaultBucket = "assignment-files") {
   if (!supabase || !filePath) {
     return { blob: null, errorMessage: "No storage path specified." };
@@ -154,11 +173,15 @@ export async function resolveStorageSignedUrl(supabase, filePath, fallbackUrl = 
   const finalUrl = fallbackUrl || "";
   if (!filePath) return finalUrl;
 
-  if (filePath.startsWith("data:") || filePath.startsWith("http")) {
+  if (filePath.startsWith("data:")) {
     return filePath;
   }
 
-  const { bucket, cleanPath } = parseStorageLocation(filePath, defaultBucket);
+  const storedUrlLocation = /^https?:\/\//i.test(filePath) ? parseSupabaseStorageObjectUrl(filePath) : null;
+  if (/^https?:\/\//i.test(filePath) && !storedUrlLocation) return filePath;
+  if (storedUrlLocation?.accessType === "public") return filePath;
+
+  const { bucket, cleanPath } = storedUrlLocation || parseStorageLocation(filePath, defaultBucket);
   if (!cleanPath) return finalUrl;
 
   try {
@@ -170,6 +193,13 @@ export async function resolveStorageSignedUrl(supabase, filePath, fallbackUrl = 
     if (fallbackData?.signedUrl) return fallbackData.signedUrl;
   } catch (err) {
     console.warn("Could not resolve signed storage URL:", err?.message || err);
+  }
+
+  if (storedUrlLocation) {
+    const externalFallback = fallbackUrl && fallbackUrl !== filePath && !parseSupabaseStorageObjectUrl(fallbackUrl)
+      ? fallbackUrl
+      : "";
+    return externalFallback;
   }
 
   return finalUrl;

@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ArrowLeft, ArrowRight, Award, BadgeCheck, BookOpen, Briefcase, CalendarCheck, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
   Copy, Download, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
-  Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Moon, Paperclip, Plus, RotateCcw, Send,
+  Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Moon, Paperclip, Plus, RotateCcw, Send, Gamepad2,
   Settings, Shield, ShieldCheck, Sparkles, Star, Sun, Trash2, Unlock, Upload, User, Users, X,
 } from "lucide-react";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
@@ -11,6 +11,7 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import ToastPopup from "../components/ToastPopup.jsx";
+import StudentActivityView from "../components/StudentActivityView.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import FestivalBanner from "../components/FestivalBanner.jsx";
 import { useColorMode } from "../lib/colorMode.js";
@@ -34,6 +35,7 @@ const STUDENT_NAV = [
   { label: "Tasks", icon: CheckCircle2 },
   { label: "Assignments", icon: BookOpen },
   { label: "Tests", icon: ClipboardList },
+  { label: "Activity", icon: Gamepad2 },
   { label: "Attendance", icon: Clock3 },
   { label: "Syllabus", icon: FileSpreadsheet },
   { label: "Code Lab", icon: Code2 },
@@ -149,6 +151,8 @@ function fetchStudentNotes(supabase, studentId) {
 
 function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onExitToAdmin }) {
   const [activeView, setActiveView] = useState(getInitialStudentView);
+  const [activityEnabled, setActivityEnabled] = useState(false);
+  const [activitySettingsLoaded, setActivitySettingsLoaded] = useState(false);
   const portalLoadVersionRef = useRef(0);
   const studentNotesRequestRef = useRef(0);
   const [studentsList, setStudentsList] = useState([]);
@@ -172,6 +176,50 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     }
     return user || {};
   }, [isAdminPreview, activeStudent, user]);
+
+  useEffect(() => {
+    let active = true;
+    supabase
+      .from("campus_theme_settings")
+      .select("student_activity_enabled")
+      .eq("id", 1)
+      .single()
+      .then(({ data, error: settingsError }) => {
+        if (!active) return;
+        if (settingsError) {
+          console.error("Could not load student activity availability; keeping activities off.", settingsError);
+          setActivityEnabled(false);
+        } else {
+          setActivityEnabled(data?.student_activity_enabled === true);
+        }
+        setActivitySettingsLoaded(true);
+      })
+      .catch((settingsError) => {
+        if (!active) return;
+        console.error("Could not load student activity availability; keeping activities off.", settingsError);
+        setActivityEnabled(false);
+        setActivitySettingsLoaded(true);
+      });
+
+    const channel = supabase
+      .channel("campus-student-activity-availability")
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "campus_theme_settings" }, (payload) => {
+        if (typeof payload.new?.student_activity_enabled === "boolean") {
+          setActivityEnabled(payload.new.student_activity_enabled);
+          setActivitySettingsLoaded(true);
+        }
+      })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          console.error("Live student activity availability updates are unavailable.");
+        }
+      });
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, [supabase]);
 
   // Fetch all students when in admin preview mode
   useEffect(() => {
@@ -231,6 +279,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [inlineReviewDrafts, setInlineReviewDrafts] = useState({});
   const [inlineReviewSavingId, setInlineReviewSavingId] = useState("");
   const [viewingDocument, setViewingDocument] = useState(null);
+  const [assignmentPreviewError, setAssignmentPreviewError] = useState("");
   const [questions, setQuestions] = useState([]);
   const [attempts, setAttempts] = useState([]);
   const [conversations, setConversations] = useState([]);
@@ -961,16 +1010,20 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       STUDENT_NAV.filter((item) => {
         if (item.label === "Code Lab" && !hasItLabAccess) return false;
         if (item.label === "Internships" && !hasInternshipAccess && activeView !== "Internships") return false;
+        if (item.label === "Activity" && !activityEnabled) return false;
         return true;
       }),
-    [hasItLabAccess, hasInternshipAccess, activeView]
+    [hasItLabAccess, hasInternshipAccess, activeView, activityEnabled]
   );
 
   useEffect(() => {
     if (!loading && activeView === "Code Lab" && !hasItLabAccess) {
       setActiveView("My learning");
     }
-  }, [loading, activeView, hasItLabAccess]);
+    if (!loading && activitySettingsLoaded && activeView === "Activity" && !activityEnabled) {
+      setActiveView("My learning");
+    }
+  }, [loading, activeView, hasItLabAccess, activitySettingsLoaded, activityEnabled]);
   const requestByMaterial = useMemo(() => {
     const map = new Map();
     for (const r of (downloadRequests || [])) {
@@ -1093,14 +1146,28 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   async function openSecureViewer({ title, subtitle, url, filePath, fileName, fileType, bodyText = "", materialId, testId, noteId, assignmentId, downloadStatusOverride = null }) {
     let finalUrl = url || "";
     let directDownload = null;
+    if (assignmentId) {
+      setAssignmentPreviewError("");
+      setError("");
+    }
 
     if (filePath) {
-      const resolved = await resolveStorageSignedUrl(supabase, filePath, url || "");
+      let resolved;
+      try {
+        resolved = await resolveStorageSignedUrl(supabase, filePath, url || "");
+      } catch (previewErr) {
+        const message = previewErr?.message || "Could not open the assignment question document.";
+        if (assignmentId) setAssignmentPreviewError(message);
+        else setError(message);
+        return;
+      }
       if (resolved) {
         finalUrl = resolved;
         directDownload = resolved;
       } else if (!url && !bodyText) {
-        setError("This uploaded file could not be found in cloud storage. Please ask your instructor or admin to re-upload it.");
+        const message = "This uploaded file could not be found in cloud storage. Please ask your instructor or admin to re-upload it.";
+        if (assignmentId) setAssignmentPreviewError(message);
+        else setError(message);
         return;
       }
     } else if (url) {
@@ -5110,6 +5177,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     "My Trainer": ["Faculty & Mentorship", "My Trainer & Reviews", "View your assigned trainer profile and share your review."],
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
     "Code Lab": ["IT & SAP ABAP Practice Environment", "Code Lab & Compiler", "Run SAP ABAP S/4HANA (MARA, ACDOCA, SFLIGHT), Python, Java, C/C++, SQL, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
+    Activity: ["Offline practice", "SAP Activities", "Play short SAP learning games without connecting to a live SAP server."],
     Tasks: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
     Notes: ["Academic coursework", "My Notes", "Access class notes, study guides, and permitted learning documents."],
     Attendance: ["My campus", "Attendance", "Your recorded attendance."],
@@ -5371,7 +5439,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 
@@ -5435,6 +5503,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         onClose={() => setViewingDocument(null)}
       />
     )}
+    <ToastPopup
+      message={assignmentPreviewError}
+      onDismiss={() => setAssignmentPreviewError("")}
+      forceDialog
+      dismissLabel="Cancel"
+      dialogTitle="Question PDF preview failed"
+    />
 
     {previewScoreCardSummary && (
       <ScoreCardPreviewModal

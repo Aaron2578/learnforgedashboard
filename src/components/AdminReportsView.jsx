@@ -30,6 +30,8 @@ import {
   toLocalDateIso,
 } from "../lib/trainerSessionUtils.js";
 
+const noop = () => {};
+
 function isMissingTableError(error) {
   if (!error) return false;
   const msg = `${error.message || ""} ${error.details || ""}`.toLowerCase();
@@ -73,7 +75,7 @@ function ExportButtons({ onCsv, onExcel, count }) {
   );
 }
 
-export default function AdminReportsView({ supabase, query = "", onToast = () => {} }) {
+export default function AdminReportsView({ supabase, query = "", onToast = noop }) {
   const [activeSection, setActiveSection] = useState("all"); // all | sessions | attendance | progress
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -183,6 +185,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
         if (isMissingTableError(sessionsRes.error)) {
           setSessionsTableMissing(true);
           setSessions([]);
+          onToast("Trainer session reporting is unavailable because the trainer_sessions table is missing. Apply the latest database migration to enable it.");
         } else {
           throw sessionsRes.error;
         }
@@ -195,7 +198,7 @@ export default function AdminReportsView({ supabase, query = "", onToast = () =>
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [supabase, onToast]);
 
   useEffect(() => {
     loadReportsData();

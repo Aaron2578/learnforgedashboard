@@ -31,7 +31,7 @@ import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import AssignMaterialModal from "../components/AssignMaterialModal";
-import { deleteStorageAttachment, getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, triggerDocumentDownload } from "../lib/driveUtils.js";
+import { deleteStorageAttachment, getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, resolveStorageSignedUrl, triggerDocumentDownload } from "../lib/driveUtils.js";
 import { matchesStudentQuery } from "../lib/exportUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 
@@ -39,7 +39,7 @@ const DOWNLOAD_REQUEST_RETENTION_DAYS = 30;
 const DOWNLOAD_REQUEST_RETENTION_MS = DOWNLOAD_REQUEST_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 function isExpiredApprovedDownloadRequest(req, nowMs = Date.now()) {
-  if (!req || req.status !== "approved") return false;
+  if (!req || req.status !== "approved" || req.request_hidden) return false;
   const acceptedAt = req.reviewed_at || req.requested_at;
   if (!acceptedAt) return false;
   const ts = new Date(acceptedAt).getTime();
@@ -187,16 +187,24 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
       if (expiredApprovedRequests.length > 0) {
         const expiredIds = expiredApprovedRequests.map((r) => r.id).filter(Boolean);
-        activeRequests = rawRequests.filter((r) => !expiredIds.includes(r.id));
+        const expiredIdSet = new Set(expiredIds);
+        const nowIso = new Date().toISOString();
+        activeRequests = rawRequests.map((r) =>
+          expiredIdSet.has(r.id) ? { ...r, request_hidden: true, reason: "", archived_at: nowIso } : r
+        );
         if (expiredIds.length > 0) {
           try {
             const { error: cleanupErr } = await supabase
               .from("download_requests")
-              .delete()
+              .update({
+                request_hidden: true,
+                reason: "",
+                archived_at: nowIso,
+              })
               .in("id", expiredIds);
             if (!cleanupErr) {
               onToast(
-                `Auto-deleted ${expiredIds.length} accepted download request${expiredIds.length === 1 ? "" : "s"} older than ${DOWNLOAD_REQUEST_RETENTION_DAYS} days.`
+                `Cleared ${expiredIds.length} accepted request message${expiredIds.length === 1 ? "" : "s"} older than ${DOWNLOAD_REQUEST_RETENTION_DAYS} days (download permissions preserved).`
               );
             } else {
               console.warn("Expired download request auto-cleanup warning:", cleanupErr.message);
@@ -278,32 +286,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
   }
 
   async function resolveMaterialUrl(filePath) {
-    if (!filePath) return null;
-    if (filePath.startsWith("data:") || filePath.startsWith("http")) {
-      return filePath;
-    }
-
-    let bucket = "course-materials";
-    let cleanPath = filePath;
-    if (filePath.startsWith("course-materials:")) {
-      cleanPath = filePath.replace("course-materials:", "");
-    } else if (filePath.startsWith("assignment-files:")) {
-      bucket = "assignment-files";
-      cleanPath = filePath.replace("assignment-files:", "");
-    }
-
-    try {
-      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(cleanPath, 3600);
-      if (!error && data?.signedUrl) return data.signedUrl;
-    } catch {}
-
-    const otherBucket = bucket === "course-materials" ? "assignment-files" : "course-materials";
-    try {
-      const { data, error } = await supabase.storage.from(otherBucket).createSignedUrl(cleanPath, 3600);
-      if (!error && data?.signedUrl) return data.signedUrl;
-    } catch {}
-
-    return null;
+    return resolveStorageSignedUrl(supabase, filePath, "", "course-materials");
   }
 
   async function handleCreateMaterial(e) {
@@ -852,11 +835,11 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
 
   async function handleDeleteDownloadRequest(req, studentLabel = "this student", materialLabel = "this file") {
     if (!req?.id) return;
-    if (
-      !window.confirm(
-        `Delete the download request from ${studentLabel} for "${materialLabel}"? This will permanently remove the record.`
-      )
-    ) {
+    const isApproved = req.status === "approved";
+    const promptMsg = isApproved
+      ? `Delete the download request message from ${studentLabel} for "${materialLabel}"? Permitted note/file download access will remain active.`
+      : `Delete the download request from ${studentLabel} for "${materialLabel}"? This will permanently remove the record.`;
+    if (!window.confirm(promptMsg)) {
       return;
     }
 
@@ -864,17 +847,43 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     setError("");
 
     const previousRequests = downloadRequests;
-    setDownloadRequests((prev) => prev.filter((r) => r.id !== req.id));
+    const nowIso = new Date().toISOString();
+    setDownloadRequests((prev) =>
+      isApproved
+        ? prev.map((r) => (r.id === req.id ? { ...r, request_hidden: true, reason: "", archived_at: nowIso } : r))
+        : prev.filter((r) => r.id !== req.id)
+    );
 
     try {
-      const { error: deleteErr } = await supabase
-        .from("download_requests")
-        .delete()
-        .eq("id", req.id);
+      const { error: rpcErr } = await supabase.rpc("delete_download_request_message", {
+        p_request_id: req.id,
+      });
 
-      if (deleteErr) throw deleteErr;
+      if (rpcErr) {
+        if (isApproved) {
+          const { error: archiveErr } = await supabase
+            .from("download_requests")
+            .update({
+              request_hidden: true,
+              reason: "",
+              archived_at: nowIso,
+            })
+            .eq("id", req.id);
+          if (archiveErr) throw archiveErr;
+        } else {
+          const { error: deleteErr } = await supabase
+            .from("download_requests")
+            .delete()
+            .eq("id", req.id);
+          if (deleteErr) throw deleteErr;
+        }
+      }
 
-      onToast("Download request deleted.");
+      onToast(
+        isApproved
+          ? "Download request message deleted. Permitted download access remains active."
+          : "Download request deleted."
+      );
     } catch (err) {
       console.error("Delete download request error:", err);
       setDownloadRequests(previousRequests);
@@ -937,9 +946,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
     );
   });
 
-  // Filtered requests
-  const pendingRequestsCount = downloadRequests.filter((r) => r.status === "pending").length;
-  const filteredRequests = downloadRequests.filter((r) => {
+  // Filtered requests (hidden/deleted approved messages stay hidden while download access remains active)
+  const visibleRequests = downloadRequests.filter((r) => !r.request_hidden);
+  const pendingRequestsCount = visibleRequests.filter((r) => r.status === "pending").length;
+  const filteredRequests = visibleRequests.filter((r) => {
     if (requestFilter !== "all" && r.status !== requestFilter) return false;
     if (!term) return true;
     const student = students[r.student_id];
@@ -1107,7 +1117,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
           {pendingRequestsCount > 0 ? (
             <span className="nav-count shrink-0">{pendingRequestsCount}</span>
           ) : (
-            <span className="portal-tab-count-chip">{downloadRequests.length}</span>
+            <span className="portal-tab-count-chip">{visibleRequests.length}</span>
           )}
         </button>
       </div>
@@ -1852,7 +1862,7 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
               <Clock size={13} />
-              Accepted requests are auto-deleted after {DOWNLOAD_REQUEST_RETENTION_DAYS} days to free up space.
+              Accepted request messages auto-clear after {DOWNLOAD_REQUEST_RETENTION_DAYS} days (permitted downloads stay active).
             </span>
           </div>
 

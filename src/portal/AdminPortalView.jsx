@@ -14,6 +14,7 @@ import EditAssignmentModal from "../components/EditAssignmentModal";
 import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
+import ToastPopup from "../components/ToastPopup.jsx";
 
 function prettyDate(value, fallback = "No deadline") {
   if (!value) return fallback;
@@ -287,6 +288,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const [editingAssignment, setEditingAssignment] = useState(null);
   const [editingTest, setEditingTest] = useState(null);
   const [previewTest, setPreviewTest] = useState(null);
+  const [questionPreviewError, setQuestionPreviewError] = useState("");
   const [previewQuiz, setPreviewQuiz] = useState(null);
   const [testCohortFilter, setTestCohortFilter] = useState({});
   const [gradingModal, setGradingModal] = useState(null);
@@ -478,6 +480,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
 
   async function handleOpenQuestionPreview(assignment) {
     setError("");
+    setQuestionPreviewError("");
     try {
       const url = await resolveStorageSignedUrl(
         supabase,
@@ -485,7 +488,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         assignment.question_url || ""
       );
       if (!url) {
-        setError("No question document URL available to preview.");
+        setQuestionPreviewError("No question document URL is available to preview. Please ask the instructor to re-upload the PDF or attach a valid link.");
         return;
       }
       setPreviewTest({
@@ -497,7 +500,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         fileType: assignment.question_file_type || "",
       });
     } catch (err) {
-      setError(err.message || "Could not open question document.");
+      setQuestionPreviewError(err.message || "Could not open question document.");
     }
   }
 
@@ -1677,6 +1680,13 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         onClose={() => setPreviewTest(null)}
       />
     )}
+    <ToastPopup
+      message={questionPreviewError}
+      onDismiss={() => setQuestionPreviewError("")}
+      forceDialog
+      dismissLabel="Cancel"
+      dialogTitle="Question PDF preview failed"
+    />
 
     {evaluatingSubmission && (
       <SubmissionEvaluationModal

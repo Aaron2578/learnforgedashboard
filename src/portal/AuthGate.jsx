@@ -10,6 +10,7 @@ import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { useColorMode } from "../lib/colorMode.js";
 import AuthHeroArt from "../components/AuthHeroArt.jsx";
+import ToastPopup from "../components/ToastPopup.jsx";
 
 const pendingStudentPasswords = new Map();
 
@@ -176,11 +177,13 @@ function AuthScreen({ activeFestival }) {
           </div>
         </section>
       </div>
+      <ToastPopup message={error} onDismiss={() => setError("")} />
     </main>
   );
 }
 
 function SetupScreen() {
+  const [notice, setNotice] = useState("Supabase configuration is missing. Connect a project to make the campus portal available.");
   return (
     <main className="setup-page">
       <section className="setup-card">
@@ -198,6 +201,7 @@ function SetupScreen() {
         <p className="setup-warning"><ShieldCheck size={15} />Never put the Supabase service-role key in a <code>VITE_</code> variable or browser code.</p>
         <div className="setup-brand"><BookOpen size={15} />LearnForge · Student portal</div>
       </section>
+      <ToastPopup message={notice} onDismiss={() => setNotice("")} />
     </main>
   );
 }
@@ -209,6 +213,8 @@ export default function AuthGate() {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(Boolean(supabase));
   const [profileError, setProfileError] = useState("");
+  const [dismissedProfileNotice, setDismissedProfileNotice] = useState("");
+  const [dismissedAccessNotice, setDismissedAccessNotice] = useState(false);
 
   useEffect(() => {
     if (!supabase) return undefined;
@@ -319,7 +325,8 @@ export default function AuthGate() {
   }
   if (!session) return <AuthScreen activeFestival={activeFestival} />;
   if (profileError || !profile) {
-    return <main className="auth-page p-4 sm:p-6"><section className="auth-card w-full max-w-[500px] p-6 sm:p-8"><div className="eyebrow">Account setup</div><h1>We couldn’t load your campus profile</h1><p className="form-error" role="alert">{profileError || "Your profile is missing. Apply the Supabase database migration and sign in again."}</p><button className="button" onClick={() => supabase.auth.signOut()}>Sign out</button></section></main>;
+    const message = profileError || "Your profile is missing. Apply the Supabase database migration and sign in again.";
+    return <main className="auth-page p-4 sm:p-6"><section className="auth-card w-full max-w-[500px] p-6 sm:p-8"><div className="eyebrow">Account setup</div><h1>We couldn’t load your campus profile</h1><p className="form-error" role="alert">{message}</p><button className="button" onClick={() => supabase.auth.signOut()}>Sign out</button></section><ToastPopup message={dismissedProfileNotice === message ? "" : message} onDismiss={() => setDismissedProfileNotice(message)} /></main>;
   }
 
   async function signOut() {
@@ -404,5 +411,6 @@ export default function AuthGate() {
       </>
     );
   }
-  return <main className="auth-page"><section className="auth-card"><h1>Account access is not available</h1><p>Your account has no permitted portal role.</p><button className="button" onClick={signOut}>Sign out</button></section></main>;
+  const accessNotice = "Account access is not available because no portal role is assigned to this user.";
+  return <main className="auth-page"><section className="auth-card"><h1>Account access is not available</h1><p>Your account has no permitted portal role.</p><button className="button" onClick={signOut}>Sign out</button></section><ToastPopup message={dismissedAccessNotice ? "" : accessNotice} onDismiss={() => setDismissedAccessNotice(true)} /></main>;
 }

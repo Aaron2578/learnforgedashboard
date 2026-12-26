@@ -17,6 +17,7 @@ import {
   Database,
   FileSpreadsheet,
   FileText,
+  Gamepad2,
   GraduationCap,
   HardDrive,
   KeyRound,
@@ -41,6 +42,8 @@ import AdminCredentialsView from "./components/AdminCredentialsView.jsx";
 import AdminCalendarView from "./components/AdminCalendarView.jsx";
 import AdminReportsView from "./components/AdminReportsView.jsx";
 import AdminStorageView from "./components/AdminStorageView.jsx";
+import StudentActivitySettings from "./components/StudentActivitySettings.jsx";
+import ActivityQuizManager from "./components/ActivityQuizManager.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
 import ColorModeToggle from "./components/ColorModeToggle.jsx";
 import FestivalBanner from "./components/FestivalBanner.jsx";
@@ -77,6 +80,8 @@ const NAV_ITEMS = [
   { label: "Code Lab", icon: Code2 },
   { label: "Trainer Dashboard", icon: GraduationCap },
   { label: "Student Dashboard", icon: BookOpen },
+  { label: "Activity Quizzes", icon: ClipboardCheck, adminOnly: true },
+  { label: "Activity Settings", icon: Gamepad2, adminOnly: true },
   { group: "Community" },
   { label: "Calendar", icon: CalendarDays },
   { label: "Messages", icon: MessageSquare },
@@ -755,6 +760,19 @@ function App({ user, profile, supabase, onSignOut }) {
       </>
     );
   }
+  function renderActivitySettings() {
+    return <StudentActivitySettings supabase={supabase} onToast={setToast} />;
+  }
+  function renderActivityQuizzes() {
+    return (
+      <ActivityQuizManager
+        supabase={supabase}
+        user={user}
+        canManageAll={profile?.role === "admin" || profile?.role === "superuser"}
+        onToast={setToast}
+      />
+    );
+  }
   function renderTrainerPortalView() {
     return (
       <TrainerPortal
@@ -797,6 +815,8 @@ function App({ user, profile, supabase, onSignOut }) {
     Notes: renderAdminManagementView,
     "Trainer Dashboard": renderTrainerPortalView,
     "Student Dashboard": renderStudentPortalView,
+    "Activity Quizzes": renderActivityQuizzes,
+    "Activity Settings": renderActivitySettings,
     Reports: renderReports,
     Calendar: renderCalendar,
     Assignments: renderAdminPortalView,

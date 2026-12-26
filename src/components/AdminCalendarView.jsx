@@ -37,6 +37,7 @@ const MONTH_NAMES = [
   "July", "August", "September", "October", "November", "December",
 ];
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const noop = () => {};
 
 function toIsoDate(dateObj) {
   const y = dateObj.getFullYear();
@@ -143,7 +144,7 @@ export default function AdminCalendarView({
   supabase,
   user,
   query = "",
-  onToast = () => {},
+  onToast = noop,
 }) {
   const [viewMode, setViewMode] = useState("month"); // "month" | "week" | "agenda"
   const [cursorDate, setCursorDate] = useState(() => new Date());
@@ -214,6 +215,7 @@ export default function AdminCalendarView({
       if (eventsRes.error) {
         if (isMissingTableError(eventsRes.error)) {
           setUsingLocalOnly(true);
+          onToast("Shared calendar events are unavailable because the campus_events table is missing. Apply the latest database migration to enable shared calendar storage.");
           const fallbackList = (localStored || DEFAULT_FALLBACK_EVENTS).map((e) => ({
             ...e,
             event_date: normalizeEventIsoDate(e.event_date || e.date),
