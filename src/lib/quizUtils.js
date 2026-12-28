@@ -419,6 +419,7 @@ export async function updateAssessmentRecord(supabase, testId, form) {
     .update({
       title: form.title.trim(),
       description: form.description.trim(),
+      ...(form.courseId !== undefined ? { course_id: form.courseId || null } : {}),
       due_at: form.due ? new Date(form.due).toISOString() : null,
       external_url: isBuiltIn ? null : form.externalUrl.trim(),
       duration_minutes: Number(proctoring.durationMinutes) || 30,

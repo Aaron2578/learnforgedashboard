@@ -21,6 +21,9 @@ import {
 import { fetchCourseEnrollmentsSafe, fetchStudentProfilesSafe } from "../lib/courseUtils.js";
 import { downloadCsv, downloadExcel, formatStudentCode } from "../lib/exportUtils.js";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
+import LoadingSkeleton from "./LoadingSkeleton.jsx";
+import KpiTimestampFooter from "./KpiTimestampFooter.jsx";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 const DEFAULT_CREDENTIAL_PASSWORD = "LearnForge@123";
 
@@ -63,6 +66,8 @@ export default function AdminCredentialsView({
   const [revealingId, setRevealingId] = useState("");
   const [bulkRevealing, setBulkRevealing] = useState(false);
   const [copiedId, setCopiedId] = useState("");
+  const [copiedFieldKey, setCopiedFieldKey] = useState("");
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(() => new Date());
 
   // Edit / set password modal state
   const [editingAccount, setEditingAccount] = useState(null);
@@ -71,6 +76,8 @@ export default function AdminCredentialsView({
   const [showModalPassword, setShowModalPassword] = useState(false);
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState("");
+
+  useSavingOverlay(saving, "Saving credentials…");
 
   const roleLabel = targetRole === "trainer" ? "Trainer" : "Student";
   const roleLabelPlural = targetRole === "trainer" ? "Trainers" : "Students";
@@ -138,6 +145,7 @@ export default function AdminCredentialsView({
       }
 
       setMetadataMap(vaultRes.data?.metadata || {});
+      setLastUpdatedAt(new Date());
     } catch (err) {
       setLoadError(err?.message || `Failed to load ${targetRole} credentials.`);
     } finally {
@@ -343,6 +351,37 @@ export default function AdminCredentialsView({
       setTimeout(() => setCopiedId((prev) => (prev === row.id ? "" : prev)), 2000);
     } catch (err) {
       onToast(err?.message || "Could not copy credentials.");
+    }
+  }
+
+  async function copyFieldValue(label, value, fieldKey, rowForPassword = null) {
+    try {
+      let textToCopy = String(value ?? "");
+      if (rowForPassword && rowForPassword.hasPassword) {
+        if (decryptedPasswords[rowForPassword.id]) {
+          textToCopy = decryptedPasswords[rowForPassword.id];
+        } else {
+          const { data, error } = await supabase.functions.invoke("student-credentials", {
+            body: { action: "reveal_password", targetRole, userId: rowForPassword.id },
+          });
+          if (error || data?.error) {
+            const msg = error ? await getFunctionErrorMessage(error) : data?.error;
+            throw new Error(msg || "Could not load password to copy.");
+          }
+          textToCopy = data.password || "";
+          setDecryptedPasswords((prev) => ({ ...prev, [rowForPassword.id]: textToCopy }));
+        }
+      }
+      if (!textToCopy) {
+        onToast(`No ${label.toLowerCase()} available to copy.`);
+        return;
+      }
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedFieldKey(fieldKey);
+      onToast(`Copied ${label}!`);
+      setTimeout(() => setCopiedFieldKey((prev) => (prev === fieldKey ? "" : prev)), 1800);
+    } catch (err) {
+      onToast(err?.message || `Could not copy ${label.toLowerCase()}.`);
     }
   }
 
@@ -619,25 +658,29 @@ export default function AdminCredentialsView({
         <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Total {roleLabelPlural}</span>
           <strong>{accounts.length}</strong>
+          <KpiTimestampFooter updatedAt={lastUpdatedAt} />
         </div>
         <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Passwords Set</span>
           <strong>{recordedCount}</strong>
+          <KpiTimestampFooter updatedAt={lastUpdatedAt} />
         </div>
         <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Matching Results</span>
           <strong>{filteredRows.length}</strong>
+          <KpiTimestampFooter updatedAt={lastUpdatedAt} />
         </div>
         <div className="card admin-mini-stat p-3.5 sm:p-4">
           <span>Access Policy</span>
           <strong className="admin-mini-stat-badge">
             <ShieldCheck size={14} /> Admin Only
           </strong>
+          <KpiTimestampFooter updatedAt={lastUpdatedAt} />
         </div>
       </div>
 
       <section className="card data-panel full-panel p-3.5 sm:p-5">
-        <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-4">
+        <div className="admin-filter-bar grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2.5 mb-3">
           <label className="admin-filter-search w-full sm:col-span-2 lg:flex-1 lg:min-w-[220px]">
             <Search size={15} />
             <input
@@ -649,16 +692,26 @@ export default function AdminCredentialsView({
             />
           </label>
 
-          <select
-            className="admin-filter-select w-full lg:w-auto"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter by approval status"
-          >
-            <option value="all">All Statuses</option>
-            <option value="approved">Approved Only</option>
-            <option value="pending">Pending Only</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by approval status">
+            {[
+              { key: "all", label: `All (${accounts.length})` },
+              { key: "approved", label: `Approved (${accounts.filter((a) => a.is_approved).length})` },
+              { key: "pending", label: `Pending (${accounts.filter((a) => !a.is_approved).length})` },
+            ].map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                onClick={() => setStatusFilter(pill.key)}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition border ${
+                  statusFilter === pill.key
+                    ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
 
           <select
             className="admin-filter-select w-full lg:w-auto"
@@ -687,12 +740,7 @@ export default function AdminCredentialsView({
         {/* Mobile & Small Tablet Cards (< md) */}
         <div className="md:hidden">
           {loading ? (
-            <div className="py-8 text-center">
-              <span className="loading-inline">
-                <span className="loading-spinner sm" aria-hidden="true" />
-                Loading {targetRole} credentials…
-              </span>
-            </div>
+            <LoadingSkeleton variant="cards" label={`Loading ${targetRole} credentials…`} />
           ) : filteredRows.length === 0 ? (
             <div className="py-8 text-center text-sm opacity-75">
               No {targetRole} credentials match the current filter.
@@ -702,20 +750,48 @@ export default function AdminCredentialsView({
               {filteredRows.map((row) => {
                 const revealed = isRowRevealed(row.id);
                 const isDecryptingRow = revealingId === row.id;
+                const codeKey = `${row.id}-code`;
+                const emailKey = `${row.id}-email`;
+                const passKey = `${row.id}-pass`;
                 return (
                   <article key={row.id} className="cred-mobile-card">
                     <div className="cred-mobile-card-top">
-                      <span className="cred-id-pill" title={row.id}>
-                        {row.accountCode}
+                      <span className="inline-flex items-center gap-1">
+                        <span className="cred-id-pill" title={row.id}>
+                          {row.accountCode}
+                        </span>
+                        <button
+                          type="button"
+                          className="quiet-icon"
+                          onClick={() => copyFieldValue(`${roleLabel} ID`, row.accountCode, codeKey)}
+                          title={`Copy ${roleLabel} ID`}
+                          aria-label={`Copy ${roleLabel} ID`}
+                        >
+                          {copiedFieldKey === codeKey ? <Check size={12} /> : <Copy size={12} />}
+                        </button>
                       </span>
                       <span className={`badge ${row.is_approved ? "green" : "amber"}`}>
+                        <i aria-hidden="true" />
                         {row.is_approved ? "Approved" : "Pending"}
                       </span>
                     </div>
 
                     <div className="cred-mobile-card-identity">
                       <strong>{row.full_name || `Unnamed ${roleLabel}`}</strong>
-                      <small>{row.email || "—"}</small>
+                      <div className="flex items-center gap-1 min-w-0">
+                        <small className="truncate">{row.email || "—"}</small>
+                        {row.email && (
+                          <button
+                            type="button"
+                            className="quiet-icon shrink-0"
+                            onClick={() => copyFieldValue("Email", row.email, emailKey)}
+                            title="Copy email"
+                            aria-label="Copy email"
+                          >
+                            {copiedFieldKey === emailKey ? <Check size={12} /> : <Copy size={12} />}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="cred-student-cell">
@@ -753,22 +829,33 @@ export default function AdminCredentialsView({
                             : "Not set"}
                         </code>
                         {row.hasPassword && (
-                          <button
-                            type="button"
-                            className="quiet-icon shrink-0"
-                            disabled={isDecryptingRow}
-                            onClick={() => toggleRowReveal(row)}
-                            title={revealed ? "Hide password" : "Show password"}
-                            aria-label={revealed ? "Hide password" : "Show password"}
-                          >
-                            {isDecryptingRow ? (
-                              <RefreshCw size={14} className="spin-icon" />
-                            ) : revealed ? (
-                              <EyeOff size={15} />
-                            ) : (
-                              <Eye size={15} />
-                            )}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="quiet-icon shrink-0"
+                              disabled={isDecryptingRow}
+                              onClick={() => toggleRowReveal(row)}
+                              title={revealed ? "Hide password" : "Show password"}
+                              aria-label={revealed ? "Hide password" : "Show password"}
+                            >
+                              {isDecryptingRow ? (
+                                <RefreshCw size={14} className="spin-icon" />
+                              ) : revealed ? (
+                                <EyeOff size={15} />
+                              ) : (
+                                <Eye size={15} />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="quiet-icon shrink-0"
+                              onClick={() => copyFieldValue("Password", "", passKey, row)}
+                              title="Copy password"
+                              aria-label="Copy password"
+                            >
+                              {copiedFieldKey === passKey ? <Check size={12} /> : <Copy size={12} />}
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -827,11 +914,8 @@ export default function AdminCredentialsView({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: "center", padding: "32px" }}>
-                    <span className="loading-inline">
-                      <span className="loading-spinner sm" aria-hidden="true" />
-                      Loading {targetRole} credentials…
-                    </span>
+                  <td colSpan={6} style={{ padding: "16px" }}>
+                    <LoadingSkeleton variant="table" label={`Loading ${targetRole} credentials…`} />
                   </td>
                 </tr>
               ) : filteredRows.length === 0 ? (
@@ -844,17 +928,44 @@ export default function AdminCredentialsView({
                 filteredRows.map((row) => {
                   const revealed = isRowRevealed(row.id);
                   const isDecryptingRow = revealingId === row.id;
+                  const codeKey = `${row.id}-code`;
+                  const emailKey = `${row.id}-email`;
+                  const passKey = `${row.id}-pass`;
                   return (
                     <tr key={row.id}>
                       <td>
-                        <span className="cred-id-pill" title={row.id}>
-                          {row.accountCode}
-                        </span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="cred-id-pill" title={row.id}>
+                            {row.accountCode}
+                          </span>
+                          <button
+                            type="button"
+                            className="quiet-icon"
+                            onClick={() => copyFieldValue(`${roleLabel} ID`, row.accountCode, codeKey)}
+                            title={`Copy ${roleLabel} ID`}
+                            aria-label={`Copy ${roleLabel} ID`}
+                          >
+                            {copiedFieldKey === codeKey ? <Check size={12} /> : <Copy size={12} />}
+                          </button>
+                        </div>
                       </td>
                       <td>
                         <div className="cred-student-cell">
                           <strong>{row.full_name || `Unnamed ${roleLabel}`}</strong>
-                          <small>{row.email || "—"}</small>
+                          <div className="inline-flex items-center gap-1">
+                            <small>{row.email || "—"}</small>
+                            {row.email && (
+                              <button
+                                type="button"
+                                className="quiet-icon"
+                                onClick={() => copyFieldValue("Email", row.email, emailKey)}
+                                title="Copy email"
+                                aria-label="Copy email"
+                              >
+                                {copiedFieldKey === emailKey ? <Check size={12} /> : <Copy size={12} />}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td>
@@ -880,6 +991,7 @@ export default function AdminCredentialsView({
                       </td>
                       <td>
                         <span className={`badge ${row.is_approved ? "green" : "amber"}`}>
+                          <i aria-hidden="true" />
                           {row.is_approved ? "Approved" : "Pending"}
                         </span>
                       </td>
@@ -893,22 +1005,33 @@ export default function AdminCredentialsView({
                               : "Not set"}
                           </code>
                           {row.hasPassword && (
-                            <button
-                              type="button"
-                              className="quiet-icon"
-                              disabled={isDecryptingRow}
-                              onClick={() => toggleRowReveal(row)}
-                              title={revealed ? "Hide password" : "Show password"}
-                              aria-label={revealed ? "Hide password" : "Show password"}
-                            >
-                              {isDecryptingRow ? (
-                                <RefreshCw size={14} className="spin-icon" />
-                              ) : revealed ? (
-                                <EyeOff size={15} />
-                              ) : (
-                                <Eye size={15} />
-                              )}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className="quiet-icon"
+                                disabled={isDecryptingRow}
+                                onClick={() => toggleRowReveal(row)}
+                                title={revealed ? "Hide password" : "Show password"}
+                                aria-label={revealed ? "Hide password" : "Show password"}
+                              >
+                                {isDecryptingRow ? (
+                                  <RefreshCw size={14} className="spin-icon" />
+                                ) : revealed ? (
+                                  <EyeOff size={15} />
+                                ) : (
+                                  <Eye size={15} />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                className="quiet-icon"
+                                onClick={() => copyFieldValue("Password", "", passKey, row)}
+                                title="Copy password"
+                                aria-label="Copy password"
+                              >
+                                {copiedFieldKey === passKey ? <Check size={12} /> : <Copy size={12} />}
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>

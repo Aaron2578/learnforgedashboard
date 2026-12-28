@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel } from "../lib/driveUtils.js";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function StudentAccessModal({
   student,
@@ -51,6 +52,11 @@ export default function StudentAccessModal({
   const [creatingCourse, setCreatingCourse] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
   const [notice, setNotice] = useState("");
+
+  useSavingOverlay(
+    savingNote || enrolling || creatingCourse || Boolean(togglingId),
+    savingNote ? "Saving note…" : creatingCourse ? "Creating course…" : "Saving student access…"
+  );
   const [showCredentialsBox, setShowCredentialsBox] = useState(false);
   const [inviteLink, setInviteLink] = useState("");
   const [loadingLink, setLoadingLink] = useState(false);

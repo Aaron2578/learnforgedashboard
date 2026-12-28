@@ -11,6 +11,9 @@ import EditStudentModal from "../components/EditStudentModal";
 import EditTrainerModal from "../components/EditTrainerModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import AttendanceCalendar from "../components/AttendanceCalendar";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import KpiTimestampFooter from "../components/KpiTimestampFooter";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import StudentAccessModal from "../components/StudentAccessModal";
 import ApproveStudentModal from "../components/ApproveStudentModal";
@@ -136,6 +139,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [editingReview, setEditingReview] = useState(null);
   const [reviewEditDraft, setReviewEditDraft] = useState(null);
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
+
+  useSavingOverlay(
+    busy || savingTrainerSession || savingReviewEdit,
+    savingTrainerSession ? "Saving trainer session…" : savingReviewEdit ? "Saving review…" : "Saving changes…"
+  );
   const [deletingReviewId, setDeletingReviewId] = useState("");
   const [reviewTrainerFilter, setReviewTrainerFilter] = useState("all");
   const [reviewStatusFilter, setReviewStatusFilter] = useState("all");
@@ -3682,7 +3690,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         </form>
       );
     })()}
-    {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Overview" ? <>
+    {loading ? <LoadingSkeleton variant={view === "Overview" ? "overview" : "cards"} label="Loading secure student records…" /> : view === "Overview" ? <>
       <FestivalBanner
         role="admin"
         showThemeControl={false}
@@ -3694,21 +3702,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           <div className="metric-top"><span>Total students</span><span className="metric-icon blue"><Users size={17} /></span></div>
           <div className="metric-value">{students.length}</div>
           <div className="metric-foot">Registered student accounts</div>
+          <KpiTimestampFooter />
         </article>
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => onNavigate("Trainers")}>
           <div className="metric-top"><span>Trainers &amp; Faculty</span><span className="metric-icon blue"><GraduationCap size={17} /></span></div>
           <div className="metric-value">{trainers.length}</div>
           <div className="metric-foot">{trainers.filter((t) => t.is_approved).length} active instructors</div>
+          <KpiTimestampFooter />
         </article>
         <article className="card metric-card">
           <div className="metric-top"><span>Active courses</span><span className="metric-icon amber"><BookOpen size={17} /></span></div>
           <div className="metric-value">{courses.length}</div>
           <div className="metric-foot">{enrollments.length} total enrollments</div>
+          <KpiTimestampFooter />
         </article>
         <article className="card metric-card">
           <div className="metric-top"><span>Available DB space</span><span className="metric-icon blue"><Database size={17} /></span></div>
           <div className="metric-value" style={{ color: "var(--green)" }}>{storageStats?.db_available_pretty || "488 MB"}</div>
           <div className="metric-foot">{storageStats ? `${storageStats.db_used_pretty} used of ${storageStats.db_quota_pretty}` : "12 MB used of 500 MB"}</div>
+          <KpiTimestampFooter />
         </article>
       </section>
       <section className="overview-grid">
@@ -5930,6 +5942,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         courses={courses}
         enrollments={enrollments}
         isAdmin={true}
+        onToast={onToast}
         onEditRecord={(record) => setEditingRecord(record)}
         onDeleteRecord={(record) => deleteRecord(record)}
         onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
@@ -5986,6 +5999,27 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           selectedCourseId={notesTasksCourseId}
           onSelectCourse={setNotesTasksCourseId}
           searchQuery={query}
+          onLinkUnlinkedToCourse={async (targetCourseId, unlinkedGroups) => {
+            const ids = Array.from(
+              new Set(
+                (unlinkedGroups || [])
+                  .flatMap((g) => (g.items?.length ? g.items.map((item) => item.id) : g.primary?.id ? [g.primary.id] : []))
+                  .filter(Boolean)
+              )
+            );
+            if (!ids.length) return;
+            const { error: linkErr } = await supabase
+              .from("student_notes")
+              .update({ course_id: targetCourseId })
+              .in("id", ids);
+            if (linkErr) {
+              setError?.(linkErr.message || "Could not link items to the selected course.");
+              return;
+            }
+            if (notesTasksCourseId === "__general__") setNotesTasksCourseId(null);
+            onToast?.(`Linked ${ids.length} ${isNotesView ? "note" : "task"} record${ids.length === 1 ? "" : "s"} to course.`);
+            await loadData();
+          }}
         >
         <div className="student-admin-toolbar" style={{ marginBottom: "16px", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
           {!isNotesView ? (

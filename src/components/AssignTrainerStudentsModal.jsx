@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { Check, CheckCircle2, GraduationCap, Search, Users, X } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function AssignTrainerStudentsModal({
   trainer,
@@ -12,6 +13,8 @@ export default function AssignTrainerStudentsModal({
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving assigned students…");
 
   const filteredStudents = useMemo(() => {
     const term = search.trim().toLowerCase();

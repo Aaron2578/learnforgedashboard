@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Clock3,
   CheckCircle2,
+  Download,
   XCircle,
   AlertCircle,
   Plus,
@@ -15,10 +16,12 @@ import {
   Filter,
   List,
   Lock,
+  Search,
   Sparkles,
 } from "lucide-react";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, computeCohortAttendanceRate, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay } from "../lib/attendanceUtils.js";
 import { isAttendanceLockedForStudent } from "../lib/courseUtils.js";
+import { downloadCsv, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 
 const DAYS_OF_WEEK = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = [
@@ -44,6 +47,7 @@ export default function AttendanceCalendar({
   onEditRecord,
   onDeleteRecord,
   onAddRecord,
+  onToast = null,
 }) {
   const today = useMemo(() => new Date(), []);
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
@@ -54,6 +58,8 @@ export default function AttendanceCalendar({
   const [viewMode, setViewMode] = useState("calendar"); // 'calendar' | 'list'
   const [selectedStudentFilter, setSelectedStudentFilter] = useState("all");
   const [selectedCourseFilter, setSelectedCourseFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusPillFilter, setStatusPillFilter] = useState("all"); // all | present | absent | pending | late | holiday
 
   const studentsById = useMemo(
     () => Object.fromEntries(students.map((s) => [s.id, s])),
@@ -109,8 +115,9 @@ export default function AttendanceCalendar({
     [activeStudents]
   );
 
-  // Filter records by student (excluding class-completed students for Admin Attendance tab) and course
-  const filteredRecords = useMemo(() => {
+  // Filter records by student (excluding class-completed students for Admin Attendance tab), course, search, and status pill
+  const baseScopedRecords = useMemo(() => {
+    const q = searchQuery.trim();
     return records.filter((r) => {
       if (isAdmin && !activeStudentIdsSet.has(r.student_id)) {
         return false;
@@ -121,9 +128,40 @@ export default function AttendanceCalendar({
       if (selectedCourseFilter !== "all" && r.course_id !== selectedCourseFilter) {
         return false;
       }
+      if (q) {
+        const student = studentsById[r.student_id];
+        const course = coursesById[r.course_id];
+        const extra = [course?.name || "", course?.code || "", r.attendance_date || "", cleanAttendanceNote(r.note) || ""];
+        const matched = student
+          ? matchesStudentQuery(student, q, "", extra)
+          : extra.join(" ").toLowerCase().includes(q.toLowerCase());
+        if (!matched) return false;
+      }
       return true;
     });
-  }, [records, isAdmin, activeStudentIdsSet, selectedStudentFilter, selectedCourseFilter]);
+  }, [records, isAdmin, activeStudentIdsSet, selectedStudentFilter, selectedCourseFilter, searchQuery, studentsById, coursesById]);
+
+  const filteredRecords = useMemo(() => {
+    if (statusPillFilter === "all" || statusPillFilter === "pending") return baseScopedRecords;
+    return baseScopedRecords.filter((r) => normalizeAttendanceStatus(r) === statusPillFilter);
+  }, [baseScopedRecords, statusPillFilter]);
+
+  const pendingStudentsForSelectedDate = useMemo(() => {
+    if (!isAdmin) return [];
+    const markedIdsOnDate = new Set(
+      records
+        .filter((r) => r.attendance_date === selectedDate && (selectedCourseFilter === "all" || r.course_id === selectedCourseFilter))
+        .map((r) => r.student_id)
+    );
+    const q = searchQuery.trim();
+    return activeStudents.filter((s) => {
+      if (selectedStudentFilter !== "all" && s.id !== selectedStudentFilter) return false;
+      if (!isScheduledAttendanceDay(s, selectedDate)) return false;
+      if (markedIdsOnDate.has(s.id)) return false;
+      if (q && !matchesStudentQuery(s, q)) return false;
+      return true;
+    });
+  }, [isAdmin, activeStudents, records, selectedDate, selectedCourseFilter, selectedStudentFilter, searchQuery]);
 
   // Map of records by 'YYYY-MM-DD'
   const recordsByDate = useMemo(() => {
@@ -329,6 +367,68 @@ export default function AttendanceCalendar({
             </div>
           )}
 
+          {/* Quick Search */}
+          <label className="search-box min-w-[200px] flex-1 lg:max-w-[260px]" style={{ margin: 0 }}>
+            <Search size={14} />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, ID, or course…"
+              aria-label="Search attendance by student name or ID"
+            />
+          </label>
+
+          {/* One-Click CSV Download */}
+          <button
+            type="button"
+            className="button compact"
+            onClick={() => {
+              if (statusPillFilter === "pending" && isAdmin) {
+                if (!pendingStudentsForSelectedDate.length) {
+                  onToast?.("No pending attendance rows to export.");
+                  return;
+                }
+                const header = ["Date", "Student ID", "Student Name", "Email", "Schedule", "Status"];
+                const rows = pendingStudentsForSelectedDate.map((s) => [
+                  selectedDate,
+                  formatStudentCode(s),
+                  s.full_name || "Student",
+                  s.email || "",
+                  getBatchScheduleLabel(s),
+                  "Pending",
+                ]);
+                downloadCsv(`learnforge-attendance-pending-${selectedDate}.csv`, [header, ...rows]);
+                onToast?.(`Exported ${rows.length} pending attendance row(s) to CSV.`);
+                return;
+              }
+              if (!filteredRecords.length) {
+                onToast?.("No matching attendance records to export.");
+                return;
+              }
+              const header = ["Date", "Student ID", "Student Name", "Email", "Course", "Status", "Note"];
+              const rows = filteredRecords.map((r) => {
+                const st = studentsById[r.student_id];
+                const course = coursesById[r.course_id];
+                return [
+                  r.attendance_date || "",
+                  formatStudentCode(st || { id: r.student_id }),
+                  st?.full_name || st?.email || "Student",
+                  st?.email || "",
+                  course ? `${course.code} · ${course.name}` : "Campus-wide",
+                  normalizeAttendanceStatus(r).toUpperCase(),
+                  cleanAttendanceNote(r.note) || "",
+                ];
+              });
+              downloadCsv(`learnforge-attendance-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows]);
+              onToast?.(`Exported ${rows.length} attendance record(s) to CSV.`);
+            }}
+            title="Download filtered attendance table as CSV"
+          >
+            <Download size={13} />
+            <span>Export CSV</span>
+          </button>
+
           {/* View Mode Toggle */}
           <div className="cal-view-toggle">
             <button
@@ -351,6 +451,38 @@ export default function AttendanceCalendar({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Clickable Status Filter Pills */}
+      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter attendance by status">
+        {[
+          { key: "all", label: "All", count: baseScopedRecords.length, dot: "bg-indigo-500" },
+          { key: "present", label: "Present", count: baseScopedRecords.filter((r) => normalizeAttendanceStatus(r) === "present").length, dot: "bg-emerald-500" },
+          { key: "absent", label: "Absent", count: baseScopedRecords.filter((r) => normalizeAttendanceStatus(r) === "absent").length, dot: "bg-rose-500" },
+          ...(isAdmin ? [{ key: "pending", label: `Pending (${selectedDate})`, count: pendingStudentsForSelectedDate.length, dot: "bg-amber-500" }] : []),
+          { key: "late", label: "Late", count: baseScopedRecords.filter((r) => normalizeAttendanceStatus(r) === "late").length, dot: "bg-amber-400" },
+          { key: "holiday", label: "Holiday", count: baseScopedRecords.filter((r) => normalizeAttendanceStatus(r) === "holiday").length, dot: "bg-purple-500" },
+        ].map((pill) => {
+          const active = statusPillFilter === pill.key;
+          return (
+            <button
+              key={pill.key}
+              type="button"
+              onClick={() => setStatusPillFilter(pill.key)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                active
+                  ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              }`}
+            >
+              <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : pill.dot}`} aria-hidden="true" />
+              <span>{pill.label}</span>
+              <span className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-bold ${active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
+                {pill.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Metrics Summary Strip */}
@@ -622,7 +754,53 @@ export default function AttendanceCalendar({
       ) : (
         /* Tabular List View */
         <div className="card cal-list-panel p-3.5 sm:p-4">
-          {filteredRecords.length > 0 ? (
+          {statusPillFilter === "pending" && isAdmin ? (
+            pendingStudentsForSelectedDate.length > 0 ? (
+              <div className="cal-inspector-list">
+                {pendingStudentsForSelectedDate.map((student) => (
+                  <div className="cal-inspector-row" key={student.id}>
+                    <div className="cal-list-date-chip">
+                      <CalendarIcon size={13} className="shrink-0" />
+                      <span>{selectedDate}</span>
+                    </div>
+                    <div className="inspector-student">
+                      <span className="student-avatar">
+                        {(student.full_name || student.email || "ST")
+                          .split(/\s+/)
+                          .slice(0, 2)
+                          .map((p) => p[0])
+                          .join("")
+                          .toUpperCase()}
+                      </span>
+                      <div className="inspector-student-copy">
+                        <strong>{student.full_name || student.email || "Student"}</strong>
+                        <small>{formatStudentCode(student)} · {student.email || ""}</small>
+                      </div>
+                    </div>
+                    <div className="inspector-status">
+                      <span className="badge amber"><i aria-hidden="true" /> Pending</span>
+                    </div>
+                    {onAddRecord && (
+                      <div className="inspector-actions">
+                        <button
+                          type="button"
+                          className="button compact primary"
+                          onClick={() => onAddRecord(selectedDate, "present", student.id, selectedCourseFilter !== "all" ? selectedCourseFilter : "")}
+                        >
+                          <Plus size={12} /> Mark
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="cal-empty-day" style={{ padding: "28px" }}>
+                <CheckCircle2 size={18} />
+                <span>All scheduled students have attendance marked for {selectedDate}.</span>
+              </div>
+            )
+          ) : filteredRecords.length > 0 ? (
             <div className="cal-inspector-list">
               {filteredRecords.map((record) => {
                 const student = studentsById[record.student_id];

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BookOpen, Check, Clock3, GraduationCap, MapPin, Plus, Trash2, Users, X } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function EditCourseModal({
   course,
@@ -26,6 +27,8 @@ export default function EditCourseModal({
   const [selectedStudentToEnroll, setSelectedStudentToEnroll] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving course…");
 
   const courseEnrollments = enrollments.filter((r) => r.course_id === course.id);
   const enrolledStudentIds = new Set(courseEnrollments.map((r) => r.student_id));

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Clock3, ExternalLink, FileText, GraduationCap, HardDrive, Link2, X } from "lucide-react";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote } from "../lib/attendanceUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function EditRecordModal({
   view, // "Attendance" | "Notes" | "Tasks"
@@ -31,6 +32,8 @@ export default function EditRecordModal({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, `Saving ${isAttendance ? "attendance" : itemLower}…`);
 
   async function handleSubmit(event) {
     event.preventDefault();

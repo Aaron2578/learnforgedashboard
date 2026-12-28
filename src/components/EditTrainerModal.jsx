@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GraduationCap, X, Clock3, Trash2 } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 const TIMING_PRESETS = [
   "Full Time (09:30 AM - 06:30 PM)",
@@ -14,6 +15,8 @@ export default function EditTrainerModal({ trainer, isOwnProfile = false, onClos
   const [isApproved, setIsApproved] = useState(trainer.is_approved !== false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving trainer details…");
 
   async function handleSubmit(event) {
     event.preventDefault();

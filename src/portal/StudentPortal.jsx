@@ -11,6 +11,9 @@ import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ScoreCardPreviewModal from "../components/ScoreCardPreviewModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import ToastPopup from "../components/ToastPopup.jsx";
+import LoadingSkeleton from "../components/LoadingSkeleton.jsx";
+import KpiTimestampFooter from "../components/KpiTimestampFooter.jsx";
+import BackToTopButton from "../components/BackToTopButton.jsx";
 import StudentActivityView from "../components/StudentActivityView.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import FestivalBanner from "../components/FestivalBanner.jsx";
@@ -23,6 +26,7 @@ import { getCourseLabRecommendations, isInternshipCourse, isItCourse, isLabEligi
 import { formatStudentCode } from "../lib/exportUtils.js";
 import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { getTrainerAvailabilitySummary, msUntilNextMidnight, toLocalDateIso } from "../lib/trainerSessionUtils.js";
@@ -333,6 +337,11 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [showStudentPasswordInput, setShowStudentPasswordInput] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState("");
+
+  useSavingOverlay(
+    busy || savingPassword,
+    savingPassword ? "Saving password…" : "Saving your update…"
+  );
   const { colorMode, setColorMode } = useColorMode();
   useFestivalTheme();
   const [copiedProfileKey, setCopiedProfileKey] = useState("");
@@ -3614,6 +3623,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
             <div className="metric-value">{attendanceRate}%</div>
             <div className="metric-foot">{presentCount} of {workingDays} working sessions</div>
+            <KpiTimestampFooter />
           </article>
           <article className="card metric-card">
             <div className="metric-top">
@@ -3622,6 +3632,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
             <div className="metric-value">{presentCount}</div>
             <div className="metric-foot">On-time check-ins</div>
+            <KpiTimestampFooter />
           </article>
           <article className="card metric-card">
             <div className="metric-top">
@@ -3630,6 +3641,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
             <div className="metric-value">{lateCount}</div>
             <div className="metric-foot">Late arrivals</div>
+            <KpiTimestampFooter />
           </article>
           <article className="card metric-card">
             <div className="metric-top">
@@ -3638,6 +3650,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
             <div className="metric-value">{absentCount}</div>
             <div className="metric-foot">Recorded absences</div>
+            <KpiTimestampFooter />
           </article>
           <article className="card metric-card">
             <div className="metric-top">
@@ -3646,6 +3659,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </div>
             <div className="metric-value">{holidayCount}</div>
             <div className="metric-foot">Campus &amp; official holidays</div>
+            <KpiTimestampFooter />
           </article>
           {classCompletionSummary.isAllCompleted || classCompletionSummary.completedCount > 0 ? (
             <article className="card metric-card student-att-completed-card">
@@ -3874,24 +3888,28 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           <div className="metric-top"><span>Assignments Due</span><span className="metric-icon blue"><BookOpen size={17} /></span></div>
           <div className="metric-value">{upcomingAssignments}</div>
           <div className="metric-foot">{submittedCount} completed tasks</div>
+          <KpiTimestampFooter />
         </article>
 
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Attendance")}>
           <div className="metric-top"><span>Attendance Rate</span><span className="metric-icon green"><Clock3 size={17} /></span></div>
           <div className="metric-value">{attendancePercentage}%</div>
           <div className="metric-foot">{presentCount} present · {holidayCount > 0 ? `${holidayCount} hol · ` : ""}{totalDays} recorded</div>
+          <KpiTimestampFooter />
         </article>
 
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Tests")}>
           <div className="metric-top"><span>Tests Completed</span><span className="metric-icon amber"><ClipboardList size={17} /></span></div>
           <div className="metric-value">{completedTests}</div>
           <div className="metric-foot">{recentAttempt ? `Latest: ${recentAttempt.score}/${recentAttempt.max_score} pts` : "Automatic evaluations"}</div>
+          <KpiTimestampFooter />
         </article>
 
         <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => navigate("Notes")}>
           <div className="metric-top"><span>Learning Notes</span><span className="metric-icon purple"><FileText size={17} /></span></div>
           <div className="metric-value">{studentOnlyNotes.length}</div>
           <div className="metric-foot">{studentOnlyTasks.length} tasks{pendingTasksCount > 0 ? ` (${pendingTasksCount} pending)` : ""}</div>
+          <KpiTimestampFooter />
         </article>
       </section>
       <section className="student-overview-grid grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
@@ -5488,7 +5506,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-        {loading ? <div className="card portal-loading">Loading coursework for {activeStudent?.full_name || "student"}…</div> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <LoadingSkeleton variant="overview" label={`Loading coursework for ${activeStudent?.full_name || "student"}…`} /> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<LoadingSkeleton variant="cards" label="Loading IT Code Lab…" />}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 
@@ -5678,6 +5696,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       </div>
     )}
     <ToastPopup message={notice} onDismiss={() => setNotice("")} />
+    {!isAdminPreview && <BackToTopButton />}
   </div>;
 }
 

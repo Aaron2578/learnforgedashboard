@@ -34,6 +34,7 @@ import AssignMaterialModal from "../components/AssignMaterialModal";
 import { deleteStorageAttachment, getDriveDocTypeLabel, getDriveDownloadExportUrl, getSubmissionFileName, resolveStorageSignedUrl, triggerDocumentDownload } from "../lib/driveUtils.js";
 import { matchesStudentQuery } from "../lib/exportUtils.js";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 const DOWNLOAD_REQUEST_RETENTION_DAYS = 30;
 const DOWNLOAD_REQUEST_RETENTION_MS = DOWNLOAD_REQUEST_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -64,6 +65,8 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(busy, "Saving drive files & settings…");
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState(null);
   const [assigningMaterial, setAssigningMaterial] = useState(null);
@@ -1128,10 +1131,10 @@ export default function AdminDriveView({ supabase, user, query = "", onToast = (
         <section className="admin-materials-section">
           {/* Workflow Callout Banner */}
           <div className="drive-callout-banner">
-            <ShieldCheck size={20} className="shrink-0" />
-            <div>
-              <strong>Organized by Subject Code:</strong> Upload each note once under its Subject Code, or review coursework files uploaded by students grouped directly under each subject.
-            </div>
+            <ShieldCheck size={14} className="shrink-0" />
+            <span>
+              <strong>Organized by Subject Code:</strong> Notes and student files grouped under each subject.
+            </span>
           </div>
 
           {/* Subject Code Filter Bar */}

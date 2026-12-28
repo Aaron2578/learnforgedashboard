@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, Eye, EyeOff, GraduationCap, KeyRound, RefreshCw, Sparkles, X } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 function generateStrongPassword() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
@@ -19,6 +20,8 @@ export default function CreateTrainerModal({ onClose, onCreated, supabase, onToa
   const [customTiming, setCustomTiming] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Creating trainer account…");
   const [createdInfo, setCreatedInfo] = useState(null);
   const [copied, setCopied] = useState(false);
 

@@ -63,6 +63,9 @@ import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup";
+import LoadingSkeleton from "../components/LoadingSkeleton.jsx";
+import KpiTimestampFooter from "../components/KpiTimestampFooter.jsx";
+import BackToTopButton from "../components/BackToTopButton.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import FestivalBanner from "../components/FestivalBanner.jsx";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
@@ -71,11 +74,12 @@ import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insert
 import { getCourseLabRecommendations, isInternshipCourse, isLabEligibleCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, partitionStudentsByCompletion } from "../lib/courseUtils.js";
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton.jsx";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
-import { formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
+import { downloadCsv, formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 import {
   TRAINER_LEAVE_TYPES,
   computeTrainerSessionSeconds,
@@ -331,6 +335,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   const [attendanceDate, setAttendanceDate] = useState(() => localDate());
   const [attendanceCourseId, setAttendanceCourseId] = useState("all");
   const [attendanceScopeFilter, setAttendanceScopeFilter] = useState("assigned"); // "assigned" | "all"
+  const [attendanceStatusFilter, setAttendanceStatusFilter] = useState("all"); // all | present | absent | pending | late
   const [attendanceState, setAttendanceState] = useState({}); // { [studentId]: { status: 'Present'|'Late'|'Absent', note: '' } }
   const [savingAttendance, setSavingAttendance] = useState(false);
 
@@ -526,6 +531,70 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       setLoading(false);
     }
   }, [supabase]);
+
+  const [linkingItemId, setLinkingItemId] = useState(null);
+
+  useSavingOverlay(
+    busy || savingAttendance || savingPassword || savingLeave || Boolean(savingGradeId) || Boolean(linkingItemId) || sendingMessage,
+    savingAttendance
+      ? "Saving attendance…"
+      : savingPassword
+      ? "Saving password…"
+      : savingGradeId
+      ? "Saving grade…"
+      : linkingItemId
+      ? "Linking to course…"
+      : sendingMessage
+      ? "Sending message…"
+      : "Saving changes…"
+  );
+
+  const handleLinkSingleItemCourse = useCallback(async (tableName, item, targetCourseId) => {
+    if (!item?.id) return;
+    const nextCourseId = targetCourseId || null;
+    setLinkingItemId(item.id);
+    setError("");
+    try {
+      const { error: linkErr } = await supabase
+        .from(tableName)
+        .update({ course_id: nextCourseId })
+        .eq("id", item.id);
+      if (linkErr) throw linkErr;
+      setToast(
+        nextCourseId
+          ? `Linked “${item.title || "Item"}” to course.`
+          : `Unlinked “${item.title || "Item"}” from course.`
+      );
+      await loadTrainerData(false);
+    } catch (err) {
+      setError(err?.message || "Could not update course link.");
+    } finally {
+      setLinkingItemId(null);
+    }
+  }, [supabase, loadTrainerData]);
+
+  const handleLinkUnlinkedToCourse = useCallback(async (tableName, targetCourseId, unlinkedItems, label = "item") => {
+    const ids = Array.from(
+      new Set(
+        (unlinkedItems || [])
+          .flatMap((item) => (item?.items?.length ? item.items.map((r) => r.id) : item?.primary?.id ? [item.primary.id] : [item?.id]))
+          .filter(Boolean)
+      )
+    );
+    if (!ids.length || !targetCourseId) return;
+    setError("");
+    const { error: linkErr } = await supabase
+      .from(tableName)
+      .update({ course_id: targetCourseId })
+      .in("id", ids);
+    if (linkErr) {
+      setError(linkErr.message || "Could not link items to the selected course.");
+      return;
+    }
+    if (courseDrilldownId === "__general__") setCourseDrilldownId(null);
+    setToast(`Linked ${ids.length} ${label}${ids.length === 1 ? "" : "s"} to course.`);
+    await loadTrainerData(false);
+  }, [supabase, courseDrilldownId, loadTrainerData]);
 
   useEffect(() => {
     loadTrainerData(true);
@@ -3116,6 +3185,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 ? `${todayAttendanceCount} check-in${todayAttendanceCount === 1 ? "" : "s"} today`
                 : `${attPresent} present · ${attWorkingDays} working logs`}
             </div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Assignments")}>
@@ -3125,6 +3195,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{activeAssignments.length}</div>
             <div className="metric-foot">{pendingGrading.length} pending review</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Tests")}>
@@ -3134,6 +3205,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myTrainerAssessments.length}</div>
             <div className="metric-foot">{myAttempts.length} completed attempts</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Students")}>
@@ -3143,6 +3215,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myAssignedStudents.length}</div>
             <div className="metric-foot">{myAssignedStudents.length === 1 ? "1 active mentee" : `${myAssignedStudents.length} active mentees`}</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("Notes")}>
@@ -3152,6 +3225,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myNotes.length}</div>
             <div className="metric-foot">{myTasks.length} tasks · {myNotes.filter((t) => t.drive_url).length} Drive links</div>
+            <KpiTimestampFooter />
           </article>
         </section>
 
@@ -3753,6 +3827,31 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     const absentCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "absent").length;
     const holidayCount = activeAttendanceStudents.filter((s) => (attendanceState[s.id]?.status || "").toLowerCase() === "holiday").length;
     const unmarkedCount = activeAttendanceStudents.length - (presentCount + lateCount + absentCount + holidayCount);
+    const visibleAttendanceStudents = activeAttendanceStudents.filter((s) => {
+      const st = (attendanceState[s.id]?.status || "").toLowerCase();
+      if (attendanceStatusFilter === "all") return true;
+      if (attendanceStatusFilter === "pending") return !st;
+      return st === attendanceStatusFilter;
+    });
+
+    function handleExportAttendanceCsv() {
+      if (!visibleAttendanceStudents.length) {
+        setToast("No students in this attendance view to export.");
+        return;
+      }
+      const header = ["Date", "Student ID", "Student Name", "Email", "Schedule", "Status", "Note"];
+      const rows = visibleAttendanceStudents.map((s) => [
+        attendanceDate,
+        formatStudentCode(s),
+        s.full_name || "Student",
+        s.email || "",
+        getBatchScheduleLabel(s),
+        attendanceState[s.id]?.status || "Pending",
+        attendanceState[s.id]?.note || "",
+      ]);
+      downloadCsv(`trainer-attendance-${attendanceDate}.csv`, [header, ...rows]);
+      setToast(`Exported ${rows.length} attendance row(s) to CSV.`);
+    }
 
     return (
       <div className="trainer-attendance-view">
@@ -3762,7 +3861,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <h1>Student Attendance</h1>
             <p>Mark daily attendance for active scheduled students (Weekday batch: Mon–Sat · Weekend batch: Sat &amp; Sun · completed students hidden).</p>
           </div>
-          <div className="heading-actions">
+          <div className="heading-actions flex flex-wrap gap-2">
+            <button
+              className="button"
+              type="button"
+              onClick={handleExportAttendanceCsv}
+              title="Export filtered attendance list as CSV"
+            >
+              <Download size={14} /> Export CSV
+            </button>
             <button
               className="button primary"
               type="button"
@@ -3864,15 +3971,33 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
           </div>
 
-          {/* Counts */}
-          <div className="trainer-att-counts">
-            <span className="badge green">Present: {presentCount}</span>
-            <span className="badge amber">Late: {lateCount}</span>
-            <span className="badge rose">Absent: {absentCount}</span>
-            <span className="badge purple trainer-att-holiday-badge">Holiday: {holidayCount}</span>
-            {unmarkedCount > 0 && (
-              <span className="badge blue">Unmarked: {unmarkedCount}</span>
-            )}
+          {/* Clickable Filter Pills & Live Counts */}
+          <div className="trainer-att-counts" role="group" aria-label="Filter students by attendance status">
+            {[
+              { key: "all", label: `All (${activeAttendanceStudents.length})`, dot: "bg-indigo-500" },
+              { key: "present", label: `Present (${presentCount})`, dot: "bg-emerald-500" },
+              { key: "absent", label: `Absent (${absentCount})`, dot: "bg-rose-500" },
+              { key: "pending", label: `Pending (${unmarkedCount})`, dot: "bg-amber-500" },
+              { key: "late", label: `Late (${lateCount})`, dot: "bg-amber-400" },
+            ].map((pill) => {
+              const active = attendanceStatusFilter === pill.key;
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setAttendanceStatusFilter(pill.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    active
+                      ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : pill.dot}`} aria-hidden="true" />
+                  <span>{pill.label}</span>
+                </button>
+              );
+            })}
+            <span className="badge purple trainer-att-holiday-badge"><i aria-hidden="true" />Holiday: {holidayCount}</span>
             {offDayBatchCount > 0 && (
               <span className="badge gray">
                 Off-Day Batch ({dayName || "Today"}): {offDayBatchCount}
@@ -3894,7 +4019,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </tr>
               </thead>
               <tbody>
-                {activeAttendanceStudents.map((student) => {
+                {visibleAttendanceStudents.map((student) => {
                   const status = attendanceState[student.id]?.status || null;
                   const note = attendanceState[student.id]?.note || "";
                   const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
@@ -4033,18 +4158,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 })}
               </tbody>
             </table>
-            {!activeAttendanceStudents.length && (
+            {!visibleAttendanceStudents.length && (
               <div className="card portal-empty">
                 <Users size={22} />
-                <strong>No active students in attendance</strong>
-                <span>All matching students are either unassigned or have already completed their classes.</span>
+                <strong>No active students match this filter</strong>
+                <span>Try switching the status pill above or clearing your search.</span>
               </div>
             )}
           </div>
 
           {/* Mobile Card Layout for Attendance Marking (<= 768px) */}
           <div className="trainer-mobile-list trainer-att-mobile-list">
-            {activeAttendanceStudents.map((student) => {
+            {visibleAttendanceStudents.map((student) => {
               const status = attendanceState[student.id]?.status || null;
               const note = attendanceState[student.id]?.note || "";
               const relevantEnrollments = getAttendanceEnrollmentsForStudent(student.id);
@@ -4166,7 +4291,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 </article>
               );
             })}
-            {!activeAttendanceStudents.length && (
+            {!visibleAttendanceStudents.length && (
               <div className="card portal-empty">
                 <Users size={22} />
                 <strong>No active students in attendance</strong>
@@ -4265,6 +4390,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           selectedCourseId={courseDrilldownId}
           onSelectCourse={setCourseDrilldownId}
           searchQuery={query}
+          onLinkUnlinkedToCourse={(targetCourseId, unlinkedGroups) =>
+            handleLinkUnlinkedToCourse("student_notes", targetCourseId, unlinkedGroups, isNotesMode ? "note" : "task")
+          }
         >
 
         {/* Toolbar & Student/Category Filters */}
@@ -4840,6 +4968,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           selectedCourseId={courseDrilldownId}
           onSelectCourse={setCourseDrilldownId}
           searchQuery={query}
+          onLinkUnlinkedToCourse={(targetCourseId, unlinkedItems) =>
+            handleLinkUnlinkedToCourse("assignments", targetCourseId, unlinkedItems, "assignment")
+          }
         >
 
         {/* Metric Summary */}
@@ -4851,6 +4982,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myTrainerAssignments.length}</div>
             <div className="metric-foot">Total coursework items</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card">
@@ -4919,14 +5051,34 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}
               >
                 <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", gap: "8px", flexWrap: "wrap" }}>
                     <span className="badge blue" style={{ fontSize: "11px", fontWeight: 700 }}>
-                      {course ? course.code : "General"}
+                      {course ? course.code : "Unlinked"}
                     </span>
                     <span className="badge green" style={{ fontSize: "11px", fontWeight: 600 }}>
                       {subs.length} of {targetCount} Submitted
                     </span>
                   </div>
+
+                  {myTrainerCourses.length > 0 && (
+                    <div className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 px-2 py-1.5 dark:border-slate-700/80 dark:bg-slate-800/50">
+                      <Link2 size={12} className="shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      <select
+                        aria-label={`Link ${assignment.title} to course`}
+                        value={assignment.course_id || ""}
+                        disabled={busy || linkingItemId === assignment.id}
+                        onChange={(e) => handleLinkSingleItemCourse("assignments", assignment, e.target.value)}
+                        className="min-w-0 flex-1 bg-transparent text-[11px] font-semibold text-slate-700 outline-none dark:text-slate-200"
+                      >
+                        <option value="">Unlinked (No Course)</option>
+                        {myTrainerCourses.map((c) => (
+                          <option key={c.id} value={c.id} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                            {c.code ? `${c.code} · ` : ""}{c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <h3 style={{ fontSize: "16px", margin: "0 0 6px", color: "var(--ink)", fontWeight: 700 }}>
                     {assignment.title}
@@ -5109,8 +5261,21 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           {!filterItemsByCourseSelection(filteredAssignments, courseDrilldownId).length && (
             <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
               <BookOpen size={26} />
-              <strong>No assignments in this course yet</strong>
-              <span>Click "Create Assignment" to post new coursework for your students.</span>
+              <strong>No assignments posted yet</strong>
+              <span>Click "Add First Assignment" to post coursework for this course.</span>
+              <button
+                type="button"
+                className="button primary compact"
+                style={{ marginTop: "8px" }}
+                onClick={() => {
+                  openCreateAssignmentModal(false);
+                  if (courseDrilldownId && courseDrilldownId !== "__general__" && courseDrilldownId !== "__all__") {
+                    setAssignmentCourseId(courseDrilldownId);
+                  }
+                }}
+              >
+                <Plus size={14} /> Add First Assignment
+              </button>
             </div>
           )}
         </div>
@@ -5186,6 +5351,38 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               Centralized performance dashboard for tracking student attendance rates, assignment completion &amp; grades, and test scores.
             </p>
           </div>
+          <div className="heading-actions">
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                if (!filteredStudents.length) {
+                  setToast("No student gradebook rows to export.");
+                  return;
+                }
+                const header = ["Student ID", "Student Name", "Email", "Attendance %", "Assignments Submitted", "Avg Assignment Grade", "Tests Taken", "Avg Test %"];
+                const rows = filteredStudents.map((st) => {
+                  const att = attendanceRecords.filter((r) => r.student_id === st.id);
+                  const pres = att.filter((r) => normalizeAttendanceStatus(r) === "present").length;
+                  const late = att.filter((r) => normalizeAttendanceStatus(r) === "late").length;
+                  const abs = att.filter((r) => normalizeAttendanceStatus(r) === "absent").length;
+                  const wd = pres + late + abs;
+                  const attRate = wd > 0 ? Math.round(((pres + late * 0.5) / wd) * 100) : 100;
+                  const subs = assignmentSubmissions.filter((sub) => sub.student_id === st.id && myTrainerAssignmentIds.has(sub.assignment_id));
+                  const gSubs = subs.filter((sub) => sub.grade !== null && sub.grade !== undefined);
+                  const avgG = gSubs.length > 0 ? Math.round(gSubs.reduce((a, c) => a + Number(c.grade), 0) / gSubs.length) : "N/A";
+                  const tAtts = assessmentAttempts.filter((a) => a.student_id === st.id && myTrainerAssessments.some((x) => x.id === a.assessment_id));
+                  const avgT = tAtts.length > 0 ? `${Math.round(tAtts.reduce((a, c) => a + (c.score / (c.max_score || 100)) * 100, 0) / tAtts.length)}%` : "N/A";
+                  return [formatStudentCode(st), st.full_name || "Student", st.email || "", `${attRate}%`, `${subs.length}/${myTrainerAssignments.length}`, avgG, `${tAtts.length}/${myTrainerAssessments.length}`, avgT];
+                });
+                downloadCsv(`learnforge-gradebook-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows]);
+                setToast(`Exported ${rows.length} gradebook row(s) to CSV.`);
+              }}
+              title="Download filtered gradebook as CSV"
+            >
+              <Download size={14} /> Export CSV
+            </button>
+          </div>
         </div>
 
         {/* Summary Metrics */}
@@ -5197,6 +5394,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myAssignedStudents.length}</div>
             <div className="metric-foot">Active in your cohorts</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card">
@@ -5206,6 +5404,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{classAvgAtt}%</div>
             <div className="metric-foot">Overall check-in rate</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card">
@@ -5215,6 +5414,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{countGrades > 0 ? `${classAvgGrade} pts` : "N/A"}</div>
             <div className="metric-foot">{classSubmissionRate}% submission rate</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card">
@@ -5224,6 +5424,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{countTestAttempts > 0 ? `${classAvgTest}%` : "N/A"}</div>
             <div className="metric-foot">{countTestAttempts} test evaluations</div>
+            <KpiTimestampFooter />
           </article>
         </section>
 
@@ -5297,7 +5498,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   const avgTestScore = attempts.length > 0 ? Math.round(attempts.reduce((acc, c) => acc + (c.score / (c.max_score || 100)) * 100, 0) / attempts.length) : null;
 
                   const standingScore = Math.round((attRate * 0.3) + ((avgGrade ?? 85) * 0.35) + ((avgTestScore ?? 85) * 0.35));
-                  const standingLabel = standingScore >= 85 ? "Excellent" : standingScore >= 70 ? "Good" : "Needs Attention";
+                  const standingLabel = standingScore >= 85 ? "Active · Excellent" : standingScore >= 70 ? "Active · Good" : "Below 70% · Flagged";
                   const standingBadgeClass = standingScore >= 85 ? "badge green" : standingScore >= 70 ? "badge blue" : "badge rose";
 
                   return (
@@ -5376,6 +5577,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
                       <td style={{ padding: "12px 14px", textAlign: "center" }}>
                         <span className={standingBadgeClass} style={{ fontWeight: 700, fontSize: "11.5px" }}>
+                          <i aria-hidden="true" />
                           {standingLabel} ({standingScore}%)
                         </span>
                       </td>
@@ -6640,6 +6842,9 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           selectedCourseId={courseDrilldownId}
           onSelectCourse={setCourseDrilldownId}
           searchQuery={query}
+          onLinkUnlinkedToCourse={(targetCourseId, unlinkedItems) =>
+            handleLinkUnlinkedToCourse("assessments", targetCourseId, unlinkedItems, "test")
+          }
         >
 
         {/* Metric Summary */}
@@ -6651,6 +6856,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myTrainerAssessments.length}</div>
             <div className="metric-foot">{myTrainerAssessments.length === 1 ? "1 active test in curriculum" : `${myTrainerAssessments.length} active tests in curriculum`}</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card">
@@ -6660,6 +6866,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myAssignedStudents.length}</div>
             <div className="metric-foot">Eligible for test targeting</div>
+            <KpiTimestampFooter />
           </article>
 
           <article className="card metric-card">
@@ -6669,6 +6876,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
             <div className="metric-value">{myAttempts.length}</div>
             <div className="metric-foot">Evaluations from your students</div>
+            <KpiTimestampFooter />
           </article>
         </section>
 
@@ -6698,14 +6906,34 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                 style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}
               >
                 <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", gap: "8px", flexWrap: "wrap" }}>
                     <span className="badge blue" style={{ fontSize: "11px", fontWeight: 700 }}>
-                      {course ? course.code : "General"}
+                      {course ? course.code : "Unlinked"}
                     </span>
                     <span className="badge green" style={{ fontSize: "11px", fontWeight: 600 }}>
                       {myAssignedCount} of {myAssignedStudents.length} Assigned
                     </span>
                   </div>
+
+                  {myTrainerCourses.length > 0 && (
+                    <div className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 px-2 py-1.5 dark:border-slate-700/80 dark:bg-slate-800/50">
+                      <Link2 size={12} className="shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      <select
+                        aria-label={`Link ${test.title} to course`}
+                        value={test.course_id || ""}
+                        disabled={busy || linkingItemId === test.id}
+                        onChange={(e) => handleLinkSingleItemCourse("assessments", test, e.target.value)}
+                        className="min-w-0 flex-1 bg-transparent text-[11px] font-semibold text-slate-700 outline-none dark:text-slate-200"
+                      >
+                        <option value="">Unlinked (No Course)</option>
+                        {myTrainerCourses.map((c) => (
+                          <option key={c.id} value={c.id} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                            {c.code ? `${c.code} · ` : ""}{c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <h3 style={{ fontSize: "16px", margin: "0 0 6px", color: "var(--ink)", fontWeight: 700 }}>
                     {test.title}
@@ -6858,8 +7086,21 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           {!filterItemsByCourseSelection(filteredTests, courseDrilldownId).length && (
             <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
               <ClipboardList size={26} />
-              <strong>No assessments in this course</strong>
-              <span>Tests created for this course will appear here for student targeting.</span>
+              <strong>No tests posted yet</strong>
+              <span>Create a test or quiz for students in this course.</span>
+              <button
+                type="button"
+                className="button primary compact"
+                style={{ marginTop: "8px" }}
+                onClick={() => {
+                  openCreateTestModal(false);
+                  if (courseDrilldownId && courseDrilldownId !== "__general__" && courseDrilldownId !== "__all__") {
+                    setTestCourseId(courseDrilldownId);
+                  }
+                }}
+              >
+                <Plus size={14} /> Create First Test
+              </button>
             </div>
           )}
         </div>
@@ -8863,7 +9104,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           )}
 
           {loading ? (
-            <div className="card portal-loading">Loading trainer dashboard records…</div>
+            <LoadingSkeleton variant="overview" label="Loading trainer dashboard records…" />
           ) : activeTab === "Attendance" ? (
             renderAttendance()
           ) : activeTab === "Notes" ? (
@@ -10301,6 +10542,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <EditTestModal
           test={editingTrainerTest}
           students={myAssignedStudents}
+          courses={myTrainerCourses}
           currentRecipients={assessmentRecipients
             .filter((r) => r.assessment_id === editingTrainerTest.id && myAssignedStudentIds.has(r.student_id))
             .map((r) => r.student_id)}
@@ -10578,6 +10820,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         </div>
       )}
       <ToastPopup message={toast} onDismiss={() => setToast("")} />
+      {!isAdminPreview && <BackToTopButton />}
     </div>
   );
 }

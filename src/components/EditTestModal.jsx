@@ -5,10 +5,12 @@ import {
   questionsToQuizJsonText,
   validateAndNormalizeQuizJson,
 } from "../lib/quizUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function EditTestModal({
   test,
   students,
+  courses = [],
   currentRecipients = [],
   supabase,
   onClose,
@@ -17,6 +19,7 @@ export default function EditTestModal({
 }) {
   const isExternalInitial = Boolean(test.external_url);
   const [title, setTitle] = useState(test.title || "");
+  const [courseId, setCourseId] = useState(test.course_id || "");
   const [description, setDescription] = useState(test.description || "");
   const [testType, setTestType] = useState(isExternalInitial ? "external" : "built_in");
   const [externalUrl, setExternalUrl] = useState(test.external_url || "");
@@ -44,6 +47,8 @@ export default function EditTestModal({
   const [saving, setSaving] = useState(false);
   const [loadingQuestions, setLoadingQuestions] = useState(!isExternalInitial);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving test changes…");
 
   useEffect(() => {
     if (!isExternalInitial && test.id && supabase) {
@@ -111,6 +116,7 @@ export default function EditTestModal({
     try {
       await onSave(test.id, {
         title: title.trim(),
+        courseId: courseId || null,
         description: description.trim(),
         testType,
         externalUrl: externalUrl.trim(),
@@ -173,6 +179,20 @@ export default function EditTestModal({
               placeholder="e.g. Biology Midterm Proctored Quiz"
             />
           </label>
+
+          {courses.length > 0 && (
+            <label className="form-field" style={{ marginTop: "12px" }}>
+              <span>Link to Course</span>
+              <select value={courseId} onChange={(e) => setCourseId(e.target.value)}>
+                <option value="">Unlinked / General (No Course)</option>
+                {courses.map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.code ? `${course.code} · ` : ""}{course.name || course.title || "Untitled Course"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <label className="form-field" style={{ marginTop: "12px" }}>
             <span>Instructions</span>

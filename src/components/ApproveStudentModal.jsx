@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
 import { getStudentBatchType } from "../lib/attendanceUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 const TIMING_PRESETS = [
   "Full Time (09:30 AM - 06:30 PM)",
@@ -57,6 +58,8 @@ export default function ApproveStudentModal({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving || creatingCourse, creatingCourse ? "Creating course…" : "Saving student approval…");
 
   // Credentials state (Step 2)
   const [approvedCourses, setApprovedCourses] = useState([]);

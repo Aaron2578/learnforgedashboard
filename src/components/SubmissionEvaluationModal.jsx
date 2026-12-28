@@ -18,6 +18,7 @@ import {
   resolveStorageSignedUrl,
   triggerDocumentDownload,
 } from "../lib/driveUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 function getFileExtension(text = "") {
   const clean = text.split(/[?#]/)[0].trim().toLowerCase();
@@ -79,6 +80,8 @@ export default function SubmissionEvaluationModal({
   const [feedback, setFeedback] = useState(submission?.feedback || "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving evaluation…");
   const [downloading, setDownloading] = useState(false);
 
   const [resolvedUrl, setResolvedUrl] = useState("");

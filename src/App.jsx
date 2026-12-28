@@ -44,6 +44,7 @@ import AdminReportsView from "./components/AdminReportsView.jsx";
 import AdminStorageView from "./components/AdminStorageView.jsx";
 import ActivityQuizManager from "./components/ActivityQuizManager.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
+import BackToTopButton from "./components/BackToTopButton.jsx";
 import ColorModeToggle from "./components/ColorModeToggle.jsx";
 import FestivalBanner from "./components/FestivalBanner.jsx";
 import { useFestivalTheme } from "./lib/festivalTheme.js";
@@ -969,6 +970,7 @@ function App({ user, profile, supabase, onSignOut }) {
       {modalOpen && <AddModal type={addType} onTypeChange={setAddType} onClose={() => setModalOpen(false)} onCreate={addRecord} />}
       {editingEvent && <EditEventModal event={editingEvent} onClose={() => setEditingEvent(null)} onSave={updateEvent} onDelete={removeEvent} />}
       <ToastPopup message={toast} onDismiss={() => setToast("")} />
+      <BackToTopButton />
     </div>
   );
 }

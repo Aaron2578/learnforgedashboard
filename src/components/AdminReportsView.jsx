@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { cleanAttendanceNote, normalizeAttendanceStatus } from "../lib/attendanceUtils.js";
+import KpiTimestampFooter from "./KpiTimestampFooter.jsx";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 import { fetchCourseEnrollmentsSafe, fetchStudentProfilesSafe } from "../lib/courseUtils.js";
 import { downloadCsv, downloadExcel, formatDurationSeconds, formatStudentCode, getStudentSearchText } from "../lib/exportUtils.js";
 import {
@@ -107,6 +109,8 @@ export default function AdminReportsView({ supabase, query = "", onToast = noop 
   const [sessionFormNote, setSessionFormNote] = useState("");
   const [savingSessionEntry, setSavingSessionEntry] = useState(false);
   const [deletingSessionId, setDeletingSessionId] = useState("");
+
+  useSavingOverlay(savingSessionEntry, "Saving trainer session…");
 
   // (b) Student Attendance filters
   const [attSearch, setAttSearch] = useState("");
@@ -713,18 +717,22 @@ export default function AdminReportsView({ supabase, query = "", onToast = noop 
         <div className="card admin-mini-stat storage-kpi-card">
           <span>Logged Trainer Sessions</span>
           <strong>{sessions.length}</strong>
+          <KpiTimestampFooter />
         </div>
         <div className="card admin-mini-stat storage-kpi-card">
           <span>Currently Active Trainers</span>
           <strong>{activeTrainerSessionsCount}</strong>
+          <KpiTimestampFooter />
         </div>
         <div className="card admin-mini-stat storage-kpi-card">
           <span>Attendance Log Entries</span>
           <strong>{attendanceRecords.length}</strong>
+          <KpiTimestampFooter />
         </div>
         <div className="card admin-mini-stat storage-kpi-card">
           <span>Campus Avg Attendance</span>
           <strong>{overallAvgAttendance}%</strong>
+          <KpiTimestampFooter />
         </div>
       </div>
 
@@ -1060,18 +1068,32 @@ export default function AdminReportsView({ supabase, query = "", onToast = noop 
                 </option>
               ))}
             </select>
-            <select
-              className="admin-filter-select"
-              value={attStatusFilter}
-              onChange={(e) => setAttStatusFilter(e.target.value)}
-              aria-label="Filter attendance by status"
-            >
-              <option value="all">All Statuses</option>
-              <option value="present">Present</option>
-              <option value="late">Late</option>
-              <option value="absent">Absent</option>
-              <option value="holiday">Holiday</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter attendance by status">
+              {[
+                { key: "all", label: "All", dot: "bg-indigo-500" },
+                { key: "present", label: "Present", dot: "bg-emerald-500" },
+                { key: "absent", label: "Absent", dot: "bg-rose-500" },
+                { key: "late", label: "Late", dot: "bg-amber-400" },
+                { key: "holiday", label: "Holiday", dot: "bg-purple-500" },
+              ].map((pill) => {
+                const active = attStatusFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setAttStatusFilter(pill.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                      active
+                        ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : pill.dot}`} aria-hidden="true" />
+                    <span>{pill.label}</span>
+                  </button>
+                );
+              })}
+            </div>
             <input
               type="date"
               className="admin-filter-date"

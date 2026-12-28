@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle, ArrowRight, Award, BookOpen, CalendarClock, Camera, CheckCircle2, ClipboardList, Lock,
-  Clock, Clock3, Download, ExternalLink, Eye, EyeOff, FileText, HardDrive, Mail, MapPin, MessageSquare,
+  Clock, Clock3, Download, ExternalLink, Eye, EyeOff, FileText, HardDrive, Link2, Mail, MapPin, MessageSquare,
   Monitor, Paperclip, Pencil, Play, Plus, Send, ShieldCheck, Trash2, Users, X,
 } from "lucide-react";
 import { getFunctionErrorMessage } from "../lib/functionErrors.js";
-import { matchesStudentQuery } from "../lib/exportUtils.js";
+import { downloadCsv, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 import { uploadDocumentAttachment, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, deleteStorageAttachment, downloadStorageBlob } from "../lib/driveUtils.js";
 import { formatSeconds, syncAssessmentQuestions, updateAssessmentRecord, validateAndNormalizeQuizJson } from "../lib/quizUtils.js";
 import SecureDocumentViewer from "../components/SecureDocumentViewer";
@@ -15,7 +15,9 @@ import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup.jsx";
+import LoadingSkeleton from "../components/LoadingSkeleton.jsx";
 import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell.jsx";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 function prettyDate(value, fallback = "No deadline") {
   if (!value) return fallback;
@@ -55,8 +57,9 @@ function StudentRecipients({ students, selected, onChange }) {
   </fieldset>;
 }
 
-function AdminAssignmentForm({ onCancel, onCreate, busy, students }) {
+function AdminAssignmentForm({ onCancel, onCreate, busy, students, courses = [], defaultCourseId = "" }) {
   const [title, setTitle] = useState("");
+  const [courseId, setCourseId] = useState(defaultCourseId || "");
   const [description, setDescription] = useState("");
   const [due, setDue] = useState("");
   const [questionFile, setQuestionFile] = useState(null);
@@ -80,6 +83,7 @@ function AdminAssignmentForm({ onCancel, onCreate, busy, students }) {
           event.preventDefault();
           onCreate({
             title: title.trim(),
+            courseId: courseId || null,
             description: description.trim(),
             due,
             recipientIds,
@@ -109,6 +113,20 @@ function AdminAssignmentForm({ onCancel, onCreate, busy, students }) {
           <span>Assignment Title *</span>
           <input required maxLength={150} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Lab report: cell structure" />
         </label>
+
+        {courses.length > 0 && (
+          <label className="form-field" style={{ marginTop: "12px" }}>
+            <span>Link to Course</span>
+            <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+              <option value="">Unlinked / General (No Course)</option>
+              {courses.map((course) => (
+                <option key={course.id} value={course.id}>
+                  {course.code ? `${course.code} · ` : ""}{course.name || "Untitled Course"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <label className="form-field" style={{ marginTop: "12px" }}>
           <span>Instructions</span>
@@ -201,8 +219,9 @@ function AdminAssignmentForm({ onCancel, onCreate, busy, students }) {
   );
 }
 
-function AdminTestForm({ onCancel, onCreate, busy, students }) {
+function AdminTestForm({ onCancel, onCreate, busy, students, courses = [], defaultCourseId = "" }) {
   const [title, setTitle] = useState("");
+  const [courseId, setCourseId] = useState(defaultCourseId || "");
   const [description, setDescription] = useState("");
   const [testType, setTestType] = useState("built_in");
   const [externalUrl, setExternalUrl] = useState("");
@@ -236,6 +255,7 @@ function AdminTestForm({ onCancel, onCreate, busy, students }) {
 
     onCreate({
       title: title.trim(),
+      courseId: courseId || null,
       description: description.trim(),
       testType,
       externalUrl: externalUrl.trim(),
@@ -250,6 +270,19 @@ function AdminTestForm({ onCancel, onCreate, busy, students }) {
     <div className="panel-heading"><div><h2>Create a test</h2><p>Configure a proctored JSON quiz with webcam/tab rules, or attach an external test link.</p></div></div>
     {localError && <div className="portal-alert error" style={{ marginBottom: "12px" }}>{localError}<button type="button" onClick={() => setLocalError("")}>Dismiss</button></div>}
     <label className="form-field"><span>Test title</span><input required maxLength={150} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Biology chapter 1 proctored quiz" /></label>
+    {courses.length > 0 && (
+      <label className="form-field">
+        <span>Link to Course</span>
+        <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+          <option value="">Unlinked / General (No Course)</option>
+          {courses.map((course) => (
+            <option key={course.id} value={course.id}>
+              {course.code ? `${course.code} · ` : ""}{course.name || "Untitled Course"}
+            </option>
+          ))}
+        </select>
+      </label>
+    )}
     <label className="form-field"><span>Instructions</span><textarea rows="2" maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Optional instructions for students" /></label>
     <label className="form-field"><span>Test delivery method</span><select value={testType} onChange={(event) => setTestType(event.target.value)}><option value="built_in">Proctored Built-in Quiz (JSON Question Bank)</option><option value="external">External test link (Google Forms / LMS)</option></select></label>
     {testType === "external" ? <label className="form-field"><span>External test URL</span><input type="url" required pattern="https://.*" value={externalUrl} onChange={(event) => setExternalUrl(event.target.value)} placeholder="https://…" /></label> : (
@@ -275,6 +308,12 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const [tests, setTests] = useState([]);
   const [courses, setCourses] = useState([]);
   const [selectedCourseId, setSelectedCourseId] = useState(null);
+  const [linkingItemId, setLinkingItemId] = useState(null);
+
+  const coursesById = useMemo(
+    () => Object.fromEntries((courses || []).map((c) => [c.id, c])),
+    [courses]
+  );
 
   useEffect(() => {
     setSelectedCourseId(null);
@@ -304,6 +343,11 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  useSavingOverlay(
+    busy || gradingSubmitting || Boolean(linkingItemId),
+    gradingSubmitting ? "Saving evaluation…" : linkingItemId ? "Linking to course…" : "Saving changes…"
+  );
 
   const loadAdminData = useCallback(async (forceLoading = false) => {
     if (forceLoading) setLoading(true);
@@ -548,6 +592,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     }
     const insertPayload = {
       title: form.title,
+      course_id: form.courseId || null,
       description: form.description,
       due_at: form.due ? new Date(form.due).toISOString() : null,
       created_by: user.id,
@@ -639,6 +684,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     setError("");
     const { data: createdTest, error: insertError } = await supabase.from("assessments").insert({
       title: form.title,
+      course_id: form.courseId || null,
       description: form.description,
       due_at: form.due ? new Date(form.due).toISOString() : null,
       external_url: form.testType === "external" ? form.externalUrl : null,
@@ -903,6 +949,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       }
       const updatePayload = {
         title: form.title.trim(),
+        ...(form.courseId !== undefined ? { course_id: form.courseId || null } : {}),
         description: form.description.trim(),
         due_at: form.due ? new Date(form.due).toISOString() : null,
         question_file_path: questionAttachment?.filePath || null,
@@ -1032,18 +1079,158 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     Messages: ["Campus community", "Student messages", "Respond to private messages from your students."],
   };
   const [eyebrow, title, description] = titles[view] ?? titles.Assignments;
+  async function handleLinkSingleItemCourse(tableName, item, targetCourseId) {
+    if (!item?.id) return;
+    const nextCourseId = targetCourseId || null;
+    setLinkingItemId(item.id);
+    setError("");
+    try {
+      const { error: linkError } = await supabase
+        .from(tableName)
+        .update({ course_id: nextCourseId })
+        .eq("id", item.id);
+      if (linkError) throw linkError;
+      const targetCourse = nextCourseId ? coursesById[nextCourseId] : null;
+      onToast(
+        nextCourseId && targetCourse
+          ? `Linked “${item.title}” to ${targetCourse.code ? `${targetCourse.code} · ` : ""}${targetCourse.name}.`
+          : `Unlinked “${item.title}” from course.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setError(err?.message || "Could not update course link.");
+    } finally {
+      setLinkingItemId(null);
+    }
+  }
+
+  async function handleLinkUnlinkedToCourse(tableName, targetCourseId, unlinkedItems) {
+    const ids = Array.from(new Set((unlinkedItems || []).map((item) => item?.id).filter(Boolean)));
+    if (!ids.length || !targetCourseId) return;
+    setError("");
+    const { error: linkError } = await supabase
+      .from(tableName)
+      .update({ course_id: targetCourseId })
+      .in("id", ids);
+    if (linkError) {
+      setError(linkError.message || "Could not link items to the selected course.");
+      return;
+    }
+    if (selectedCourseId === "__general__") setSelectedCourseId(null);
+    onToast(`Linked ${ids.length} ${tableName === "assessments" ? "test" : "assignment"}${ids.length === 1 ? "" : "s"} to course.`);
+    await loadAdminData();
+  }
+
+  function handleExportCsv() {
+    if (view === "Assignments") {
+      const visibleAssignments = filterItemsByCourseSelection(filteredAssignments, selectedCourseId);
+      if (!visibleAssignments.length) {
+        onToast("No assignments to export.");
+        return;
+      }
+      const header = ["Assignment", "Course", "Due Date", "Student ID", "Student Name", "Email", "Status", "Grade", "Max Marks", "Feedback"];
+      const rows = [];
+      for (const assignment of visibleAssignments) {
+        const course = assignment.course_id ? coursesById[assignment.course_id] : null;
+        const courseLabel = course ? `${course.code ? `${course.code} · ` : ""}${course.name}` : "Unlinked";
+        const subs = submissions.filter((s) => s.assignment_id === assignment.id);
+        const recipIds = assignmentRecipients[assignment.id] ?? [];
+        const assigned = recipIds.length > 0 ? students.filter((s) => recipIds.includes(s.id)) : students;
+        if (!assigned.length) {
+          rows.push([assignment.title, courseLabel, prettyDate(assignment.due_at), "—", "No students assigned", "", "Unassigned", "", assignment.total_marks || 100, ""]);
+          continue;
+        }
+        for (const st of assigned) {
+          const sub = subs.find((s) => s.student_id === st.id);
+          rows.push([
+            assignment.title,
+            courseLabel,
+            prettyDate(assignment.due_at),
+            formatStudentCode(st),
+            st.full_name || "Student",
+            st.email || "",
+            sub ? (sub.graded_at ? "Graded" : "Submitted") : "Pending",
+            sub?.grade ?? "",
+            assignment.total_marks || 100,
+            sub?.feedback || "",
+          ]);
+        }
+      }
+      downloadCsv(`learnforge-assignments-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows]);
+      onToast(`Exported ${rows.length} assignment row(s) to CSV.`);
+    } else if (view === "Tests") {
+      const visibleTests = filterItemsByCourseSelection(filteredTests, selectedCourseId);
+      if (!visibleTests.length) {
+        onToast("No tests to export.");
+        return;
+      }
+      const header = ["Test", "Course", "Due Date", "Student ID", "Student Name", "Email", "Status", "Score", "Max Score", "Percentage", "Tab Switches"];
+      const rows = [];
+      for (const test of visibleTests) {
+        const course = test.course_id ? coursesById[test.course_id] : null;
+        const courseLabel = course ? `${course.code ? `${course.code} · ` : ""}${course.name}` : "Unlinked";
+        const testAttempts = attempts.filter((a) => a.assessment_id === test.id);
+        const attemptMap = new Map(testAttempts.map((a) => [a.student_id, a]));
+        const recipIds = assessmentRecipients[test.id] ?? [];
+        const eligible = recipIds.length > 0 ? students.filter((s) => recipIds.includes(s.id)) : students;
+        for (const st of eligible) {
+          const att = attemptMap.get(st.id);
+          const pct = att ? Math.round((att.score / (att.max_score || 100)) * 100) : "";
+          rows.push([
+            test.title,
+            courseLabel,
+            prettyDate(test.due_at),
+            formatStudentCode(st),
+            st.full_name || "Student",
+            st.email || "",
+            att ? "Completed" : "Pending",
+            att?.score ?? "",
+            att?.max_score ?? (test.total_marks || 100),
+            pct === "" ? "" : `${pct}%`,
+            att?.tab_switch_count ?? 0,
+          ]);
+        }
+      }
+      downloadCsv(`learnforge-tests-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows]);
+      onToast(`Exported ${rows.length} test row(s) to CSV.`);
+    }
+  }
+
   const unreadCount = messages.filter((message) => message.sender_id !== user.id && !message.read_at).length;
 
   return <div className="admin-workspace">
     <div className="page-heading flex flex-col md:flex-row md:items-end md:justify-between gap-4"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="heading-actions flex flex-wrap gap-2 w-full md:w-auto">
+      {(view === "Assignments" || view === "Tests") && (
+        <button className="button" type="button" onClick={handleExportCsv} title="Export filtered records to CSV">
+          <Download size={15} />Export CSV
+        </button>
+      )}
       {view === "Assignments" && <button className="button primary" onClick={() => setShowForm((current) => !current)}><Plus size={15} />Add assignment</button>}
       {view === "Tests" && <button className="button primary" onClick={() => setShowForm((current) => !current)}><Plus size={15} />Create test</button>}
       {view === "Messages" && <button className="button" onClick={loadAdminData}><Mail size={15} />{unreadCount} unread</button>}
     </div></div>
     {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-    {showForm && view === "Assignments" && <AdminAssignmentForm busy={busy} students={students} onCancel={() => setShowForm(false)} onCreate={createAssignment} />}
-    {showForm && view === "Tests" && <AdminTestForm busy={busy} students={students} onCancel={() => setShowForm(false)} onCreate={createTest} />}
-    {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Assignments" ? <CourseDrilldownShell moduleKey="assignments" courses={courses} items={filteredAssignments} selectedCourseId={selectedCourseId} onSelectCourse={setSelectedCourseId} searchQuery={query}><section className="admin-work-list">
+    {showForm && view === "Assignments" && (
+      <AdminAssignmentForm
+        busy={busy}
+        students={students}
+        courses={courses}
+        defaultCourseId={selectedCourseId && selectedCourseId !== "__general__" && selectedCourseId !== "__all__" ? selectedCourseId : ""}
+        onCancel={() => setShowForm(false)}
+        onCreate={createAssignment}
+      />
+    )}
+    {showForm && view === "Tests" && (
+      <AdminTestForm
+        busy={busy}
+        students={students}
+        courses={courses}
+        defaultCourseId={selectedCourseId && selectedCourseId !== "__general__" && selectedCourseId !== "__all__" ? selectedCourseId : ""}
+        onCancel={() => setShowForm(false)}
+        onCreate={createTest}
+      />
+    )}
+    {loading ? <LoadingSkeleton variant="cards" label="Loading secure student records…" /> : view === "Assignments" ? <CourseDrilldownShell moduleKey="assignments" courses={courses} items={filteredAssignments} selectedCourseId={selectedCourseId} onSelectCourse={setSelectedCourseId} searchQuery={query} onLinkUnlinkedToCourse={(targetCourseId, unlinkedItems) => handleLinkUnlinkedToCourse("assignments", targetCourseId, unlinkedItems)}><section className="admin-work-list">
       {filterItemsByCourseSelection(filteredAssignments, selectedCourseId).map((assignment) => {
         const rows = submissions.filter((submission) => submission.assignment_id === assignment.id);
         const recipientIds = assignmentRecipients[assignment.id] ?? [];
@@ -1102,6 +1289,38 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
               </button>
             </div>
           </div>
+          {courses.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 dark:border-slate-700/80 dark:bg-slate-800/60">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <Link2 size={14} className="shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <span>Link to Course:</span>
+                {assignment.course_id && coursesById[assignment.course_id] ? (
+                  <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-600/20 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-500/30">
+                    {coursesById[assignment.course_id].code ? `${coursesById[assignment.course_id].code} · ` : ""}
+                    {coursesById[assignment.course_id].name}
+                  </span>
+                ) : (
+                  <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 ring-1 ring-amber-600/20 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-500/30">
+                    Unlinked
+                  </span>
+                )}
+              </div>
+              <select
+                aria-label={`Link ${assignment.title} to course`}
+                value={assignment.course_id || ""}
+                disabled={busy || linkingItemId === assignment.id}
+                onChange={(e) => handleLinkSingleItemCourse("assignments", assignment, e.target.value)}
+                className="min-w-[190px] max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              >
+                <option value="">Unlinked (No Course)</option>
+                {courses.map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.code ? `${course.code} · ` : ""}{course.name || "Untitled Course"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {(assignment.question_file_path || assignment.question_url) && (
             <div className="student-download-access">
               <details>
@@ -1301,7 +1520,21 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
           })}</div> : <div className="admin-no-submissions"><Users size={15} />No students assigned to this coursework.</div>}
         </article>;
       })}
-      {!filterItemsByCourseSelection(filteredAssignments, selectedCourseId).length && <div className="card portal-empty"><BookOpen size={22} /><strong>No assignments in this course</strong><span>Publish an assignment for your students to get started.</span></div>}
+      {!filterItemsByCourseSelection(filteredAssignments, selectedCourseId).length && (
+        <div className="card portal-empty">
+          <BookOpen size={24} />
+          <strong>No assignments posted yet</strong>
+          <span>Publish an assignment for your students to get started.</span>
+          <button
+            type="button"
+            className="button primary compact"
+            style={{ marginTop: "8px" }}
+            onClick={() => setShowForm(true)}
+          >
+            <Plus size={14} /> Add First Assignment
+          </button>
+        </div>
+      )}
     </section></CourseDrilldownShell> : view === "Tests" && previewQuiz ? (
       <ProctoredExamRunner
         assessment={previewQuiz.test}
@@ -1317,7 +1550,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         onClose={() => setPreviewQuiz(null)}
         onToast={onToast}
       />
-    ) : view === "Tests" ? <CourseDrilldownShell moduleKey="tests" courses={courses} items={filteredTests} selectedCourseId={selectedCourseId} onSelectCourse={setSelectedCourseId} searchQuery={query}><section className="admin-work-list">
+    ) : view === "Tests" ? <CourseDrilldownShell moduleKey="tests" courses={courses} items={filteredTests} selectedCourseId={selectedCourseId} onSelectCourse={setSelectedCourseId} searchQuery={query} onLinkUnlinkedToCourse={(targetCourseId, unlinkedItems) => handleLinkUnlinkedToCourse("assessments", targetCourseId, unlinkedItems)}><section className="admin-work-list">
       {filterItemsByCourseSelection(filteredTests, selectedCourseId).map((test) => {
         const recipientIds = assessmentRecipients[test.id] ?? [];
         const eligible = recipientIds.length > 0
@@ -1457,6 +1690,39 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
               </div>
             </div>
 
+            {courses.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 dark:border-slate-700/80 dark:bg-slate-800/60">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <Link2 size={14} className="shrink-0 text-indigo-600 dark:text-indigo-400" />
+                  <span>Link to Course:</span>
+                  {test.course_id && coursesById[test.course_id] ? (
+                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-600/20 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-500/30">
+                      {coursesById[test.course_id].code ? `${coursesById[test.course_id].code} · ` : ""}
+                      {coursesById[test.course_id].name}
+                    </span>
+                  ) : (
+                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 ring-1 ring-amber-600/20 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-500/30">
+                      Unlinked
+                    </span>
+                  )}
+                </div>
+                <select
+                  aria-label={`Link ${test.title} to course`}
+                  value={test.course_id || ""}
+                  disabled={busy || linkingItemId === test.id}
+                  onChange={(e) => handleLinkSingleItemCourse("assessments", test, e.target.value)}
+                  className="min-w-[190px] max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  <option value="">Unlinked (No Course)</option>
+                  {courses.map((course) => (
+                    <option key={course.id} value={course.id}>
+                      {course.code ? `${course.code} · ` : ""}{course.name || "Untitled Course"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* Attendance & Completion Cohort Metrics Summary */}
             <div className="exam-cohort-summary">
               <div className="cohort-stat-chip">
@@ -1546,23 +1812,31 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
                       </div>
 
                       <div className="cohort-student-score">
-                        {isCompleted ? (
-                          <div>
-                            <div className="test-score">
-                              <CheckCircle2 size={14} />
-                              <strong>{attempt.score} / {attempt.max_score}</strong>
-                              <small>({Math.round((attempt.score / (attempt.max_score || 100)) * 100)}%)</small>
-                            </div>
-                            {!test.external_url && (
-                              <div className="proctor-attempt-meta">
-                                <span><Clock size={11} /> {formatSeconds(attempt.time_taken_seconds)}</span>
-                                <span><Monitor size={11} /> Switches: {attempt.tab_switch_count ?? 0}</span>
-                                <span><Camera size={11} /> {attempt.camera_status || "Off"}</span>
+                        {isCompleted ? (() => {
+                          const pct = Math.round((attempt.score / (attempt.max_score || 100)) * 100);
+                          const isFlagged = (attempt.tab_switch_count ?? 0) > 0;
+                          const isLow = pct < 70;
+                          return (
+                            <div>
+                              <div className="test-score" style={{ flexWrap: "wrap", gap: "6px" }}>
+                                <CheckCircle2 size={14} />
+                                <strong>{attempt.score} / {attempt.max_score}</strong>
+                                <span className={`badge ${isFlagged || isLow ? "rose" : "green"}`} style={{ fontSize: "10.5px", padding: "2px 8px" }}>
+                                  <i aria-hidden="true" />
+                                  {isFlagged ? `Flagged · ${pct}%` : isLow ? `Below 70% (${pct}%)` : `${pct}%`}
+                                </span>
                               </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="no-score-label">—</span>
+                              {!test.external_url && (
+                                <div className="proctor-attempt-meta">
+                                  <span><Clock size={11} /> {formatSeconds(attempt.time_taken_seconds)}</span>
+                                  <span><Monitor size={11} /> Switches: {attempt.tab_switch_count ?? 0}</span>
+                                  <span><Camera size={11} /> {attempt.camera_status || "Off"}</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })() : (
+                          <span className="badge amber" style={{ fontSize: "11px" }}><i aria-hidden="true" /> Pending</span>
                         )}
                       </div>
 
@@ -1658,7 +1932,21 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
           </article>
         );
       })}
-      {!filterItemsByCourseSelection(filteredTests, selectedCourseId).length && <div className="card portal-empty"><ClipboardList size={22} /><strong>No tests in this course</strong><span>Create a test to check student learning.</span></div>}
+      {!filterItemsByCourseSelection(filteredTests, selectedCourseId).length && (
+        <div className="card portal-empty">
+          <ClipboardList size={24} />
+          <strong>No tests posted yet</strong>
+          <span>Create a test to check student learning in this course.</span>
+          <button
+            type="button"
+            className="button primary compact"
+            style={{ marginTop: "8px" }}
+            onClick={() => setShowForm(true)}
+          >
+            <Plus size={14} /> Create First Test
+          </button>
+        </div>
+      )}
     </section></CourseDrilldownShell> : <div className="card admin-inbox grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="thread-list"><div className="thread-list-heading"><strong>Student conversations</strong><span className="day-label">{unreadCount} unread</span></div>
         {filteredConversations.map((thread) => {
@@ -1723,6 +2011,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       <EditAssignmentModal
         assignment={editingAssignment}
         students={students}
+        courses={courses}
         currentRecipients={assignmentRecipients[editingAssignment.id] ?? []}
         onClose={() => setEditingAssignment(null)}
         onSave={updateAssignment}
@@ -1734,6 +2023,7 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
       <EditTestModal
         test={editingTest}
         students={students}
+        courses={courses}
         currentRecipients={assessmentRecipients[editingTest.id] ?? []}
         supabase={supabase}
         onClose={() => setEditingTest(null)}

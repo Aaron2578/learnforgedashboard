@@ -18,6 +18,7 @@ import {
   normalizeActivitySettings,
 } from "../lib/activityQuizUtils.js";
 import { formatActivityQuizError } from "../lib/activityQuizService.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 import "./StudentActivity.css";
 
 const SETTINGS_TABLE = "campus_theme_settings";
@@ -44,6 +45,8 @@ export default function StudentActivitySettings({ supabase, onToast }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving activity settings…");
   const [schemaNotice, setSchemaNotice] = useState("");
 
   useEffect(() => {

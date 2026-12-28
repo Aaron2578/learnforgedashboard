@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { getDriveDocTypeLabel } from "../lib/driveUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function CreateNoteModal({
   isOpen,
@@ -36,6 +37,8 @@ export default function CreateNoteModal({
   const [filterMode, setFilterMode] = useState("all"); // 'all' | 'enrolled' | 'selected'
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving note…");
 
   // Only approved students can receive notes
   const approvedStudents = useMemo(() => {

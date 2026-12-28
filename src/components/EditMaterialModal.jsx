@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { HardDrive, Link2, Upload, X } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function EditMaterialModal({
   material,
@@ -16,6 +17,8 @@ export default function EditMaterialModal({
   const [replacementFile, setReplacementFile] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving material…");
 
   async function handleSubmit(event) {
     event.preventDefault();

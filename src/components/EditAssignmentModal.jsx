@@ -1,15 +1,18 @@
 import { useState } from "react";
 import { BookOpen, HardDrive, Paperclip, Trash2, X } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function EditAssignmentModal({
   assignment,
   students,
+  courses = [],
   currentRecipients = [],
   onClose,
   onSave,
   onDelete,
 }) {
   const [title, setTitle] = useState(assignment.title || "");
+  const [courseId, setCourseId] = useState(assignment.course_id || "");
   const [description, setDescription] = useState(assignment.description || "");
   const [due, setDue] = useState(() => {
     if (!assignment.due_at) return "";
@@ -45,6 +48,8 @@ export default function EditAssignmentModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  useSavingOverlay(saving, "Saving assignment…");
+
   function toggleRecipient(id) {
     setRecipientIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -77,6 +82,7 @@ export default function EditAssignmentModal({
     try {
       await onSave(assignment.id, {
         title: title.trim(),
+        courseId: courseId || null,
         description: description.trim(),
         due,
         recipientIds,
@@ -134,6 +140,20 @@ export default function EditAssignmentModal({
               placeholder="e.g. Lab report: cell structure"
             />
           </label>
+
+          {courses.length > 0 && (
+            <label className="form-field" style={{ marginTop: "12px" }}>
+              <span>Link to Course</span>
+              <select value={courseId} onChange={(e) => setCourseId(e.target.value)}>
+                <option value="">Unlinked / General (No Course)</option>
+                {courses.map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.code ? `${course.code} · ` : ""}{course.name || course.title || "Untitled Course"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <label className="form-field" style={{ marginTop: "12px" }}>
             <span>Instructions / Task Details</span>

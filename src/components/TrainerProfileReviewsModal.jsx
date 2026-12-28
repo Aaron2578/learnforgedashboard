@@ -23,6 +23,7 @@ import {
   reviewMatchesTrainer,
   sortReviewsNewestFirst,
 } from "../lib/reviewUtils";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 function StarRow({ rating = 0, size = 15, interactive = false, hoverRating = 0, onHover, onSelect }) {
   const display = hoverRating || rating;
@@ -118,6 +119,8 @@ export default function TrainerProfileReviewsModal({
   const [editDraft, setEditDraft] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving || savingEdit, "Saving review…");
 
   useEffect(() => {
     setStudentName(myExistingReview?.student_name || currentStudentName || "");

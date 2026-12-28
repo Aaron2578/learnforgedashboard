@@ -17,6 +17,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export const CALENDAR_CATEGORIES = [
   { id: "Class Session", label: "Class Session", color: "#4f46e5", bg: "#eef2ff", border: "#c7d2fe", darkColor: "#a5b4fc", darkBg: "rgba(99, 102, 241, 0.2)", darkBorder: "rgba(129, 140, 248, 0.38)" },
@@ -163,6 +164,8 @@ export default function AdminCalendarView({
   // Modal state for creating/editing an event
   const [editingEvent, setEditingEvent] = useState(null);
   const [saving, setSaving] = useState(false);
+
+  useSavingOverlay(saving, "Saving calendar schedule…");
 
   const loadCalendarData = useCallback(async () => {
     setLoading(true);

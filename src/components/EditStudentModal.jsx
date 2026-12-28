@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Users, X, Clock3, CalendarCheck } from "lucide-react";
 import { getStudentBatchType } from "../lib/attendanceUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 const STUDENT_TIMING_PRESETS = [
   "Full Time (09:30 AM - 06:30 PM)",
@@ -18,6 +19,8 @@ export default function EditStudentModal({ student, trainers = [], onClose, onSa
   const [isApproved, setIsApproved] = useState(Boolean(student.is_approved));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useSavingOverlay(saving, "Saving student details…");
 
   async function handleSubmit(event) {
     event.preventDefault();

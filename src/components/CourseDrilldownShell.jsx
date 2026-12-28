@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,9 +8,11 @@ import {
   FileText,
   FolderOpen,
   Layers,
+  Link2,
   Sparkles,
   UserCheck,
 } from "lucide-react";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 const MODULE_THEMES = {
   notes: {
@@ -85,10 +87,28 @@ export default function CourseDrilldownShell({
   generalSubtitle = "Shared items not tied to a single course",
   emptyCoursesTitle = "No courses available",
   emptyCoursesDescription = "Items will appear grouped by course once courses are added.",
+  onLinkUnlinkedToCourse = null,
   children,
 }) {
+  const [linkCourseId, setLinkCourseId] = useState("");
+  const [linkingCourse, setLinkingCourse] = useState(false);
+
+  useSavingOverlay(linkingCourse, "Linking to course…");
+
   const theme = MODULE_THEMES[moduleKey] || MODULE_THEMES.notes;
   const ModuleIcon = theme.icon;
+  const canLinkGeneral = typeof onLinkUnlinkedToCourse === "function" && courses.length > 0;
+
+  async function handleLinkGeneralItems(itemsToLink) {
+    if (!linkCourseId || !itemsToLink?.length || !onLinkUnlinkedToCourse || linkingCourse) return;
+    setLinkingCourse(true);
+    try {
+      await onLinkUnlinkedToCourse(linkCourseId, itemsToLink);
+      setLinkCourseId("");
+    } finally {
+      setLinkingCourse(false);
+    }
+  }
 
   // Group items by course_id (plus optional General bucket for items without a course_id)
   const itemsByCourse = new Map();
@@ -143,12 +163,20 @@ export default function CourseDrilldownShell({
 
   if (generalItems.length > 0) {
     const doneCount = getItemDone ? generalItems.filter(getItemDone).length : null;
+    const displayGeneralTitle =
+      canLinkGeneral && generalTitle === "General / Campus-wide"
+        ? "Unlinked Items (No Course)"
+        : generalTitle;
+    const displayGeneralSubtitle =
+      canLinkGeneral && generalSubtitle === "Shared items not tied to a single course"
+        ? "Not linked to a course yet — assign below"
+        : generalSubtitle;
     courseEntries.push({
       id: GENERAL_COURSE_BUCKET_ID,
-      title: generalTitle,
-      code: "CAMPUS",
-      batch: generalSubtitle,
-      instructor: "All Faculty",
+      title: displayGeneralTitle,
+      code: canLinkGeneral ? "UNLINKED" : "CAMPUS",
+      batch: displayGeneralSubtitle,
+      instructor: canLinkGeneral ? "Unassigned" : "All Faculty",
       accent: theme.accentBar,
       items: generalItems,
       doneCount,
@@ -227,7 +255,34 @@ export default function CourseDrilldownShell({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {selectedEntry.id === GENERAL_COURSE_BUCKET_ID && canLinkGeneral && selectedEntry.items.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 dark:border-amber-500/30 dark:bg-amber-950/30">
+                  <select
+                    aria-label="Select course to link all unlinked items"
+                    value={linkCourseId}
+                    onChange={(e) => setLinkCourseId(e.target.value)}
+                    disabled={linkingCourse}
+                    className="max-w-[200px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">Select course to link…</option>
+                    {courses.map((course) => (
+                      <option key={course.id} value={course.id}>
+                        {course.code ? `${course.code} · ` : ""}{course.name || course.title || "Untitled Course"}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!linkCourseId || linkingCourse}
+                    onClick={() => handleLinkGeneralItems(selectedEntry.items)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Link2 size={12} />
+                    {linkingCourse ? "Linking…" : "Link All"}
+                  </button>
+                </div>
+              )}
               <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${theme.pillBg}`}>
                 <ModuleIcon size={13} />
                 {selectedEntry.items.length} {selectedEntry.items.length === 1 ? theme.singular : theme.label}
@@ -329,7 +384,46 @@ export default function CourseDrilldownShell({
                     </p>
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    {card.id === GENERAL_COURSE_BUCKET_ID && canLinkGeneral && count > 0 && (
+                      <div
+                        className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-2.5 dark:border-amber-500/30 dark:bg-amber-950/30"
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                          <Link2 size={12} />
+                          <span>Link to a course</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            aria-label={`Select course for ${card.title}`}
+                            value={linkCourseId}
+                            onChange={(e) => setLinkCourseId(e.target.value)}
+                            disabled={linkingCourse}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          >
+                            <option value="">Choose course…</option>
+                            {courses.map((course) => (
+                              <option key={course.id} value={course.id}>
+                                {course.code ? `${course.code} · ` : ""}{course.name || course.title || "Untitled Course"}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!linkCourseId || linkingCourse}
+                            onClick={() => handleLinkGeneralItems(card.items)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Link2 size={12} />
+                            {linkingCourse ? "Linking…" : "Link"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {card.progress !== null && (
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px] font-semibold">

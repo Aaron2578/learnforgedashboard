@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import AuthGate from "./portal/AuthGate.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
+import GlobalSavingOverlay from "./components/SavingOverlay.jsx";
 import "./tailwind.css";
 
 function RequiredFieldPopup() {
@@ -38,6 +39,7 @@ createRoot(document.getElementById("root")).render(
       <>
         <AuthGate />
         <RequiredFieldPopup />
+        <GlobalSavingOverlay />
       </>
     </ErrorBoundary>
   </StrictMode>,
