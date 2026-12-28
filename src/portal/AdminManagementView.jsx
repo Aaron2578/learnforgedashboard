@@ -20,7 +20,7 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton";
 import FestivalBanner from "../components/FestivalBanner";
 import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell";
-import { cleanAllFileStorage } from "../lib/storageCleanup.js";
+import { cleanStudentUploadedFiles, previewStudentUploadedFiles } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
 import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummary, fetchStudentProfilesSafe, fetchCourseEnrollmentsSafe, updateEnrollmentClassCompletion, isAttendanceLockedForStudent, partitionStudentsByCompletion } from "../lib/courseUtils.js";
@@ -199,6 +199,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [editingSyllabus, setEditingSyllabus] = useState(null);
   const [syllabusCourseFilter, setSyllabusCourseFilter] = useState("all");
   const [syllabusSearch, setSyllabusSearch] = useState("");
+  const [deletePreviewOpen, setDeletePreviewOpen] = useState(false);
+  const [deletePreviewLoading, setDeletePreviewLoading] = useState(false);
+  const [deletePreviewData, setDeletePreviewData] = useState(null);
+  const [deleteSelectedKeys, setDeleteSelectedKeys] = useState(() => new Set());
+  const [deletePreviewError, setDeletePreviewError] = useState("");
 
   useEffect(() => {
     if (notePrefillStudentId) {
@@ -2079,23 +2084,38 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   }
 
   async function handleCleanFileStorage() {
-    if (!window.confirm("Are you sure you want to clear and purge all attached files from database storage? This will delete stored files from cloud storage and reset attached file paths to 0 bytes.")) {
-      return;
-    }
-    setBusy(true);
-    setError("");
+    setDeletePreviewOpen(true);
+    setDeletePreviewLoading(true);
+    setDeletePreviewError("");
+    setDeletePreviewData(null);
+    setDeleteSelectedKeys(new Set());
     try {
-      await cleanAllFileStorage(supabase);
-      setStorageStats((prev) => ({
-        ...(prev || {}),
-        file_used_bytes: 0,
-        file_used_pretty: "0 bytes",
-        attached_files_count: 0,
-      }));
-      onToast("Database file storage cleaned successfully! File attached storage is now 0 bytes.");
+      const preview = await previewStudentUploadedFiles(supabase);
+      setDeletePreviewData(preview);
+      setDeleteSelectedKeys(new Set((preview.files || []).map((f) => f.key)));
+    } catch (err) {
+      setDeletePreviewError(err?.message || "Failed to scan cloud storage files.");
+    } finally {
+      setDeletePreviewLoading(false);
+    }
+  }
+
+  async function handleConfirmDeleteStudentUploads() {
+    const selectedArr = Array.from(deleteSelectedKeys);
+    if (!selectedArr.length) return;
+    setBusy(true);
+    setDeletePreviewError("");
+    try {
+      const res = await cleanStudentUploadedFiles(supabase, { keys: selectedArr });
+      setDeletePreviewOpen(false);
+      setDeletePreviewData(null);
+      setDeleteSelectedKeys(new Set());
+      onToast(
+        `Freed ${res.freedPretty} in cloud storage: deleted ${res.removedFilesCount} student file(s) and cleared ${res.clearedSubmissionsCount} submission attachment(s).`
+      );
       await loadData(true);
     } catch (err) {
-      setError("Failed to clean file storage: " + err.message);
+      setDeletePreviewError(err?.message || "Failed to delete selected cloud files.");
     } finally {
       setBusy(false);
     }
@@ -3881,9 +3901,9 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               style={{ background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" }}
               onClick={handleCleanFileStorage}
               disabled={busy}
-              title="Purge all attached files and clean database storage"
+              title="Delete all student uploaded files from cloud storage to free space (keeps course materials)"
             >
-              <Trash2 size={13} /> Clear DB File Storage
+              <Trash2 size={13} /> Clear Student Uploads
             </button>
           </div>
         </div>
@@ -7045,6 +7065,173 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               </button>
             </div>
           </form>
+        </div>
+      </div>
+    )}
+
+    {deletePreviewOpen && (
+      <div
+        className="modal-backdrop"
+        style={{ zIndex: 80 }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cloud-delete-preview-title"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy) setDeletePreviewOpen(false);
+        }}
+      >
+        <div
+          className="modal bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-2xl rounded-2xl"
+          style={{ maxWidth: "700px", width: "95%" }}
+        >
+          <div className="modal-heading pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <span
+                className="portal-item-icon shrink-0"
+                style={{ width: "40px", height: "40px", background: "#fee2e2", color: "#dc2626", borderRadius: "10px" }}
+              >
+                <Trash2 size={18} />
+              </span>
+              <div>
+                <h2 id="cloud-delete-preview-title">Preview Cloud Files Before Deleting</h2>
+                <p>Review the exact student-uploaded files that will be removed from Supabase Cloud Storage.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="quiet-icon"
+              onClick={() => !busy && setDeletePreviewOpen(false)}
+              aria-label="Close preview modal"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {deletePreviewError && (
+            <div className="portal-alert error" role="alert" style={{ marginBottom: "12px" }}>
+              {deletePreviewError}
+            </div>
+          )}
+
+          {deletePreviewLoading ? (
+            <div className="portal-loading" style={{ padding: "32px 16px" }}>
+              Scanning cloud buckets and student submissions…
+            </div>
+          ) : !deletePreviewData || deletePreviewData.files.length === 0 ? (
+            <div className="portal-empty compact rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40" style={{ padding: "32px 16px" }}>
+              <CheckCircle2 size={26} style={{ color: "var(--green)" }} />
+              <strong>Cloud student uploads are already clean</strong>
+              <span>No student-uploaded files were found in cloud storage.</span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {/* Summary Badges */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="badge rose">
+                    {deleteSelectedKeys.size} of {deletePreviewData.totalFilesCount} file(s) selected
+                  </span>
+                  <span className="badge blue">
+                    Cloud Size: {deletePreviewData.totalPretty}
+                  </span>
+                  <span className="badge green">
+                    Course Materials &amp; Grades Kept
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={() => {
+                    if (deleteSelectedKeys.size === deletePreviewData.files.length) {
+                      setDeleteSelectedKeys(new Set());
+                    } else {
+                      setDeleteSelectedKeys(new Set(deletePreviewData.files.map((f) => f.key)));
+                    }
+                  }}
+                >
+                  {deleteSelectedKeys.size === deletePreviewData.files.length ? "Unselect All" : "Select All"}
+                </button>
+              </div>
+
+              {/* Scrollable File Preview List */}
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-700/80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/60">
+                {deletePreviewData.files.map((item) => {
+                  const checked = deleteSelectedKeys.has(item.key);
+                  const studentNames = (item.studentIds || [])
+                    .map((sid) => studentsById[sid]?.full_name || studentsById[sid]?.email)
+                    .filter(Boolean);
+                  return (
+                    <label
+                      key={item.key}
+                      className={`flex items-start gap-3 px-4 py-3 text-xs cursor-pointer transition ${
+                        checked
+                          ? "bg-rose-50/50 dark:bg-rose-950/20 hover:bg-rose-50 dark:hover:bg-rose-950/35"
+                          : "hover:bg-slate-50 dark:hover:bg-slate-800/50 opacity-75"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setDeleteSelectedKeys((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.key)) next.delete(item.key);
+                            else next.add(item.key);
+                            return next;
+                          });
+                        }}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-rose-600"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-slate-900 dark:text-slate-100 break-all">
+                            {item.fileName}
+                          </span>
+                          <span className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                            {item.sizePretty}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 break-all font-mono">
+                          {item.bucket}/{item.path}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="inline-flex items-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/60 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">
+                            {studentNames.length > 0
+                              ? `Student: ${studentNames.join(", ")}`
+                              : "Orphaned cloud file (no linked submission)"}
+                          </span>
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="form-actions pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              className="button"
+              onClick={() => setDeletePreviewOpen(false)}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            {deletePreviewData && deletePreviewData.files.length > 0 && (
+              <button
+                type="button"
+                className="button danger"
+                disabled={busy || deleteSelectedKeys.size === 0}
+                onClick={handleConfirmDeleteStudentUploads}
+              >
+                <Trash2 size={14} />
+                {busy
+                  ? "Deleting from Cloud…"
+                  : `Delete ${deleteSelectedKeys.size} File(s) from Cloud`}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     )}

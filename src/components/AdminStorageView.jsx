@@ -1937,11 +1937,23 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
       {confirmModal && (
         <div
           className="modal-backdrop"
+          style={{ zIndex: 80 }}
           onClick={(e) => {
             if (e.target === e.currentTarget && !busyDeleting) setConfirmModal(null);
           }}
         >
-          <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: "460px" }}>
+          <div
+            className="modal bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-2xl rounded-2xl"
+            role="dialog"
+            aria-modal="true"
+            style={{
+              maxWidth:
+                confirmModal.mode === "clear_student_uploads" || confirmModal.mode === "files"
+                  ? "620px"
+                  : "480px",
+              width: "95%",
+            }}
+          >
             <div className="modal-heading">
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <span
@@ -1975,6 +1987,35 @@ export default function AdminStorageView({ supabase, query = "", onToast = () =>
                 <X size={18} />
               </button>
             </div>
+
+            {(confirmModal.mode === "clear_student_uploads" || confirmModal.mode === "files") &&
+              Array.isArray(confirmModal.items) &&
+              confirmModal.items.length > 0 && (
+                <div className="my-3 max-h-64 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-700/80 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 text-xs">
+                  {confirmModal.items.map((item, idx) => (
+                    <div key={item.key || item.id || idx} className="px-3.5 py-2.5 flex items-start justify-between gap-2.5">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-slate-900 dark:text-slate-100 break-all">
+                          {item.name || item.title || item.path || "File"}
+                        </div>
+                        {item.bucket && item.path && (
+                          <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
+                            {item.bucket}/{item.path}
+                          </div>
+                        )}
+                        {item.studentName && (
+                          <div className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                            Student: {item.studentName}
+                          </div>
+                        )}
+                      </div>
+                      <span className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                        {item.sizePretty || "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
             <div className="form-actions">
               <button type="button" className="button" onClick={() => setConfirmModal(null)} disabled={busyDeleting}>
