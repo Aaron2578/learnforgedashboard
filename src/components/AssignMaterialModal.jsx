@@ -5,6 +5,7 @@ import {
   Unlock, Users, X
 } from "lucide-react";
 import { getDriveDocTypeLabel } from "../lib/driveUtils.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 export default function AssignMaterialModal({
   material,
@@ -21,6 +22,8 @@ export default function AssignMaterialModal({
   const [search, setSearch] = useState("");
   const [togglingStudentId, setTogglingStudentId] = useState(null);
   const [notice, setNotice] = useState("");
+
+  useSavingOverlay(Boolean(togglingStudentId), "Updating material access…");
 
   const course = useMemo(() => {
     return courses.find((c) => c.id === material.course_id);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell, CalendarClock, Gift, Sparkles, X } from "lucide-react";
 import { FESTIVAL_ORDER, FESTIVAL_THEMES, useFestivalTheme } from "../lib/festivalTheme.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 
 function FestivalThemeSelect({ override, onChange, compact = false }) {
   return (
@@ -41,6 +42,9 @@ export default function FestivalBanner({
     restoreBanner,
   } = useFestivalTheme();
   const [themeSaveError, setThemeSaveError] = useState("");
+  const [savingTheme, setSavingTheme] = useState(false);
+
+  useSavingOverlay(savingTheme, "Saving festival theme…");
 
   useEffect(() => {
     setThemeSaveError("");
@@ -48,10 +52,13 @@ export default function FestivalBanner({
 
   const saveTheme = async (value) => {
     setThemeSaveError("");
+    setSavingTheme(true);
     try {
       await setFestivalOverride(value);
     } catch (error) {
       setThemeSaveError(error.message || "Could not save the shared festival theme.");
+    } finally {
+      setSavingTheme(false);
     }
   };
   const handleThemeChange = (event) => {

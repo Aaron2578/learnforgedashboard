@@ -28633,18 +28633,40 @@ html[data-theme="dark"] .app-shell .task-completed-card {
 }
 
 .saving-overlay-backdrop {
-  background: rgba(15, 23, 42, 0.38);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  animation: savingOverlayFade 160ms ease-out forwards;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: savingOverlayFade 90ms ease-out forwards;
 }
 
 html[data-theme="dark"] .saving-overlay-backdrop {
-  background: rgba(2, 6, 23, 0.62);
+  background: rgba(2, 6, 23, 0.68);
 }
 
 .saving-overlay-card {
-  animation: savingCardPop 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  border-radius: 16px;
+  padding: 24px 26px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.28);
+  animation: savingCardPop 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+html[data-theme="dark"] .saving-overlay-card {
+  background: rgba(15, 23, 42, 0.96);
+  border-color: rgba(51, 65, 85, 0.85);
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.55);
 }
 
 .saving-ring-outer {

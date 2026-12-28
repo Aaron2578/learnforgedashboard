@@ -33,6 +33,7 @@ import {
   validateActivityQuizJson,
 } from "../lib/activityQuizUtils.js";
 import { useActivityQuizManagement } from "../lib/activityQuizService.js";
+import { useSavingOverlay } from "../lib/savingOverlay.js";
 import "./StudentActivity.css";
 
 function formatShortDate(value) {
@@ -70,6 +71,8 @@ export default function ActivityQuizManager({
     deleteQuiz,
     fetchAttempts,
   } = useActivityQuizManagement({ supabase, user });
+
+  useSavingOverlay(saving, "Saving quiz & activity settings…");
 
   // Unified sub-tab ("quizzes" | "settings") when combined into a single Admin tab
   const [activeSubTab, setActiveSubTab] = useState(
