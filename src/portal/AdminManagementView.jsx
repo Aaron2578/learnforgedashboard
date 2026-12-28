@@ -20,7 +20,6 @@ import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfil
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton";
 import FestivalBanner from "../components/FestivalBanner";
 import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell";
-import AttendanceChartsPanel from "../components/AttendanceChartsPanel";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
@@ -5905,30 +5904,23 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     })() : view === "Syllabus" ? (
       renderSyllabusView()
     ) : view === "Attendance" ? (
-      <div className="space-y-5">
-        <AttendanceChartsPanel
-          records={records}
-          students={students}
-          courses={courses}
-        />
-        <AttendanceCalendar
-          records={records}
-          students={students}
-          courses={courses}
-          enrollments={enrollments}
-          isAdmin={true}
-          onEditRecord={(record) => setEditingRecord(record)}
-          onDeleteRecord={(record) => deleteRecord(record)}
-          onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
-            setAttendancePrefillDate(selectedDate);
-            setAttendanceFormDate(selectedDate || new Date().toISOString().slice(0, 10));
-            setAttendancePrefillStatus(defaultStatus);
-            setAttendanceFormStudentId(defaultStatus === "holiday" ? "ALL" : (prefillStudent || ""));
-            setAttendanceFormCourseId(prefillCourse || "");
-            setShowForm(true);
-          }}
-        />
-      </div>
+      <AttendanceCalendar
+        records={records}
+        students={students}
+        courses={courses}
+        enrollments={enrollments}
+        isAdmin={true}
+        onEditRecord={(record) => setEditingRecord(record)}
+        onDeleteRecord={(record) => deleteRecord(record)}
+        onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
+          setAttendancePrefillDate(selectedDate);
+          setAttendanceFormDate(selectedDate || new Date().toISOString().slice(0, 10));
+          setAttendancePrefillStatus(defaultStatus);
+          setAttendanceFormStudentId(defaultStatus === "holiday" ? "ALL" : (prefillStudent || ""));
+          setAttendanceFormCourseId(prefillCourse || "");
+          setShowForm(true);
+        }}
+      />
     ) : (() => {
       const isNotesView = view === "Notes";
       const sessionRecords = records.filter((r) => (isNotesView ? isNoteRecord(r) : isTaskRecord(r)));
