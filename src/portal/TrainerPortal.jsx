@@ -58,6 +58,7 @@ import SecureDocumentViewer from "../components/SecureDocumentViewer";
 import SubmissionEvaluationModal from "../components/SubmissionEvaluationModal";
 import EditMaterialModal from "../components/EditMaterialModal";
 import ActivityQuizManager from "../components/ActivityQuizManager.jsx";
+import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell.jsx";
 import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
@@ -169,6 +170,11 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
   const [savingLeave, setSavingLeave] = useState(false);
   const [sessionHistoryFilter, setSessionHistoryFilter] = useState("all");
   const [showAllSessions, setShowAllSessions] = useState(false);
+  const [courseDrilldownId, setCourseDrilldownId] = useState(null);
+
+  useEffect(() => {
+    setCourseDrilldownId(null);
+  }, [activeTab]);
 
   async function handleTrainerPasswordSubmit(event) {
     event.preventDefault();
@@ -4214,7 +4220,13 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         })
       : recordGroups;
 
-    const mySessionCount = recordGroups.length;
+    const displayedGroups = filterItemsByCourseSelection(
+      visibleGroups,
+      courseDrilldownId,
+      (g) => g.primary?.course_id || null
+    );
+
+    const mySessionCount = displayedGroups.length;
 
     return (
       <div className="trainer-tasks-view">
@@ -4232,12 +4244,28 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <button
               className="button primary"
               type="button"
-              onClick={() => setShowTaskForm((prev) => !prev)}
+              onClick={() => {
+                if (!showTaskForm && courseDrilldownId && courseDrilldownId !== "__general__" && courseDrilldownId !== "__all__") {
+                  setTaskCourseId(courseDrilldownId);
+                }
+                setShowTaskForm((prev) => !prev);
+              }}
             >
               <Plus size={15} /> {showTaskForm ? "Close Form" : (isNotesMode ? "Add Note" : "Assign Task")}
             </button>
           </div>
         </div>
+
+        <CourseDrilldownShell
+          moduleKey={isNotesMode ? "notes" : "tasks"}
+          courses={myTrainerCourses}
+          items={visibleGroups}
+          getCourseId={(g) => g.primary?.course_id || null}
+          getItemDone={isNotesMode ? null : (g) => Boolean(g.allCompleted)}
+          selectedCourseId={courseDrilldownId}
+          onSelectCourse={setCourseDrilldownId}
+          searchQuery={query}
+        >
 
         {/* Toolbar & Student/Category Filters */}
         <div className="trainer-filter-bar" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginBottom: "16px" }}>
@@ -4523,7 +4551,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         {/* Unified Single-Card Grouped Tasks & Notes */}
         <div className="admin-work-list" style={{ display: "grid", gap: "14px" }}>
-          {visibleGroups.map((group) => {
+          {displayedGroups.map((group) => {
             const record = group.primary;
             const course = coursesById[record.course_id];
             const isCompleted = !isNotesMode && group.allCompleted;
@@ -4733,10 +4761,10 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             );
           })}
 
-          {!visibleGroups.length && (
+          {!displayedGroups.length && (
             <div className="card portal-empty">
               {isNotesMode ? <FileText size={24} /> : <CheckCircle2 size={24} />}
-              <strong>{isNotesMode ? "No notes found" : "No tasks found"}</strong>
+              <strong>{isNotesMode ? "No notes in this course" : "No tasks in this course"}</strong>
               <span>
                 {isNotesMode
                   ? "Use the Add Note button above to distribute study notes and guides."
@@ -4745,6 +4773,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </div>
           )}
         </div>
+        </CourseDrilldownShell>
       </div>
     );
   }
@@ -4792,12 +4821,26 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <button
               className="button primary"
               type="button"
-              onClick={() => openCreateAssignmentModal(false)}
+              onClick={() => {
+                openCreateAssignmentModal(false);
+                if (courseDrilldownId && courseDrilldownId !== "__general__" && courseDrilldownId !== "__all__") {
+                  setAssignmentCourseId(courseDrilldownId);
+                }
+              }}
             >
               <Plus size={15} /> Create Assignment
             </button>
           </div>
         </div>
+
+        <CourseDrilldownShell
+          moduleKey="assignments"
+          courses={myTrainerCourses}
+          items={filteredAssignments}
+          selectedCourseId={courseDrilldownId}
+          onSelectCourse={setCourseDrilldownId}
+          searchQuery={query}
+        >
 
         {/* Metric Summary */}
         <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
@@ -4862,7 +4905,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         {/* Assignments Grid */}
         <div className="trainer-responsive-grid-wide grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredAssignments.map((assignment) => {
+          {filterItemsByCourseSelection(filteredAssignments, courseDrilldownId).map((assignment) => {
             const course = coursesById[assignment.course_id];
             const subs = assignmentSubmissions.filter((s) => s.assignment_id === assignment.id);
             const recips = assignmentRecipients.filter((r) => r.assignment_id === assignment.id);
@@ -5063,14 +5106,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             );
           })}
 
-          {!filteredAssignments.length && (
+          {!filterItemsByCourseSelection(filteredAssignments, courseDrilldownId).length && (
             <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
               <BookOpen size={26} />
-              <strong>No assignments created yet</strong>
+              <strong>No assignments in this course yet</strong>
               <span>Click "Create Assignment" to post new coursework for your students.</span>
             </div>
           )}
         </div>
+        </CourseDrilldownShell>
       </div>
     );
   }
@@ -6566,7 +6610,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             <button
               className="button primary"
               type="button"
-              onClick={() => openCreateTestModal(false)}
+              onClick={() => {
+                openCreateTestModal(false);
+                if (courseDrilldownId && courseDrilldownId !== "__general__" && courseDrilldownId !== "__all__") {
+                  setTestCourseId(courseDrilldownId);
+                }
+              }}
             >
               <Plus size={15} /> Create New Test
             </button>
@@ -6583,6 +6632,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             </button>
           </div>
         </div>
+
+        <CourseDrilldownShell
+          moduleKey="tests"
+          courses={myTrainerCourses}
+          items={filteredTests}
+          selectedCourseId={courseDrilldownId}
+          onSelectCourse={setCourseDrilldownId}
+          searchQuery={query}
+        >
 
         {/* Metric Summary */}
         <section className="metrics student-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" style={{ marginBottom: "20px" }}>
@@ -6616,7 +6674,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
 
         {/* Tests Grid */}
         <div className="trainer-responsive-grid-wide grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredTests.map((test) => {
+          {filterItemsByCourseSelection(filteredTests, courseDrilldownId).map((test) => {
             const course = coursesById[test.course_id];
             const testRecipients = assessmentRecipients.filter((r) => r.assessment_id === test.id);
             const myAssignedCount = myAssignedStudents.filter((s) =>
@@ -6797,14 +6855,15 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
             );
           })}
 
-          {!filteredTests.length && (
+          {!filterItemsByCourseSelection(filteredTests, courseDrilldownId).length && (
             <div className="card portal-empty" style={{ gridColumn: "1 / -1" }}>
               <ClipboardList size={26} />
-              <strong>No assessments found</strong>
-              <span>Tests created by administrators or curriculum coordinators will appear here for student targeting.</span>
+              <strong>No assessments in this course</strong>
+              <span>Tests created for this course will appear here for student targeting.</span>
             </div>
           )}
         </div>
+        </CourseDrilldownShell>
       </div>
     );
   }
@@ -8820,7 +8879,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           ) : activeTab === "Syllabus" ? (
             renderSyllabus()
           ) : activeTab === "Code Lab" && trainerHasItLab ? (
-            <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}>
+            <Suspense fallback={<div className="card portal-loading">Loading Code Lab…</div>}>
               <OnlineCompiler
                 enrolledItCourses={trainerItCourses}
                 recommendedModes={trainerRecommendedModes}

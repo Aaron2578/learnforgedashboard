@@ -19,6 +19,8 @@ import AssignTrainerStudentsModal from "../components/AssignTrainerStudentsModal
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal";
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton";
 import FestivalBanner from "../components/FestivalBanner";
+import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell";
+import AttendanceChartsPanel from "../components/AttendanceChartsPanel";
 import { cleanAllFileStorage } from "../lib/storageCleanup.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, uploadDocumentAttachment } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, insertAttendanceWithFallback, updateAttendanceWithFallback, getStudentBatchType, getBatchScheduleLabel, isScheduledAttendanceDay, isWeekendStudentOffDay, getDefaultOffDayHolidayNote } from "../lib/attendanceUtils.js";
@@ -176,6 +178,17 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [noteFormCourseId, setNoteFormCourseId] = useState("");
   const [shareSelectedStudentIds, setShareSelectedStudentIds] = useState([]);
   const [shareStudentSearch, setShareStudentSearch] = useState("");
+  const [notesTasksCourseId, setNotesTasksCourseId] = useState(null);
+
+  useEffect(() => {
+    setNotesTasksCourseId(null);
+  }, [view]);
+
+  useEffect(() => {
+    if ((view === "Notes" || view === "Tasks") && notesTasksCourseId && notesTasksCourseId !== "__general__" && notesTasksCourseId !== "__all__") {
+      setNoteFormCourseId(notesTasksCourseId);
+    }
+  }, [view, notesTasksCourseId]);
 
   // Syllabus state
   const [showUploadSyllabusModal, setShowUploadSyllabusModal] = useState(false);
@@ -5892,23 +5905,30 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     })() : view === "Syllabus" ? (
       renderSyllabusView()
     ) : view === "Attendance" ? (
-      <AttendanceCalendar
-        records={records}
-        students={students}
-        courses={courses}
-        enrollments={enrollments}
-        isAdmin={true}
-        onEditRecord={(record) => setEditingRecord(record)}
-        onDeleteRecord={(record) => deleteRecord(record)}
-        onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
-          setAttendancePrefillDate(selectedDate);
-          setAttendanceFormDate(selectedDate || new Date().toISOString().slice(0, 10));
-          setAttendancePrefillStatus(defaultStatus);
-          setAttendanceFormStudentId(defaultStatus === "holiday" ? "ALL" : (prefillStudent || ""));
-          setAttendanceFormCourseId(prefillCourse || "");
-          setShowForm(true);
-        }}
-      />
+      <div className="space-y-5">
+        <AttendanceChartsPanel
+          records={records}
+          students={students}
+          courses={courses}
+        />
+        <AttendanceCalendar
+          records={records}
+          students={students}
+          courses={courses}
+          enrollments={enrollments}
+          isAdmin={true}
+          onEditRecord={(record) => setEditingRecord(record)}
+          onDeleteRecord={(record) => deleteRecord(record)}
+          onAddRecord={(selectedDate, defaultStatus = "present", prefillStudent = "", prefillCourse = "") => {
+            setAttendancePrefillDate(selectedDate);
+            setAttendanceFormDate(selectedDate || new Date().toISOString().slice(0, 10));
+            setAttendancePrefillStatus(defaultStatus);
+            setAttendanceFormStudentId(defaultStatus === "holiday" ? "ALL" : (prefillStudent || ""));
+            setAttendanceFormCourseId(prefillCourse || "");
+            setShowForm(true);
+          }}
+        />
+      </div>
     ) : (() => {
       const isNotesView = view === "Notes";
       const sessionRecords = records.filter((r) => (isNotesView ? isNoteRecord(r) : isTaskRecord(r)));
@@ -5936,10 +5956,25 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             ids: [record.id],
             studentIds: [record.student_id],
           }));
+      const displayedSessionGroups = filterItemsByCourseSelection(
+        visibleSessionGroups,
+        notesTasksCourseId,
+        (g) => g.primary?.course_id || null
+      );
       const sessionCardCount = isNotesView ? groupTaskRecords(sessionRecords).length : sessionRecords.length;
 
       return (
       <div className="admin-notes-section">
+        <CourseDrilldownShell
+          moduleKey={isNotesView ? "notes" : "tasks"}
+          courses={courses}
+          items={visibleSessionGroups}
+          getCourseId={(g) => g.primary?.course_id || null}
+          getItemDone={isNotesView ? null : (g) => g.allCompleted || g.primary?.status === "completed"}
+          selectedCourseId={notesTasksCourseId}
+          onSelectCourse={setNotesTasksCourseId}
+          searchQuery={query}
+        >
         <div className="student-admin-toolbar" style={{ marginBottom: "16px", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
           {!isNotesView ? (
             <div className="form-actions" role="group" aria-label="Filter tasks">
@@ -6033,7 +6068,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         )}
 
         <section className="admin-work-list">
-          {visibleSessionGroups.map((group) => {
+          {displayedSessionGroups.map((group) => {
               const record = group.primary;
               const groupStudents = group.studentIds.map((id) => studentsById[id]).filter(Boolean);
               const student = studentsById[record.student_id];
@@ -6402,10 +6437,10 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
               );
             })}
 
-          {!visibleSessionRecords.length && (
+          {!displayedSessionGroups.length && (
             <div className="card portal-empty">
               {isNotesView ? <FileText size={24} /> : <CheckCircle2 size={24} />}
-              <strong>{isNotesView ? "No notes shared yet" : "No tasks assigned yet"}</strong>
+              <strong>{isNotesView ? "No notes in this course yet" : "No tasks in this course yet"}</strong>
               <span>
                 {isNotesView
                   ? 'Use the "Add note" button above to share class notes, study guides, or Drive resources.'
@@ -6414,6 +6449,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
             </div>
           )}
         </section>
+        </CourseDrilldownShell>
 
         {viewingNoteDoc && (
           <SecureDocumentViewer

@@ -28498,6 +28498,57 @@ html[data-festival="new_year"] .app-shell .main-content {
   }
 }
 
+/* Stylish Unified Card Polish for Notes, Assignments, Tests & Tasks */
+.app-shell .admin-assignment-card,
+.app-shell .portal-item,
+.app-shell .trainer-grouped-task-card,
+.app-shell .trainer-assignments-view .card.panel,
+.app-shell .trainer-tests-view .card.panel {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.app-shell .admin-assignment-card:hover,
+.app-shell .portal-item:hover,
+.app-shell .trainer-grouped-task-card:hover,
+.app-shell .trainer-assignments-view .card.panel:hover,
+.app-shell .trainer-tests-view .card.panel:hover {
+  border-color: color-mix(in srgb, var(--blue) 38%, var(--line));
+  box-shadow: 0 10px 24px -10px rgba(79, 70, 229, 0.16), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
+}
+
+.app-shell .portal-item-icon.assignment {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.app-shell .portal-item-icon.test {
+  background: #ffe4e6;
+  color: #e11d48;
+}
+
+html[data-theme="dark"] .app-shell .portal-item-icon.assignment {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+html[data-theme="dark"] .app-shell .portal-item-icon.test {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+
+.app-shell .task-completed-card {
+  border-color: #bbf7d0 !important;
+  background: linear-gradient(180deg, rgba(240, 253, 244, 0.55) 0%, var(--paper) 100%) !important;
+}
+
+html[data-theme="dark"] .app-shell .task-completed-card {
+  border-color: rgba(52, 211, 153, 0.35) !important;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.09) 0%, #131c2e 100%) !important;
+}
+
 
 
 

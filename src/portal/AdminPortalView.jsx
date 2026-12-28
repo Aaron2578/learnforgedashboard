@@ -15,6 +15,7 @@ import EditTestModal from "../components/EditTestModal";
 import ProctoredQuizConfigPanel from "../components/ProctoredQuizConfigPanel";
 import ProctoredExamRunner from "../components/ProctoredExamRunner";
 import ToastPopup from "../components/ToastPopup.jsx";
+import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell.jsx";
 
 function prettyDate(value, fallback = "No deadline") {
   if (!value) return fallback;
@@ -272,6 +273,12 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
   const [assignments, setAssignments] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [tests, setTests] = useState([]);
+  const [courses, setCourses] = useState([]);
+  const [selectedCourseId, setSelectedCourseId] = useState(null);
+
+  useEffect(() => {
+    setSelectedCourseId(null);
+  }, [view]);
   const [attempts, setAttempts] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [messages, setMessages] = useState([]);
@@ -303,10 +310,10 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     if (view === "Assignments") setAssignmentDownloadPermissionsLoaded(false);
     setError("");
     if (view === "Assignments") {
-      const [assignmentResult, submissionResult, studentResult, recipientResult, downloadPermissionResult] = await Promise.all([
-        supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url, store_submission_in_storage, submission_mode").order("created_at", { ascending: false }).then(async (r) => {
+      const [assignmentResult, submissionResult, studentResult, recipientResult, downloadPermissionResult, coursesResult] = await Promise.all([
+        supabase.from("assignments").select("id, course_id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url, store_submission_in_storage, submission_mode").order("created_at", { ascending: false }).then(async (r) => {
           if (r.error) {
-            const fb = await supabase.from("assignments").select("id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false });
+            const fb = await supabase.from("assignments").select("id, course_id, title, description, due_at, created_at, total_marks, question_file_path, question_file_name, question_file_type, question_url").order("created_at", { ascending: false });
             if (fb.error) {
               return supabase.from("assignments").select("id, title, description, due_at, created_at").order("created_at", { ascending: false });
             }
@@ -323,7 +330,9 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         supabase.from("profiles").select("id, full_name, email").eq("role", "student").eq("is_approved", true),
         supabase.from("assignment_recipients").select("assignment_id, student_id"),
         supabase.from("assignment_download_permissions").select("assignment_id, student_id, can_download"),
+        supabase.from("courses").select("id, name, code, schedule, department, instructor").order("name").then((r) => (r.error ? { data: [] } : r)),
       ]);
+      setCourses(coursesResult?.data ?? []);
       const failed = [assignmentResult, submissionResult, studentResult, recipientResult, downloadPermissionResult].find((result) => result.error);
       if (failed) setError(failed.error.message);
       else {
@@ -351,12 +360,14 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         }
       }
     } else if (view === "Tests") {
-      const [testResult, attemptResult, studentResult, recipientResult] = await Promise.all([
-        supabase.from("assessments").select("id, title, description, due_at, external_url, show_marks, duration_minutes, require_camera, allow_camera_off, track_tab_switches, max_tab_switches, passing_percentage, total_marks, created_at").order("created_at", { ascending: false }),
+      const [testResult, attemptResult, studentResult, recipientResult, coursesResult] = await Promise.all([
+        supabase.from("assessments").select("id, course_id, title, description, due_at, external_url, show_marks, duration_minutes, require_camera, allow_camera_off, track_tab_switches, max_tab_switches, passing_percentage, total_marks, created_at").order("created_at", { ascending: false }),
         supabase.from("assessment_attempts").select("id, assessment_id, student_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").order("submitted_at", { ascending: false }),
         supabase.from("profiles").select("id, full_name, email").eq("role", "student").eq("is_approved", true),
         supabase.from("assessment_recipients").select("assessment_id, student_id"),
+        supabase.from("courses").select("id, name, code, schedule, department, instructor").order("name").then((r) => (r.error ? { data: [] } : r)),
       ]);
+      setCourses(coursesResult?.data ?? []);
       const failed = [testResult, attemptResult, studentResult, recipientResult].find((result) => result.error);
       if (failed) setError(failed.error.message);
       else {
@@ -1032,8 +1043,8 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
     {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
     {showForm && view === "Assignments" && <AdminAssignmentForm busy={busy} students={students} onCancel={() => setShowForm(false)} onCreate={createAssignment} />}
     {showForm && view === "Tests" && <AdminTestForm busy={busy} students={students} onCancel={() => setShowForm(false)} onCreate={createTest} />}
-    {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Assignments" ? <section className="admin-work-list">
-      {filteredAssignments.map((assignment) => {
+    {loading ? <div className="card portal-loading">Loading secure student records…</div> : view === "Assignments" ? <CourseDrilldownShell moduleKey="assignments" courses={courses} items={filteredAssignments} selectedCourseId={selectedCourseId} onSelectCourse={setSelectedCourseId} searchQuery={query}><section className="admin-work-list">
+      {filterItemsByCourseSelection(filteredAssignments, selectedCourseId).map((assignment) => {
         const rows = submissions.filter((submission) => submission.assignment_id === assignment.id);
         const recipientIds = assignmentRecipients[assignment.id] ?? [];
         const assignedStudents = recipientIds.length > 0
@@ -1290,8 +1301,8 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
           })}</div> : <div className="admin-no-submissions"><Users size={15} />No students assigned to this coursework.</div>}
         </article>;
       })}
-      {!filteredAssignments.length && <div className="card portal-empty"><BookOpen size={22} /><strong>No assignments found</strong><span>Publish an assignment for your students to get started.</span></div>}
-    </section> : view === "Tests" && previewQuiz ? (
+      {!filterItemsByCourseSelection(filteredAssignments, selectedCourseId).length && <div className="card portal-empty"><BookOpen size={22} /><strong>No assignments in this course</strong><span>Publish an assignment for your students to get started.</span></div>}
+    </section></CourseDrilldownShell> : view === "Tests" && previewQuiz ? (
       <ProctoredExamRunner
         assessment={previewQuiz.test}
         questions={previewQuiz.questions}
@@ -1306,8 +1317,8 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
         onClose={() => setPreviewQuiz(null)}
         onToast={onToast}
       />
-    ) : view === "Tests" ? <section className="admin-work-list">
-      {filteredTests.map((test) => {
+    ) : view === "Tests" ? <CourseDrilldownShell moduleKey="tests" courses={courses} items={filteredTests} selectedCourseId={selectedCourseId} onSelectCourse={setSelectedCourseId} searchQuery={query}><section className="admin-work-list">
+      {filterItemsByCourseSelection(filteredTests, selectedCourseId).map((test) => {
         const recipientIds = assessmentRecipients[test.id] ?? [];
         const eligible = recipientIds.length > 0
           ? students.filter((s) => recipientIds.includes(s.id))
@@ -1647,8 +1658,8 @@ function AdminPortalView({ view, supabase, user, query, onToast = () => {} }) {
           </article>
         );
       })}
-      {!filteredTests.length && <div className="card portal-empty"><ClipboardList size={22} /><strong>No tests found</strong><span>Create a test to check student learning.</span></div>}
-    </section> : <div className="card admin-inbox grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
+      {!filterItemsByCourseSelection(filteredTests, selectedCourseId).length && <div className="card portal-empty"><ClipboardList size={22} /><strong>No tests in this course</strong><span>Create a test to check student learning.</span></div>}
+    </section></CourseDrilldownShell> : <div className="card admin-inbox grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="thread-list"><div className="thread-list-heading"><strong>Student conversations</strong><span className="day-label">{unreadCount} unread</span></div>
         {filteredConversations.map((thread) => {
           const student = profiles[thread.student_id];

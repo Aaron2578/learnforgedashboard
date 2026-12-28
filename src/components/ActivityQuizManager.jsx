@@ -8,11 +8,14 @@ import {
   Eye,
   EyeOff,
   FileJson,
+  Gamepad2,
   Monitor,
   Pencil,
   Play,
   Plus,
+  Power,
   RefreshCw,
+  RotateCcw,
   Save,
   Settings,
   ShieldCheck,
@@ -23,6 +26,7 @@ import {
 } from "lucide-react";
 import ActivityQuizPreviewRunner from "./ActivityQuizPreviewRunner.jsx";
 import {
+  DEFAULT_ACTIVITY_SETTINGS,
   getStrictSampleQuizJsonText,
   normalizeActivitySettings,
   serializeQuizToBuilderJson,
@@ -43,7 +47,14 @@ function shortQuizId(id) {
   return String(id).slice(0, 8).toUpperCase();
 }
 
-export default function ActivityQuizManager({ supabase, user, canManageAll = false, onToast }) {
+export default function ActivityQuizManager({
+  supabase,
+  user,
+  canManageAll = false,
+  showGlobalSettingsTab = false,
+  initialSubTab = "quizzes",
+  onToast,
+}) {
   const {
     backend,
     quizzes,
@@ -59,6 +70,11 @@ export default function ActivityQuizManager({ supabase, user, canManageAll = fal
     deleteQuiz,
     fetchAttempts,
   } = useActivityQuizManagement({ supabase, user });
+
+  // Unified sub-tab ("quizzes" | "settings") when combined into a single Admin tab
+  const [activeSubTab, setActiveSubTab] = useState(
+    showGlobalSettingsTab && initialSubTab === "settings" ? "settings" : "quizzes"
+  );
 
   // Activity Settings draft state (synced with savedSettings, detects unsaved edits)
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -136,6 +152,11 @@ export default function ActivityQuizManager({ supabase, user, canManageAll = fal
     } catch (err) {
       setError(err.message);
     }
+  }
+
+  function updateSettingsField(patch) {
+    setSettingsDirty(true);
+    setSettingsDraft((prev) => normalizeActivitySettings({ ...prev, ...patch }));
   }
 
   async function handlePersistQuiz(mode) {
@@ -244,16 +265,22 @@ export default function ActivityQuizManager({ supabase, user, canManageAll = fal
       <div className="page-heading flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div className="min-w-0">
           <div className="eyebrow">Admin &amp; trainer tools · {backend === "mongodb-api" ? "MongoDB API" : "Supabase RLS"}</div>
-          <h1>Activity Quizzes</h1>
+          <h1>{showGlobalSettingsTab ? "Quiz Activity & Settings" : "Activity Quizzes"}</h1>
           <p>
-            Author, validate, preview, and publish 3-option activity quizzes. Server-side grading keeps answer keys hidden from students.
+            Author, validate, preview, and publish 3-option activity quizzes, and control student activity access &amp; proctoring policy.
           </p>
         </div>
         <div className="heading-actions flex flex-wrap gap-2">
           <button
             type="button"
-            className={`button ${settingsOpen ? "primary" : ""}`}
-            onClick={() => setSettingsOpen((v) => !v)}
+            className={`button ${(showGlobalSettingsTab ? activeSubTab === "settings" : settingsOpen) ? "primary" : ""}`}
+            onClick={() => {
+              if (showGlobalSettingsTab) {
+                setActiveSubTab((t) => (t === "settings" ? "quizzes" : "settings"));
+              } else {
+                setSettingsOpen((v) => !v);
+              }
+            }}
           >
             <Settings size={14} />
             <span>Activity Settings</span>
@@ -270,6 +297,53 @@ export default function ActivityQuizManager({ supabase, user, canManageAll = fal
         </div>
       </div>
 
+      {showGlobalSettingsTab && (
+        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab("quizzes")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeSubTab === "quizzes"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <BookOpenCheck size={14} />
+            <span>Activity Quizzes</span>
+            <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+              activeSubTab === "quizzes"
+                ? "bg-white/20 text-white"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+            }`}>
+              {quizzes.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab("settings")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeSubTab === "settings"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Gamepad2 size={14} />
+            <span>Activity Settings</span>
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+              settingsDirty
+                ? "bg-amber-400 text-slate-950"
+                : activeSubTab === "settings"
+                ? "bg-white/20 text-white"
+                : settingsDraft.enabled
+                ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+            }`}>
+              {settingsDirty ? "Unsaved" : settingsDraft.enabled ? "Enabled" : "Off"}
+            </span>
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="portal-alert error" role="alert">
           {error}
@@ -277,45 +351,255 @@ export default function ActivityQuizManager({ supabase, user, canManageAll = fal
         </div>
       )}
 
-      {/* Synchronized Activity Settings Summary / Drawer */}
-      <section className="card p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
-              <ShieldCheck size={15} className="text-indigo-600 dark:text-indigo-400" />
-              Active Runtime Policy:
-            </span>
-            <span className="proctor-spec-chip">
-              <Clock size={12} /> {settingsDraft.timerMinutes}m Timer
-            </span>
-            <span className="proctor-spec-chip">
-              Pass: {settingsDraft.passThreshold}%
-            </span>
-            <span className="proctor-spec-chip">
-              <Camera size={12} /> {settingsDraft.cameraRequired ? "Camera Required" : "Camera Off"}
-            </span>
-            <span className="proctor-spec-chip">
-              <Monitor size={12} />{" "}
-              {settingsDraft.tabSwitchDetection
-                ? `Tab Limit: ${settingsDraft.maxViolations}`
-                : "Tab Tracking Off"}
-            </span>
-            <span className="proctor-spec-chip">
-              <Eye size={12} />{" "}
-              {settingsDraft.showResultsToStudents ? "Results Visible" : "Results Hidden"}
-            </span>
-          </div>
+      {showGlobalSettingsTab && activeSubTab === "settings" ? (
+        <div className="space-y-4">
+          {/* Master Enable/Disable Banner */}
+          <section className="card activity-admin-card">
+            <div className="activity-admin-icon">
+              <Gamepad2 size={20} />
+            </div>
+            <div className="activity-admin-copy">
+              <h2>Student SAP &amp; Activity Quizzes Tab</h2>
+              <p>
+                {settingsDraft.enabled
+                  ? "Activities are visible to students and enforce the quiz timer/proctoring rules below."
+                  : "Activities are hidden from the student portal. Turn this on when you want to release activities."}
+              </p>
+            </div>
+            <button
+              className={`button ${settingsDraft.enabled ? "" : "primary"} activity-admin-toggle`}
+              type="button"
+              onClick={() => updateSettingsField({ enabled: !settingsDraft.enabled })}
+              disabled={loading || saving}
+              aria-pressed={Boolean(settingsDraft.enabled)}
+            >
+              {loading ? <RefreshCw className="spin-icon" size={14} /> : <Power size={14} />}
+              {loading
+                ? "Loading…"
+                : settingsDraft.enabled
+                ? "Enabled (Click to Disable)"
+                : "Disabled (Click to Enable)"}
+            </button>
+          </section>
 
-          <button
-            type="button"
-            className="button compact"
-            onClick={() => setSettingsOpen((v) => !v)}
-          >
-            {settingsOpen ? "Hide Settings" : "Configure Settings"}
-          </button>
+          {/* Detailed Activity Quiz Proctoring & Result Settings */}
+          <section className="card p-4 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-4">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck size={19} className="mt-0.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Quiz Runtime &amp; Proctoring Policy
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Applied automatically to Activity Quiz previews and live student quiz attempts.
+                  </p>
+                </div>
+              </div>
+              {settingsDirty ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 dark:bg-amber-950/60 px-3 py-1 text-xs font-bold text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-600/40">
+                  Unsaved changes
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-3 py-1 text-xs font-bold text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-600/40">
+                  <CheckCircle2 size={12} /> Synced
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <label className="form-field">
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock size={13} /> Timer (Minutes)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={360}
+                  disabled={loading || saving}
+                  value={settingsDraft.timerMinutes}
+                  onChange={(e) =>
+                    updateSettingsField({
+                      timerMinutes: Math.max(1, Math.min(360, Number(e.target.value) || 1)),
+                    })
+                  }
+                />
+              </label>
+
+              <label className="form-field">
+                <span>Pass Threshold (%)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  disabled={loading || saving}
+                  value={settingsDraft.passThreshold}
+                  onChange={(e) =>
+                    updateSettingsField({
+                      passThreshold: Math.max(1, Math.min(100, Number(e.target.value) || 50)),
+                    })
+                  }
+                />
+              </label>
+
+              <label className="form-field">
+                <span>Max Violations (Tab Limit)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  disabled={loading || saving || !settingsDraft.tabSwitchDetection}
+                  value={settingsDraft.maxViolations}
+                  onChange={(e) =>
+                    updateSettingsField({
+                      maxViolations: Math.max(1, Math.min(50, Number(e.target.value) || 3)),
+                    })
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label className="activity-policy-option flex items-start gap-3 rounded-xl p-3.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  disabled={loading || saving}
+                  checked={Boolean(settingsDraft.cameraRequired)}
+                  onChange={(e) => updateSettingsField({ cameraRequired: e.target.checked })}
+                />
+                <div className="text-xs">
+                  <strong className="flex items-center gap-1.5 text-sm">
+                    <Camera size={14} /> cameraRequired
+                  </strong>
+                  <span className="mt-0.5 block">
+                    Requires camera readiness indicator during quiz attempts.
+                  </span>
+                </div>
+              </label>
+
+              <label className="activity-policy-option flex items-start gap-3 rounded-xl p-3.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  disabled={loading || saving}
+                  checked={Boolean(settingsDraft.tabSwitchDetection)}
+                  onChange={(e) => updateSettingsField({ tabSwitchDetection: e.target.checked })}
+                />
+                <div className="text-xs">
+                  <strong className="flex items-center gap-1.5 text-sm">
+                    <Monitor size={14} /> tabSwitchDetection
+                  </strong>
+                  <span className="mt-0.5 block">
+                    Tracks tab switches and auto-submits after maxViolations.
+                  </span>
+                </div>
+              </label>
+
+              <label className="activity-policy-option flex items-start gap-3 rounded-xl p-3.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  disabled={loading || saving}
+                  checked={Boolean(settingsDraft.showResultsToStudents)}
+                  onChange={(e) => updateSettingsField({ showResultsToStudents: e.target.checked })}
+                />
+                <div className="text-xs">
+                  <strong className="flex items-center gap-1.5 text-sm">
+                    <Eye size={14} /> showResultsToStudents
+                  </strong>
+                  <span className="mt-0.5 block">
+                    Shows server-graded score &amp; answer keys immediately after submission.
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                className="button compact"
+                disabled={loading || saving}
+                onClick={() => updateSettingsField({ ...DEFAULT_ACTIVITY_SETTINGS })}
+              >
+                Reset Defaults
+              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {settingsDirty && (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={saving}
+                    onClick={() => {
+                      setError("");
+                      setSettingsDraft(savedSettings);
+                      setSettingsDirty(false);
+                    }}
+                  >
+                    <RotateCcw size={14} /> Revert Changes
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={loading || saving || !settingsDirty}
+                  onClick={handleSaveSettingsClick}
+                >
+                  <Save size={14} /> {saving ? "Saving Settings…" : "Save Activity Settings"}
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
+      ) : (
+        <>
+          {/* Synchronized Activity Settings Summary / Drawer */}
+          <section className="card p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
+                  <ShieldCheck size={15} className="text-indigo-600 dark:text-indigo-400" />
+                  Active Runtime Policy:
+                </span>
+                {showGlobalSettingsTab && (
+                  <span className="proctor-spec-chip">
+                    <Power size={12} /> {settingsDraft.enabled ? "Student Tab Enabled" : "Student Tab Hidden"}
+                  </span>
+                )}
+                <span className="proctor-spec-chip">
+                  <Clock size={12} /> {settingsDraft.timerMinutes}m Timer
+                </span>
+                <span className="proctor-spec-chip">
+                  Pass: {settingsDraft.passThreshold}%
+                </span>
+                <span className="proctor-spec-chip">
+                  <Camera size={12} /> {settingsDraft.cameraRequired ? "Camera Required" : "Camera Off"}
+                </span>
+                <span className="proctor-spec-chip">
+                  <Monitor size={12} />{" "}
+                  {settingsDraft.tabSwitchDetection
+                    ? `Tab Limit: ${settingsDraft.maxViolations}`
+                    : "Tab Tracking Off"}
+                </span>
+                <span className="proctor-spec-chip">
+                  <Eye size={12} />{" "}
+                  {settingsDraft.showResultsToStudents ? "Results Visible" : "Results Hidden"}
+                </span>
+              </div>
 
-        {settingsOpen && (
+              <button
+                type="button"
+                className="button compact"
+                onClick={() => {
+                  if (showGlobalSettingsTab) setActiveSubTab("settings");
+                  else setSettingsOpen((v) => !v);
+                }}
+              >
+                {showGlobalSettingsTab ? "Configure Settings" : settingsOpen ? "Hide Settings" : "Configure Settings"}
+              </button>
+            </div>
+
+            {!showGlobalSettingsTab && settingsOpen && (
           <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="form-field">
@@ -740,6 +1024,8 @@ export default function ActivityQuizManager({ supabase, user, canManageAll = fal
             </div>
           )}
         </section>
+      )}
+        </>
       )}
 
       {/* Paste / Upload JSON Quiz Builder Modal */}

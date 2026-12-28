@@ -42,7 +42,6 @@ import AdminCredentialsView from "./components/AdminCredentialsView.jsx";
 import AdminCalendarView from "./components/AdminCalendarView.jsx";
 import AdminReportsView from "./components/AdminReportsView.jsx";
 import AdminStorageView from "./components/AdminStorageView.jsx";
-import StudentActivitySettings from "./components/StudentActivitySettings.jsx";
 import ActivityQuizManager from "./components/ActivityQuizManager.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
 import ColorModeToggle from "./components/ColorModeToggle.jsx";
@@ -80,8 +79,7 @@ const NAV_ITEMS = [
   { label: "Code Lab", icon: Code2 },
   { label: "Trainer Dashboard", icon: GraduationCap },
   { label: "Student Dashboard", icon: BookOpen },
-  { label: "Activity Quizzes", icon: ClipboardCheck, adminOnly: true },
-  { label: "Activity Settings", icon: Gamepad2, adminOnly: true },
+  { label: "Quiz & Activity", icon: Gamepad2, adminOnly: true },
   { group: "Community" },
   { label: "Calendar", icon: CalendarDays },
   { label: "Messages", icon: MessageSquare },
@@ -337,12 +335,18 @@ function getInitialAdminView() {
       if (hash === "student-credentials" || hash === "trainer-credentials" || hash === "credentials") {
         return "Credentials";
       }
+      if (hash === "activity-quizzes" || hash === "activity-settings" || hash === "quiz-activity") {
+        return "Quiz & Activity";
+      }
       const match = NAV_ITEMS.find((item) => item.label && item.label.toLowerCase().replace(/[^a-z0-9]/g, "-") === hash);
       if (match) return match.label;
     }
     const saved = localStorage.getItem("admin_active_view");
     if (saved === "Student Credentials" || saved === "Trainer Credentials") {
       return "Credentials";
+    }
+    if (saved === "Activity Quizzes" || saved === "Activity Settings") {
+      return "Quiz & Activity";
     }
     if (saved && NAV_ITEMS.some((item) => item.label === saved)) {
       return saved;
@@ -750,9 +754,9 @@ function App({ user, profile, supabase, onSignOut }) {
     return (
       <>
         <PageHeading
-          eyebrow="IT & SAP ABAP Practice Environment"
+          eyebrow="IT Practice Environment"
           title="Code Lab & Online Compiler"
-          description="Practice and demonstrate SAP ABAP S/4HANA, Python, Java, C/C++, SQL, Data Analytics, React JSX, Web Dev, Unit Testing, and BI Visuals."
+          description="Practice and demonstrate Python, Java, C/C++, SQL, Data Analytics, React JSX, Web Dev, Unit Testing, and BI Visuals."
         />
         <Suspense fallback={<div className="card portal-loading">Loading IT Code Lab…</div>}>
           <OnlineCompiler roleLabel="Administrator" supabase={supabase} />
@@ -760,15 +764,22 @@ function App({ user, profile, supabase, onSignOut }) {
       </>
     );
   }
-  function renderActivitySettings() {
-    return <StudentActivitySettings supabase={supabase} onToast={setToast} />;
-  }
-  function renderActivityQuizzes() {
+  function renderQuizAndActivity() {
+    let initialSubTab = "quizzes";
+    try {
+      const hash = window.location.hash.replace("#", "").toLowerCase();
+      const saved = localStorage.getItem("admin_active_view");
+      if (hash === "activity-settings" || saved === "Activity Settings") {
+        initialSubTab = "settings";
+      }
+    } catch {}
     return (
       <ActivityQuizManager
         supabase={supabase}
         user={user}
         canManageAll={profile?.role === "admin" || profile?.role === "superuser"}
+        showGlobalSettingsTab={true}
+        initialSubTab={initialSubTab}
         onToast={setToast}
       />
     );
@@ -815,8 +826,7 @@ function App({ user, profile, supabase, onSignOut }) {
     Notes: renderAdminManagementView,
     "Trainer Dashboard": renderTrainerPortalView,
     "Student Dashboard": renderStudentPortalView,
-    "Activity Quizzes": renderActivityQuizzes,
-    "Activity Settings": renderActivitySettings,
+    "Quiz & Activity": renderQuizAndActivity,
     Reports: renderReports,
     Calendar: renderCalendar,
     Assignments: renderAdminPortalView,

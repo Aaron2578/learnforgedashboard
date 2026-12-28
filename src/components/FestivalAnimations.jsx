@@ -169,11 +169,15 @@ export default function FestivalAnimations() {
     setMinimized(false);
     setMinimizing(false);
     setFlyKey((k) => k + 1);
-    if (activeFestival?.id !== "christmas") return undefined;
-
-    const timeoutId = window.setTimeout(() => setMinimizing(true), 10_000);
-    return () => window.clearTimeout(timeoutId);
   }, [activeFestival?.id]);
+
+  // Auto-close the festival wishes popup after 5 seconds for all festivals
+  useEffect(() => {
+    if (!activeFestival?.id || minimized || minimizing) return undefined;
+
+    const timeoutId = window.setTimeout(() => setMinimizing(true), 5_000);
+    return () => window.clearTimeout(timeoutId);
+  }, [activeFestival?.id, minimized, minimizing]);
 
   useEffect(() => {
     if (!minimizing) return undefined;
@@ -243,12 +247,9 @@ export default function FestivalAnimations() {
           <button
             type="button"
             className="festival-mascot-close"
-            onClick={() => {
-              if (festId === "christmas") setMinimizing(true);
-              else setMinimized(true);
-            }}
-            aria-label={festId === "christmas" ? "Minimize festival greeting" : "Hide festival wishes"}
-            title={festId === "christmas" ? "Minimize" : "Hide"}
+            onClick={() => setMinimizing(true)}
+            aria-label="Hide festival wishes"
+            title="Hide"
           >
             <X size={13} />
           </button>

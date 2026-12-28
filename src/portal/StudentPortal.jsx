@@ -14,11 +14,12 @@ import ToastPopup from "../components/ToastPopup.jsx";
 import StudentActivityView from "../components/StudentActivityView.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
 import FestivalBanner from "../components/FestivalBanner.jsx";
+import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell.jsx";
 import { useColorMode } from "../lib/colorMode.js";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, triggerDocumentDownload, getSubmissionFileName, parseStorageLocation, generateSafeUuid } from "../lib/driveUtils.js";
 import { isHolidayRecord, normalizeAttendanceStatus, cleanAttendanceNote, getBatchScheduleLabel, getStudentBatchType } from "../lib/attendanceUtils.js";
-import { getCourseLabRecommendations, isAbapLabCourse, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
+import { getCourseLabRecommendations, isInternshipCourse, isItCourse, isLabEligibleCourse, isSapCourse, getStudentCompletionSummary, fetchCourseEnrollmentsSafe } from "../lib/courseUtils.js";
 import { formatStudentCode } from "../lib/exportUtils.js";
 import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
@@ -293,6 +294,16 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [loadingScoreCardId, setLoadingScoreCardId] = useState("");
   const [submissionDraft, setSubmissionDraft] = useState(null);
   const [submissionModeByAssignment, setSubmissionModeByAssignment] = useState({});
+  const [courseDrilldownId, setCourseDrilldownId] = useState(null);
+
+  useEffect(() => {
+    setCourseDrilldownId(null);
+  }, [activeView]);
+
+  const studentHubCourses = useMemo(
+    () => (enrolledCourseIds.size > 0 ? courses.filter((c) => enrolledCourseIds.has(c.id)) : courses),
+    [courses, enrolledCourseIds]
+  );
   const [selectedFileByAssignment, setSelectedFileByAssignment] = useState({});
   const [driveSubTab, setDriveSubTab] = useState("materials");
   const [newSubject, setNewSubject] = useState("");
@@ -1751,9 +1762,19 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }
 
   function renderAssignments() {
+    const displayedAssignments = filterItemsByCourseSelection(filteredAssignments, courseDrilldownId);
     return (
+      <CourseDrilldownShell
+        moduleKey="assignments"
+        courses={studentHubCourses}
+        items={filteredAssignments}
+        getItemDone={(item) => submissionByAssignment.has(item.id)}
+        selectedCourseId={courseDrilldownId}
+        onSelectCourse={setCourseDrilldownId}
+        searchQuery={query}
+      >
       <section className="portal-list">
-        {filteredAssignments.map((assignment) => {
+        {displayedAssignments.map((assignment) => {
           const submission = submissionByAssignment.get(assignment.id);
           const canDownloadQuestion = assignmentDownloadPermissionIds.has(assignment.id);
           const closed = isPast(assignment.due_at);
@@ -2059,14 +2080,15 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </article>
           );
         })}
-        {!filteredAssignments.length && (
+        {!displayedAssignments.length && (
           <div className="card portal-empty">
             <BookOpen size={22} />
-            <strong>No assignments found</strong>
+            <strong>No assignments in this course</strong>
             <span>New assignments from your instructor will appear here.</span>
           </div>
         )}
       </section>
+      </CourseDrilldownShell>
     );
   }
 
@@ -2105,7 +2127,18 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       );
     }
 
-    return <section className="portal-list">{filteredTests.map((test) => {
+    const displayedTests = filterItemsByCourseSelection(filteredTests, courseDrilldownId);
+    return (
+      <CourseDrilldownShell
+        moduleKey="tests"
+        courses={studentHubCourses}
+        items={filteredTests}
+        getItemDone={(t) => attemptByTest.has(t.id)}
+        selectedCourseId={courseDrilldownId}
+        onSelectCourse={setCourseDrilldownId}
+        searchQuery={query}
+      >
+      <section className="portal-list">{displayedTests.map((test) => {
       const attempt = attemptByTest.get(test.id);
       const closed = isPast(test.due_at);
       const count = questions.filter((question) => question.assessment_id === test.id).length;
@@ -2286,8 +2319,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         )}
       </article>;
     })}
-    {!filteredTests.length && <div className="card portal-empty"><ClipboardList size={22} /><strong>No tests found</strong><span>Published tests from your instructors will appear here.</span></div>}
-    </section>;
+    {!displayedTests.length && <div className="card portal-empty"><ClipboardList size={22} /><strong>No tests in this course</strong><span>Published tests from your instructors will appear here.</span></div>}
+    </section>
+    </CourseDrilldownShell>
+    );
   }
 
   function renderMaterials() {
@@ -2707,9 +2742,9 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                 type="button"
                 className="button primary compact"
                 onClick={() => navigate("Code Lab")}
-                title={`Open interactive ${isAbapLabCourse(course) ? "SAP ABAP S/4HANA Lab" : "IT Code Lab"} for ${course.name}`}
+                title={`Open interactive IT Code Lab for ${course.name}`}
               >
-                <Code2 size={13} /> {isAbapLabCourse(course) ? "Open ABAP Lab" : "Open Code Lab"}
+                <Code2 size={13} /> Open Code Lab
               </button>
             )}
             <button
@@ -3225,10 +3260,23 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         })
       : [];
 
+    const displayedNotes = filterItemsByCourseSelection(filtered, courseDrilldownId);
+    const displayedMaterials = filterItemsByCourseSelection(permittedLectureMaterials, courseDrilldownId);
+    const shellItems = isNotesMode ? [...filtered, ...permittedLectureMaterials] : filtered;
+
     return (
       <div className="student-notes-section">
+        <CourseDrilldownShell
+          moduleKey={isNotesMode ? "notes" : "tasks"}
+          courses={studentHubCourses}
+          items={shellItems}
+          getItemDone={isNotesMode ? null : (item) => item.status === "completed"}
+          selectedCourseId={courseDrilldownId}
+          onSelectCourse={setCourseDrilldownId}
+          searchQuery={query}
+        >
         <section className="portal-list">
-          {filtered.map((note) => {
+          {displayedNotes.map((note) => {
             const course = coursesById[note.course_id];
             const driveUrl = note.drive_url || extractDriveUrl(note.body);
             const cleanBody = cleanNoteBody(note.body, driveUrl);
@@ -3421,10 +3469,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             );
           })}
 
-          {!filtered.length && !permittedLectureMaterials.length && (
+          {!displayedNotes.length && !displayedMaterials.length && (
             <div className="card portal-empty">
               {isNotesMode ? <FileText size={24} /> : <CheckCircle2 size={24} />}
-              <strong>{isNotesMode ? "No notes shared yet" : "No tasks assigned"}</strong>
+              <strong>{isNotesMode ? "No notes in this course yet" : "No tasks in this course yet"}</strong>
               <span>
                 {isNotesMode
                   ? "Course notes, study guides, and permitted learning documents for your account will appear here."
@@ -3434,19 +3482,19 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         </section>
 
-        {permittedLectureMaterials.length > 0 && (
+        {displayedMaterials.length > 0 && (
           <div style={{ marginTop: "32px" }}>
             <div className="course-session-heading" style={{ marginBottom: "14px" }}>
               <div className="course-session-title">
                 <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <BookOpen size={16} /> Course Lecture Notes &amp; Study Guides
                 </span>
-                <span className="course-session-pill">{permittedLectureMaterials.length} Permitted</span>
+                <span className="course-session-pill">{displayedMaterials.length} Permitted</span>
               </div>
             </div>
 
             <section className="portal-list">
-              {permittedLectureMaterials.map((mat) => {
+              {displayedMaterials.map((mat) => {
                 const course = coursesById[mat.course_id];
                 const docType = mat.drive_url ? getDriveDocTypeLabel(mat.drive_url) : "PDF Document";
 
@@ -3534,6 +3582,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
             </section>
           </div>
         )}
+        </CourseDrilldownShell>
       </div>
     );
   }
@@ -4573,7 +4622,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                   )}
                   {isLabEligibleCourse(course) && (
                     <button type="button" className="button primary compact" onClick={() => navigate("Code Lab")}>
-                      <Code2 size={13} /> {isAbapLabCourse(course) ? "Open ABAP Lab" : "Open Code Lab"}
+                      <Code2 size={13} /> Open Code Lab
                     </button>
                   )}
                   <button
@@ -4950,7 +4999,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
                       </button>
                       {labEligible ? (
                         <button type="button" className="button primary compact" onClick={() => navigate("Code Lab")}>
-                          <Code2 size={12} /> {isAbapLabCourse(course) ? "ABAP Lab" : "Code Lab"}
+                          <Code2 size={12} /> Code Lab
                         </button>
                       ) : (
                         <button type="button" className="button compact" onClick={() => navigate("Drive & Files")}>
@@ -5176,7 +5225,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     Internships: ["Internship Track", "My Internship Session", "Access your internship projects, mentor, tasks, attendance, syllabus, and trainer feedback."],
     "My Trainer": ["Faculty & Mentorship", "My Trainer & Reviews", "View your assigned trainer profile and share your review."],
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
-    "Code Lab": ["IT & SAP ABAP Practice Environment", "Code Lab & Compiler", "Run SAP ABAP S/4HANA (MARA, ACDOCA, SFLIGHT), Python, Java, C/C++, SQL, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
+    "Code Lab": ["IT Practice Environment", "Code Lab & Compiler", "Run Python, Java, C/C++, SQL, Data Analytics, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
     Activity: ["Offline practice", "SAP Activities", "Play short SAP learning games without connecting to a live SAP server."],
     Tasks: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
     Notes: ["Academic coursework", "My Notes", "Access class notes, study guides, and permitted learning documents."],
