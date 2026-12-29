@@ -22326,11 +22326,29 @@ html[data-theme="dark"] .trainer-att-search-box svg {
   color: #16a34a;
 }
 
+.trainer-att-bulk-present:hover:not(:disabled) {
+  background: #dcfce7 !important;
+  border-color: #86efac !important;
+  color: #166534 !important;
+}
+
 .trainer-att-bulk-holiday {
   background: #ede9fe !important;
   color: #6d28d9 !important;
   border-color: #ddd6fe !important;
   font-weight: 600 !important;
+}
+
+.trainer-att-bulk-holiday:hover:not(:disabled) {
+  background: #ddd6fe !important;
+  border-color: #c4b5fd !important;
+  color: #5b21b6 !important;
+}
+
+.trainer-att-bulk-actions .button:not(.trainer-att-bulk-present):not(.trainer-att-bulk-holiday):hover:not(:disabled) {
+  background: #e0e7ff !important;
+  border-color: #a5b4fc !important;
+  color: #3730a3 !important;
 }
 
 .trainer-att-bulk-holiday svg {
@@ -22381,10 +22399,19 @@ html[data-theme="dark"] .trainer-att-search-box svg {
 
 .trainer-att-row {
   border-bottom: 1px solid var(--line);
+  transition: background-color 0.14s ease;
+}
+
+.trainer-att-row:hover td {
+  background: #eef2ff !important;
 }
 
 .trainer-att-row.is-locked {
   background: rgba(240, 253, 244, 0.55);
+}
+
+.trainer-att-row.is-locked:hover td {
+  background: rgba(220, 252, 231, 0.72) !important;
 }
 
 .trainer-att-student-cell,
@@ -22523,8 +22550,11 @@ html[data-theme="dark"] .trainer-att-search-box svg {
   border-radius: 6px !important;
 }
 
-.trainer-att-seg-btn:hover:not(:disabled):not(.is-active) {
-  background: rgba(15, 23, 42, 0.06) !important;
+.trainer-att-seg-btn:hover:not(:disabled):not(.is-active),
+.trainer-att-status-btn:hover:not(:disabled):not(.is-active) {
+  background: #e0e7ff !important;
+  border-color: #a5b4fc !important;
+  color: #3730a3 !important;
 }
 
 .trainer-att-seg-btn:disabled {
@@ -22541,12 +22571,26 @@ html[data-theme="dark"] .trainer-att-search-box svg {
   font-weight: 700 !important;
 }
 
+.trainer-att-seg-btn.is-present:hover:not(:disabled),
+.trainer-att-status-btn.is-present:hover:not(:disabled) {
+  background: #15803d !important;
+  border-color: #15803d !important;
+  color: #ffffff !important;
+}
+
 .trainer-att-seg-btn.is-late,
 .trainer-att-status-btn.is-late {
   background: #d97706 !important;
   border-color: #d97706 !important;
   color: #ffffff !important;
   font-weight: 700 !important;
+}
+
+.trainer-att-seg-btn.is-late:hover:not(:disabled),
+.trainer-att-status-btn.is-late:hover:not(:disabled) {
+  background: #b45309 !important;
+  border-color: #b45309 !important;
+  color: #ffffff !important;
 }
 
 .trainer-att-seg-btn.is-absent,
@@ -22557,12 +22601,26 @@ html[data-theme="dark"] .trainer-att-search-box svg {
   font-weight: 700 !important;
 }
 
+.trainer-att-seg-btn.is-absent:hover:not(:disabled),
+.trainer-att-status-btn.is-absent:hover:not(:disabled) {
+  background: #b91c1c !important;
+  border-color: #b91c1c !important;
+  color: #ffffff !important;
+}
+
 .trainer-att-seg-btn.is-holiday,
 .trainer-att-status-btn.is-holiday {
   background: #7c3aed !important;
   border-color: #7c3aed !important;
   color: #ffffff !important;
   font-weight: 700 !important;
+}
+
+.trainer-att-seg-btn.is-holiday:hover:not(:disabled),
+.trainer-att-status-btn.is-holiday:hover:not(:disabled) {
+  background: #6d28d9 !important;
+  border-color: #6d28d9 !important;
+  color: #ffffff !important;
 }
 
 .trainer-att-status-btn:disabled {
@@ -22643,10 +22701,28 @@ html[data-theme="dark"] .trainer-att-bulk-present svg {
   color: #4ade80 !important;
 }
 
+html[data-theme="dark"] .trainer-att-bulk-present:hover:not(:disabled) {
+  background: rgba(22, 163, 74, 0.22) !important;
+  border-color: rgba(74, 222, 128, 0.45) !important;
+  color: #86efac !important;
+}
+
 html[data-theme="dark"] .trainer-att-bulk-holiday {
   background: rgba(124, 58, 237, 0.2) !important;
   border-color: rgba(167, 139, 250, 0.42) !important;
   color: #ddd6fe !important;
+}
+
+html[data-theme="dark"] .trainer-att-bulk-holiday:hover:not(:disabled) {
+  background: rgba(124, 58, 237, 0.34) !important;
+  border-color: rgba(196, 181, 253, 0.58) !important;
+  color: #ede9fe !important;
+}
+
+html[data-theme="dark"] .trainer-att-bulk-actions .button:not(.trainer-att-bulk-present):not(.trainer-att-bulk-holiday):hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.22) !important;
+  border-color: rgba(129, 140, 248, 0.45) !important;
+  color: #e0e7ff !important;
 }
 
 html[data-theme="dark"] .trainer-att-bulk-holiday svg {
@@ -22667,8 +22743,16 @@ html[data-theme="dark"] .trainer-att-row {
   border-bottom-color: #243247 !important;
 }
 
+html[data-theme="dark"] .trainer-att-row:hover td {
+  background: rgba(99, 102, 241, 0.14) !important;
+}
+
 html[data-theme="dark"] .trainer-att-row.is-locked {
   background: rgba(16, 185, 129, 0.12) !important;
+}
+
+html[data-theme="dark"] .trainer-att-row.is-locked:hover td {
+  background: rgba(16, 185, 129, 0.2) !important;
 }
 
 html[data-theme="dark"] .trainer-att-batch-pill.is-weekday {
@@ -22692,9 +22776,11 @@ html[data-theme="dark"] .trainer-att-seg-btn:not(.is-active) {
   color: #cbd5e1 !important;
 }
 
-html[data-theme="dark"] .trainer-att-seg-btn:hover:not(:disabled):not(.is-active) {
-  background: rgba(148, 163, 184, 0.16) !important;
-  color: #f8fafc !important;
+html[data-theme="dark"] .trainer-att-seg-btn:hover:not(:disabled):not(.is-active),
+html[data-theme="dark"] .trainer-att-status-btn:hover:not(:disabled):not(.is-active) {
+  background: rgba(99, 102, 241, 0.24) !important;
+  border-color: rgba(129, 140, 248, 0.45) !important;
+  color: #e0e7ff !important;
 }
 
 html[data-theme="dark"] .trainer-att-seg-btn:disabled {
@@ -22828,161 +22914,6 @@ html[data-theme="dark"] .trainer-att-status-btn.is-holiday {
 .trainer-myprofile-name-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.trainer-myprofile-name-row h2 {
-  margin: 0;
-  font-size: 20px;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
-.trainer-myprofile-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.trainer-myprofile-meta > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  overflow-wrap: anywhere;
-}
-
-.trainer-myprofile-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.trainer-myprofile-stat-pill {
-  font-size: 12px !important;
-  padding: 5px 10px !important;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.trainer-rating-pill {
-  background: #fef3c7 !important;
-  color: #92400e !important;
-  border: 1px solid #fde68a !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-  font-size: 12px !important;
-  padding: 5px 10px !important;
-}
-
-.trainer-myprofile-panel-head {
-  margin-bottom: 14px;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.trainer-myprofile-session-title,
-.trainer-myprofile-section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.trainer-myprofile-timer-badge {
-  font-variant-numeric: tabular-nums;
-  font-size: 12px !important;
-}
-
-.trainer-myprofile-session-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.trainer-myprofile-stats-row {
-  margin-bottom: 16px;
-}
-
-.trainer-myprofile-history-bar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.trainer-myprofile-history-badges,
-.trainer-myprofile-history-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  align-items: center;
-}
-
-.trainer-myprofile-empty-cell {
-  text-align: center;
-  padding: 18px !important;
-  color: var(--muted);
-}
-
-.trainer-myprofile-empty {
-  padding: 18px;
-}
-
-.trainer-myprofile-key-icon {
-  color: #4f46e5;
-}
-
-.trainer-myprofile-pw-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 12px;
-  align-items: end;
-}
-
-.trainer-myprofile-pw-field {
-  margin: 0 !important;
-  min-width: 0;
-}
-
-.trainer-myprofile-pw-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.trainer-myprofile-pw-row input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.trainer-myprofile-pw-toggle {
-  flex-shrink: 0;
-  min-height: 38px;
-  min-width: 38px;
-  justify-content: center;
-  padding: 0 10px;
-}
-
-.trainer-myprofile-pw-submit {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.trainer-myprofile-form-error {
-  margin-top: 10px;
 }
 
 .trainer-review-card {
@@ -28106,7 +28037,7 @@ html[data-festival]:not([data-festival="none"]) .auth-page .button.primary:hover
   filter: brightness(1.04);
 }
 
-html[data-festival]:not([data-festival="none"]) .app-shell .button:not(.primary):not(.danger):not(.danger-outline):not(.is-on):not(.is-off):not(.button-approve-accent):hover:not(:disabled) {
+html[data-festival]:not([data-festival="none"]) .app-shell .button:not(.primary):not(.danger):not(.danger-outline):not(.is-on):not(.is-off):not(.button-approve-accent):not(.trainer-att-seg-btn):not(.trainer-att-status-btn):not(.trainer-att-bulk-present):not(.trainer-att-bulk-holiday):hover:not(:disabled) {
   border-color: var(--fest-sec-bd) !important;
   background: var(--fest-sec-bg) !important;
 }

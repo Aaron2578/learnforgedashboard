@@ -3988,8 +3988,8 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
                   onClick={() => setAttendanceStatusFilter(pill.key)}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                     active
-                      ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
-                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      ? "border-indigo-600 bg-indigo-600 text-white shadow-xs hover:bg-indigo-700"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500/40 dark:hover:bg-indigo-950/60"
                   }`}
                 >
                   <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : pill.dot}`} aria-hidden="true" />
@@ -4384,6 +4384,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <CourseDrilldownShell
           moduleKey={isNotesMode ? "notes" : "tasks"}
           courses={myTrainerCourses}
+          fallbackCourses={courses}
           items={visibleGroups}
           getCourseId={(g) => g.primary?.course_id || null}
           getItemDone={isNotesMode ? null : (g) => Boolean(g.allCompleted)}
@@ -4964,6 +4965,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <CourseDrilldownShell
           moduleKey="assignments"
           courses={myTrainerCourses}
+          fallbackCourses={courses}
           items={filteredAssignments}
           selectedCourseId={courseDrilldownId}
           onSelectCourse={setCourseDrilldownId}
@@ -6838,6 +6840,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         <CourseDrilldownShell
           moduleKey="tests"
           courses={myTrainerCourses}
+          fallbackCourses={courses}
           items={filteredTests}
           selectedCourseId={courseDrilldownId}
           onSelectCourse={setCourseDrilldownId}

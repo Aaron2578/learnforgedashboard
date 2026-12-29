@@ -305,7 +305,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }, [activeView]);
 
   const studentHubCourses = useMemo(
-    () => (enrolledCourseIds.size > 0 ? courses.filter((c) => enrolledCourseIds.has(c.id)) : courses),
+    () => courses.filter((c) => enrolledCourseIds.has(c.id)),
     [courses, enrolledCourseIds]
   );
   const [selectedFileByAssignment, setSelectedFileByAssignment] = useState({});
@@ -1776,6 +1776,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <CourseDrilldownShell
         moduleKey="assignments"
         courses={studentHubCourses}
+        fallbackCourses={courses}
         items={filteredAssignments}
         getItemDone={(item) => submissionByAssignment.has(item.id)}
         selectedCourseId={courseDrilldownId}
@@ -2141,6 +2142,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       <CourseDrilldownShell
         moduleKey="tests"
         courses={studentHubCourses}
+        fallbackCourses={courses}
         items={filteredTests}
         getItemDone={(t) => attemptByTest.has(t.id)}
         selectedCourseId={courseDrilldownId}
@@ -2335,19 +2337,23 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }
 
   function renderMaterials() {
-    // 1. Direct course materials permitted to this student
+    // 1. Direct course materials permitted to this student & scoped to their assigned courses
     const directMaterials = materials.filter((item) => {
       const isPermitted = permittedMaterialIds.has(item.id);
       if (!isPermitted) return false;
+      if (item.course_id && !enrolledCourseIds.has(item.course_id)) return false;
       const course = coursesById[item.course_id];
       return `${item.title} ${item.description || ""} ${item.category} ${course?.name ?? ""} ${course?.code ?? ""}`
         .toLowerCase()
         .includes(query.trim().toLowerCase());
     });
 
-    // 2. Also include any Google Drive attachments from student's notes
+    // 2. Also include any Google Drive attachments from student's assigned course notes
     const noteDriveItems = notes
-      .filter((n) => n.drive_url || extractDriveUrl(n.body))
+      .filter((n) => {
+        if (isNoteRecord(n) && (!n.course_id || !enrolledCourseIds.has(n.course_id))) return false;
+        return Boolean(n.drive_url || extractDriveUrl(n.body));
+      })
       .map((n) => {
         const driveUrl = n.drive_url || extractDriveUrl(n.body);
         const matchingMat = n.material_id
@@ -3248,30 +3254,23 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   function renderNotesOrTasks(mode) {
     const isNotesMode = mode === "notes";
-    const sessionItems = notes.filter((n) => (isNotesMode ? isNoteRecord(n) : isTaskRecord(n)));
+    const sessionItems = notes.filter((n) => {
+      if (!(isNotesMode ? isNoteRecord(n) : isTaskRecord(n))) return false;
+      // In Notes, strictly show only notes belonging to the student's assigned/enrolled courses
+      if (isNotesMode) {
+        return Boolean(n.course_id && enrolledCourseIds.has(n.course_id));
+      }
+      return true;
+    });
     const filtered = sessionItems.filter((note) =>
       `${note.title} ${note.body} ${note.category || ""} ${coursesById[note.course_id]?.name ?? ""}`
         .toLowerCase()
         .includes(query.trim().toLowerCase())
     );
 
-    const permittedLectureMaterials = isNotesMode
-      ? materials.filter((m) => {
-          // Only show course materials explicitly permitted to this student
-          if (!permittedMaterialIds.has(m.id)) return false;
-          // Avoid duplicate display if already present in student_notes
-          const alreadyInNotes = sessionItems.some(
-            (n) => n.material_id === m.id || n.title.toLowerCase() === m.title.toLowerCase()
-          );
-          if (alreadyInNotes) return false;
-          const matchesSearch = `${m.title} ${m.description || ""}`.toLowerCase().includes(query.trim().toLowerCase());
-          return matchesSearch;
-        })
-      : [];
-
     const displayedNotes = filterItemsByCourseSelection(filtered, courseDrilldownId);
-    const displayedMaterials = filterItemsByCourseSelection(permittedLectureMaterials, courseDrilldownId);
-    const shellItems = isNotesMode ? [...filtered, ...permittedLectureMaterials] : filtered;
+    const displayedMaterials = [];
+    const shellItems = filtered;
 
     return (
       <div className="student-notes-section">
@@ -3737,7 +3736,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const submittedCount = submissions.length;
     const completedTests = attempts.length;
     const upcomingAssignments = allowedAssignments.filter((item) => !isPast(item.due_at) && !submissionByAssignment.has(item.id)).length;
-    const studentOnlyNotes = notes.filter(isNoteRecord);
+    const studentOnlyNotes = notes.filter((n) => isNoteRecord(n) && Boolean(n.course_id && enrolledCourseIds.has(n.course_id)));
     const studentOnlyTasks = notes.filter(isTaskRecord);
     const pendingTasksCount = studentOnlyTasks.filter((n) => n.status !== "completed").length;
 

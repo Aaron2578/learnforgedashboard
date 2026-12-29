@@ -77,6 +77,7 @@ export function filterItemsByCourseSelection(items = [], selectedCourseId, getCo
 export default function CourseDrilldownShell({
   moduleKey = "notes",
   courses = [],
+  fallbackCourses = [],
   items = [],
   selectedCourseId = null,
   onSelectCourse,
@@ -143,21 +144,44 @@ export default function CourseDrilldownShell({
     };
   });
 
-  // Include orphan course_id items if course record is missing from `courses` array
+  // Include orphan course_id items if course record is missing from primary `courses` array
   const knownCourseIds = new Set(courses.map((c) => c.id));
+  const fallbackById = new Map((fallbackCourses || []).map((c) => [c.id, c]));
+  let fallbackColorIdx = courses.length;
   for (const [cid, list] of itemsByCourse.entries()) {
     if (!knownCourseIds.has(cid)) {
-      courseEntries.push({
-        id: cid,
-        title: "Course Resources",
-        code: String(cid).slice(0, 8).toUpperCase(),
-        batch: "Assigned Cohort",
-        instructor: "Faculty",
-        accent: theme.accentBar,
-        items: list,
-        doneCount: getItemDone ? list.filter(getItemDone).length : null,
-        progress: null,
-      });
+      const resolvedCourse = fallbackById.get(cid);
+      const doneCount = getItemDone ? list.filter(getItemDone).length : null;
+      const progress =
+        doneCount !== null && list.length > 0
+          ? Math.round((doneCount / list.length) * 100)
+          : null;
+      if (resolvedCourse) {
+        courseEntries.push({
+          id: cid,
+          title: resolvedCourse.name || resolvedCourse.title || "Untitled Course",
+          code: resolvedCourse.code || "COURSE",
+          batch: resolvedCourse.schedule || resolvedCourse.department || "Active Cohort",
+          instructor: resolvedCourse.instructor || "Assigned Instructor",
+          accent: COURSE_ACCENTS[fallbackColorIdx % COURSE_ACCENTS.length],
+          items: list,
+          doneCount,
+          progress,
+        });
+        fallbackColorIdx += 1;
+      } else {
+        courseEntries.push({
+          id: cid,
+          title: "Shared Course Materials",
+          code: "COURSE",
+          batch: "Assigned to You",
+          instructor: "Assigned Faculty",
+          accent: theme.accentBar,
+          items: list,
+          doneCount,
+          progress,
+        });
+      }
     }
   }
 
