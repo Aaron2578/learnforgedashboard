@@ -25473,14 +25473,14 @@ html[data-theme="dark"] .festival-fx-christmas .festival-fx-particle {
 
 .festival-santa-sleigh-svg {
   display: block;
-  width: 118px;
-  height: 68px;
+  width: 92px;
+  height: 52px;
   overflow: visible;
 }
 
 .festival-santa-flyby-reindeer {
   display: inline-block;
-  font-size: 21px;
+  font-size: 17px;
   transform-origin: center bottom;
   animation: festivalReindeerGallop 0.8s ease-in-out infinite alternate;
 }
@@ -25502,6 +25502,496 @@ html[data-theme="dark"] .festival-fx-christmas .festival-fx-particle {
 @keyframes festivalSleighTrail {
   from { opacity: 0.55; transform: scale(0.9); }
   to { opacity: 1; transform: scale(1.1); }
+}
+
+@keyframes festivalNewYearStarFlyby {
+  0% {
+    transform: translate3d(-110%, 10px, 0) scale(0.92);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 110%), -10px, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes festivalNewYearStarSpin {
+  0% { transform: rotate(-10deg) scale(0.96); }
+  50% { transform: rotate(12deg) scale(1.08); }
+  100% { transform: rotate(-10deg) scale(0.96); }
+}
+
+.festival-ny-star-flyby {
+  position: fixed;
+  top: max(70px, calc(env(safe-area-inset-top, 0px) + 22px));
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100vw;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 46;
+  animation: festivalNewYearStarFlyby 9s linear 1 forwards;
+}
+
+.festival-ny-star-tail {
+  width: 76px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0) 0%, rgba(250, 204, 21, 0.78) 65%, #fef08a 100%);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.65);
+}
+
+.festival-ny-star-sparkles {
+  color: #f59e0b;
+  font-size: 12px;
+  letter-spacing: 2px;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.75);
+}
+
+.festival-ny-star-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 0 10px rgba(250, 204, 21, 0.85));
+  animation: festivalNewYearStarSpin 0.9s ease-in-out infinite;
+}
+
+.festival-ny-star-svg {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+
+.festival-ny-star-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #4f46e5;
+  text-shadow: 0 1px 2px #ffffff, 0 0 10px rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="dark"] .festival-ny-star-tag {
+  color: #fde047;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.95), 0 0 10px rgba(250, 204, 21, 0.45);
+}
+
+@keyframes festivalPongalCartRace {
+  0% {
+    transform: translate3d(-110%, 6px, 0) scale(0.95);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 110%), 6px, 0) scale(0.98);
+    opacity: 0;
+  }
+}
+
+@keyframes festivalPongalWheelSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes festivalPongalBullGallop {
+  from { transform: translateY(1px) rotate(-0.8deg); }
+  to { transform: translateY(-3px) rotate(1.2deg); }
+}
+
+.festival-pongal-flyby {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top, 0px) + 20px));
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100vw;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 46;
+  animation: festivalPongalCartRace 15s linear 1 forwards;
+}
+
+.festival-pongal-flyby-trail {
+  font-size: 16px;
+  animation: festivalSleighTrail 1.1s ease-in-out infinite alternate;
+}
+
+.festival-pongal-flyby-cart {
+  display: inline-block;
+}
+
+.festival-pongal-cart-svg {
+  display: block;
+  width: 240px;
+  height: 67px;
+  overflow: visible;
+}
+
+.festival-pongal-walker {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+  animation: festivalPongalBullGallop 0.46s ease-in-out infinite alternate;
+}
+
+.festival-pongal-steam {
+  animation: festivalSleighTrail 0.9s ease-in-out infinite alternate;
+}
+
+.festival-pongal-wheel {
+  animation: festivalPongalWheelSpin 0.55s linear infinite;
+}
+
+.festival-pongal-bulls,
+.festival-pongal-bulls-back {
+  transform-origin: 185px 62px;
+  animation: festivalPongalBullGallop 0.42s ease-in-out infinite alternate;
+}
+
+.festival-pongal-bulls-back {
+  animation-delay: 0.14s;
+}
+
+@keyframes festivalCowLegSwingA {
+  0% { transform: rotate(-28deg); }
+  100% { transform: rotate(24deg); }
+}
+
+@keyframes festivalCowLegSwingB {
+  0% { transform: rotate(24deg); }
+  100% { transform: rotate(-28deg); }
+}
+
+@keyframes festivalCowTailSwish {
+  0% { transform: rotate(-8deg); }
+  100% { transform: rotate(18deg); }
+}
+
+.festival-cow-leg {
+  transform-box: fill-box;
+  transform-origin: 50% 8%;
+}
+
+.festival-cow-leg.leg-a {
+  animation: festivalCowLegSwingA 0.36s ease-in-out infinite alternate;
+}
+
+.festival-cow-leg.leg-b {
+  animation: festivalCowLegSwingB 0.36s ease-in-out infinite alternate;
+}
+
+.festival-cow-tail {
+  transform-box: fill-box;
+  transform-origin: 90% 10%;
+  animation: festivalCowTailSwish 0.45s ease-in-out infinite alternate;
+}
+
+.festival-pongal-flyby-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #b45309;
+  text-shadow: 0 1px 2px #ffffff, 0 0 8px rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="dark"] .festival-pongal-flyby-tag {
+  color: #fbbf24;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.95), 0 0 10px rgba(250, 204, 21, 0.45);
+}
+
+@keyframes festivalPatrioticMarchFlyby {
+  0% {
+    transform: translate3d(-110%, 6px, 0) scale(0.95);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 110%), 6px, 0) scale(0.98);
+    opacity: 0;
+  }
+}
+
+@keyframes festivalMarchLegA {
+  0% { transform: rotate(-28deg); }
+  100% { transform: rotate(28deg); }
+}
+
+@keyframes festivalMarchLegB {
+  0% { transform: rotate(28deg); }
+  100% { transform: rotate(-28deg); }
+}
+
+@keyframes festivalMarchArmA {
+  0% { transform: rotate(24deg); }
+  100% { transform: rotate(-26deg); }
+}
+
+@keyframes festivalMarchArmB {
+  0% { transform: rotate(-24deg); }
+  100% { transform: rotate(26deg); }
+}
+
+@keyframes festivalFlagWave {
+  0% { transform: skewY(-2deg) scaleX(0.98); }
+  50% { transform: skewY(3deg) scaleX(1.03); }
+  100% { transform: skewY(-2deg) scaleX(0.98); }
+}
+
+.festival-patriotic-flyby {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top, 0px) + 20px));
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100vw;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 46;
+  animation: festivalPatrioticMarchFlyby 12s linear 1 forwards;
+}
+
+@keyframes festivalHoliPuff {
+  0% { transform: translateY(2px) scale(0.92); opacity: 0.78; }
+  100% { transform: translateY(-6px) scale(1.08); opacity: 1; }
+}
+
+@keyframes festivalHoliSplash {
+  0% { transform: scaleX(0.94) translateX(-2px); opacity: 0.85; }
+  100% { transform: scaleX(1.06) translateX(4px); opacity: 1; }
+}
+
+@keyframes festivalHoliJet {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -26; }
+}
+
+@keyframes festivalHoliArmToss {
+  0% { transform: rotate(-10deg); }
+  100% { transform: rotate(12deg); }
+}
+
+@keyframes festivalDiwaliFirework {
+  0% { transform: scale(0.55); opacity: 0.45; }
+  65% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1.22); opacity: 0.25; }
+}
+
+@keyframes festivalDiwaliSpark {
+  0% { transform: scale(0.8) rotate(-8deg); opacity: 0.72; }
+  100% { transform: scale(1.2) rotate(10deg); opacity: 1; }
+}
+
+@keyframes festivalDiwaliJet {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: 22; }
+}
+
+.festival-holi-walker {
+  transform-box: fill-box;
+  transform-origin: 50% 92%;
+  animation: festivalPongalBullGallop 0.42s ease-in-out infinite alternate;
+}
+
+.festival-holi-arm {
+  transform-box: fill-box;
+  transform-origin: 20% 85%;
+  animation: festivalHoliArmToss 0.6s ease-in-out infinite alternate;
+}
+
+.festival-holi-jet {
+  animation: festivalHoliJet 0.55s linear infinite;
+}
+
+.festival-diwali-flyby {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top, 0px) + 20px));
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100vw;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 46;
+  animation: festivalPatrioticMarchFlyby 12s linear 1 forwards;
+}
+
+.festival-diwali-trail {
+  font-size: 13px;
+  animation: festivalSleighTrail 0.9s ease-in-out infinite alternate;
+}
+
+.festival-diwali-scene {
+  display: inline-block;
+}
+
+.festival-diwali-svg {
+  display: block;
+  width: 168px;
+  height: 76px;
+  overflow: visible;
+}
+
+.festival-diwali-firework {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: festivalDiwaliFirework 1.15s ease-out infinite;
+}
+
+.festival-diwali-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: festivalDiwaliSpark 0.38s ease-in-out infinite alternate;
+}
+
+.festival-diwali-jet {
+  animation: festivalDiwaliJet 0.48s linear infinite;
+}
+
+.festival-diwali-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #b45309;
+  text-shadow: 0 1px 2px #ffffff, 0 0 10px rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="dark"] .festival-diwali-tag {
+  color: #fde047;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.95), 0 0 12px rgba(250, 204, 21, 0.55);
+}
+
+.festival-holi-flyby {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top, 0px) + 20px));
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100vw;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 46;
+  animation: festivalPatrioticMarchFlyby 12s linear 1 forwards;
+}
+
+.festival-holi-trail {
+  font-size: 13px;
+  animation: festivalSleighTrail 1s ease-in-out infinite alternate;
+}
+
+.festival-holi-scene {
+  display: inline-block;
+}
+
+.festival-holi-svg {
+  display: block;
+  width: 162px;
+  height: 74px;
+  overflow: visible;
+}
+
+.festival-holi-puff {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: festivalHoliPuff 0.7s ease-in-out infinite alternate;
+}
+
+.festival-holi-splash {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: festivalHoliSplash 0.42s ease-in-out infinite alternate;
+}
+
+.festival-holi-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #db2777;
+  text-shadow: 0 1px 2px #ffffff, 0 0 10px rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="dark"] .festival-holi-tag {
+  color: #f472b6;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.95), 0 0 10px rgba(236, 72, 153, 0.45);
+}
+
+.festival-patriotic-trail {
+  font-size: 13px;
+  animation: festivalSleighTrail 1.1s ease-in-out infinite alternate;
+}
+
+.festival-patriotic-scene {
+  display: inline-block;
+}
+
+.festival-patriotic-svg {
+  display: block;
+  width: 156px;
+  height: 74px;
+  overflow: visible;
+}
+
+.festival-march-body {
+  transform-box: fill-box;
+  transform-origin: 50% 90%;
+  animation: festivalPongalBullGallop 0.36s ease-in-out infinite alternate;
+}
+
+.festival-march-leg {
+  transform-box: fill-box;
+  transform-origin: 50% 6%;
+}
+
+.festival-march-leg.leg-a {
+  animation: festivalMarchLegA 0.36s ease-in-out infinite alternate;
+}
+
+.festival-march-leg.leg-b {
+  animation: festivalMarchLegB 0.36s ease-in-out infinite alternate;
+}
+
+.festival-march-arm {
+  transform-box: fill-box;
+  transform-origin: 50% 10%;
+}
+
+.festival-march-arm.arm-a {
+  animation: festivalMarchArmA 0.36s ease-in-out infinite alternate;
+}
+
+.festival-march-arm.arm-b {
+  animation: festivalMarchArmB 0.36s ease-in-out infinite alternate;
+}
+
+.festival-flag-wave {
+  animation: festivalFlagWave 1.2s ease-in-out infinite;
+}
+
+.festival-patriotic-tag {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ea580c;
+  text-shadow: 0 1px 2px #ffffff, 0 0 10px rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="dark"] .festival-patriotic-tag {
+  color: #fb923c;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.95), 0 0 10px rgba(249, 115, 22, 0.45);
 }
 
 .festival-mascot-card {
@@ -25679,13 +26169,88 @@ html[data-theme="dark"] .festival-mascot-pill {
     font-size: clamp(10px, 3vw, 13px);
   }
 
+  .festival-ny-star-flyby {
+    top: calc(env(safe-area-inset-top, 0px) + 58px);
+    gap: 5px;
+  }
+
+  .festival-ny-star-tail {
+    width: 42px;
+    height: 2.5px;
+  }
+
+  .festival-ny-star-svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .festival-ny-star-tag {
+    font-size: 10.5px;
+  }
+
+  .festival-pongal-flyby {
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    gap: 5px;
+  }
+
+  .festival-pongal-cart-svg {
+    width: clamp(165px, 50vw, 240px);
+    height: auto;
+  }
+
+  .festival-pongal-flyby-tag {
+    font-size: 10.5px;
+  }
+
+  .festival-patriotic-flyby {
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    gap: 5px;
+  }
+
+  .festival-patriotic-svg {
+    width: clamp(112px, 34vw, 156px);
+    height: auto;
+  }
+
+  .festival-patriotic-tag {
+    font-size: 10.5px;
+  }
+
+  .festival-holi-flyby {
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    gap: 5px;
+  }
+
+  .festival-holi-svg {
+    width: clamp(116px, 36vw, 162px);
+    height: auto;
+  }
+
+  .festival-holi-tag {
+    font-size: 10.5px;
+  }
+
+  .festival-diwali-flyby {
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    gap: 5px;
+  }
+
+  .festival-diwali-svg {
+    width: clamp(120px, 38vw, 168px);
+    height: auto;
+  }
+
+  .festival-diwali-tag {
+    font-size: 10.5px;
+  }
+
   .festival-santa-sleigh-svg {
-    width: clamp(76px, 24vw, 118px);
+    width: clamp(64px, 20vw, 92px);
     height: auto;
   }
 
   .festival-santa-flyby-reindeer {
-    font-size: clamp(15px, 5vw, 21px);
+    font-size: clamp(13px, 4vw, 17px);
   }
 
   .festival-mascot-card {
@@ -25760,13 +26325,43 @@ html[data-theme="dark"] .festival-mascot-pill {
 @media (prefers-reduced-motion: reduce) {
   .festival-fx-particle,
   .festival-santa-flyby,
+  .festival-ny-star-flyby,
+  .festival-ny-star-head,
+  .festival-pongal-flyby,
+  .festival-pongal-wheel,
+  .festival-pongal-walker,
+  .festival-pongal-steam,
+  .festival-pongal-bulls,
+  .festival-pongal-bulls-back,
+  .festival-cow-leg,
+  .festival-cow-tail,
+  .festival-patriotic-flyby,
+  .festival-march-body,
+  .festival-march-leg,
+  .festival-march-arm,
+  .festival-flag-wave,
+  .festival-holi-flyby,
+  .festival-holi-walker,
+  .festival-holi-arm,
+  .festival-holi-puff,
+  .festival-holi-splash,
+  .festival-holi-jet,
+  .festival-diwali-flyby,
+  .festival-diwali-firework,
+  .festival-diwali-spark,
+  .festival-diwali-jet,
   .festival-mascot-avatar,
   .festival-santa-arm {
     animation: none !important;
   }
 
   .festival-fx-particles,
-  .festival-santa-flyby {
+  .festival-santa-flyby,
+  .festival-ny-star-flyby,
+  .festival-pongal-flyby,
+  .festival-patriotic-flyby,
+  .festival-holi-flyby,
+  .festival-diwali-flyby {
     display: none !important;
   }
 }
