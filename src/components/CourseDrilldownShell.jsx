@@ -172,9 +172,9 @@ export default function CourseDrilldownShell({
       } else {
         courseEntries.push({
           id: cid,
-          title: "Shared Course Materials",
-          code: "COURSE",
-          batch: "Assigned to You",
+          title: moduleKey === "notes" ? "Assigned Cross-Course Notes" : "Shared Course Materials",
+          code: "ASSIGNED",
+          batch: "Assigned directly to you",
           instructor: "Assigned Faculty",
           accent: theme.accentBar,
           items: list,

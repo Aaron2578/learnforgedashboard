@@ -25,14 +25,14 @@ const ACTIVITIES = [
     title: "T-code Match",
     description: "Match common SAP tasks with their transaction codes.",
     questions: [
-      { prompt: "Which transaction creates a purchase order?", options: ["ME21N", "MM03", "FB03"], answer: 0 },
-      { prompt: "Which transaction displays a material?", options: ["VA01", "MM03", "FB60"], answer: 1 },
-      { prompt: "Which transaction creates a sales order?", options: ["ME23N", "FB03", "VA01"], answer: 2 },
-      { prompt: "Which transaction posts an incoming vendor invoice?", options: ["MM03", "FB60", "VA01"], answer: 1 },
-      { prompt: "Which transaction is commonly used to post a goods movement?", options: ["MIGO", "VF01", "FB03"], answer: 0 },
-      { prompt: "Which transaction displays a purchase order?", options: ["ME21N", "MM03", "ME23N"], answer: 2 },
-      { prompt: "Which transaction displays an accounting document?", options: ["VA01", "FB03", "ME21N"], answer: 1 },
-      { prompt: "Which transaction is used for logistics invoice verification?", options: ["MM03", "MIRO", "VA01"], answer: 1 },
+      { prompt: "Which transaction creates a purchase order?", options: ["ME21N", "MM03", "FB03"] },
+      { prompt: "Which transaction displays a material?", options: ["VA01", "MM03", "FB60"] },
+      { prompt: "Which transaction creates a sales order?", options: ["ME23N", "FB03", "VA01"] },
+      { prompt: "Which transaction posts an incoming vendor invoice?", options: ["MM03", "FB60", "VA01"] },
+      { prompt: "Which transaction is commonly used to post a goods movement?", options: ["MIGO", "VF01", "FB03"] },
+      { prompt: "Which transaction displays a purchase order?", options: ["ME21N", "MM03", "ME23N"] },
+      { prompt: "Which transaction displays an accounting document?", options: ["VA01", "FB03", "ME21N"] },
+      { prompt: "Which transaction is used for logistics invoice verification?", options: ["MM03", "MIRO", "VA01"] },
     ],
   },
   {
@@ -40,14 +40,14 @@ const ACTIVITIES = [
     title: "Process Flow Quest",
     description: "Choose the next step in a familiar SAP business process.",
     questions: [
-      { prompt: "In Procure-to-Pay, what normally follows a purchase requisition?", options: ["Create a purchase order", "Post the customer payment", "Create a sales delivery"], answer: 0 },
-      { prompt: "After goods receipt in Procure-to-Pay, what is commonly checked next?", options: ["Sales order", "Supplier invoice", "Material forecast"], answer: 1 },
-      { prompt: "In Order-to-Cash, what normally follows delivery of goods?", options: ["Customer billing", "Purchase requisition", "Vendor payment"], answer: 0 },
-      { prompt: "What is usually the final financial step in Order-to-Cash?", options: ["Create a material", "Record customer payment", "Create a purchase order"], answer: 1 },
-      { prompt: "In Procure-to-Pay, what document typically authorizes the supplier to provide goods?", options: ["Customer invoice", "Purchase order", "Production order"], answer: 1 },
-      { prompt: "What usually happens after a supplier invoice is verified and posted?", options: ["A sales delivery is created", "A new material is automatically created", "It can be paid according to payment terms"], answer: 2 },
-      { prompt: "In Order-to-Cash, which step usually starts the process?", options: ["Pay a supplier", "Post a goods receipt", "Create a sales order"], answer: 2 },
-      { prompt: "Before a customer invoice can be collected, what normally needs to happen?", options: ["A purchase requisition is approved", "A supplier payment is posted", "The invoice is issued to the customer"], answer: 2 },
+      { prompt: "In Procure-to-Pay, what normally follows a purchase requisition?", options: ["Create a purchase order", "Post the customer payment", "Create a sales delivery"] },
+      { prompt: "After goods receipt in Procure-to-Pay, what is commonly checked next?", options: ["Sales order", "Supplier invoice", "Material forecast"] },
+      { prompt: "In Order-to-Cash, what normally follows delivery of goods?", options: ["Customer billing", "Purchase requisition", "Vendor payment"] },
+      { prompt: "What is usually the final financial step in Order-to-Cash?", options: ["Create a material", "Record customer payment", "Create a purchase order"] },
+      { prompt: "In Procure-to-Pay, what document typically authorizes the supplier to provide goods?", options: ["Customer invoice", "Purchase order", "Production order"] },
+      { prompt: "What usually happens after a supplier invoice is verified and posted?", options: ["A sales delivery is created", "A new material is automatically created", "It can be paid according to payment terms"] },
+      { prompt: "In Order-to-Cash, which step usually starts the process?", options: ["Pay a supplier", "Post a goods receipt", "Create a sales order"] },
+      { prompt: "Before a customer invoice can be collected, what normally needs to happen?", options: ["A purchase requisition is approved", "A supplier payment is posted", "The invoice is issued to the customer"] },
     ],
   },
   {
@@ -55,14 +55,14 @@ const ACTIVITIES = [
     title: "Data Detective",
     description: "Spot the data-quality problem before it causes trouble.",
     questions: [
-      { prompt: "Two vendor records have the same tax ID but different names. What should you do first?", options: ["Delete both records", "Check for a duplicate and verify the source", "Use either record without checking"], answer: 1 },
-      { prompt: "A purchase order has a blank delivery date. What is the clearest issue?", options: ["The vendor has been paid", "Missing required business data", "The material description is too long"], answer: 1 },
-      { prompt: "A spreadsheet lists the same invoice number twice for one vendor. What should you investigate?", options: ["Incorrect sales order", "Possible duplicate invoice", "Missing material group"], answer: 1 },
-      { prompt: "A material row has no unit of measure. Which check is most useful?", options: ["Guess based on the material name", "Remove the material", "Confirm the correct unit with the source record"], answer: 2 },
-      { prompt: "A customer record is missing its country. What should you do before using it for an order?", options: ["Assume it matches the last customer", "Confirm and complete the country from a trusted source", "Enter any country to continue"], answer: 1 },
-      { prompt: "A delivery quantity is greater than the quantity on the order. What should you check?", options: ["Whether the vendor tax ID is unique", "Whether the material has a long description", "Whether the difference is valid and approved"], answer: 2 },
-      { prompt: "A date appears as 03/04/2026 in a file with no date-format note. What is the risk?", options: ["The day and month may be ambiguous", "The date is always invalid", "The value must be a transaction code"], answer: 0 },
-      { prompt: "A bank account number has spaces and dashes in one record but not another. What is a good first step?", options: ["Merge the records immediately", "Normalize the format and verify both records", "Delete the punctuation without checking"], answer: 1 },
+      { prompt: "Two vendor records have the same tax ID but different names. What should you do first?", options: ["Delete both records", "Check for a duplicate and verify the source", "Use either record without checking"] },
+      { prompt: "A purchase order has a blank delivery date. What is the clearest issue?", options: ["The vendor has been paid", "Missing required business data", "The material description is too long"] },
+      { prompt: "A spreadsheet lists the same invoice number twice for one vendor. What should you investigate?", options: ["Incorrect sales order", "Possible duplicate invoice", "Missing material group"] },
+      { prompt: "A material row has no unit of measure. Which check is most useful?", options: ["Guess based on the material name", "Remove the material", "Confirm the correct unit with the source record"] },
+      { prompt: "A customer record is missing its country. What should you do before using it for an order?", options: ["Assume it matches the last customer", "Confirm and complete the country from a trusted source", "Enter any country to continue"] },
+      { prompt: "A delivery quantity is greater than the quantity on the order. What should you check?", options: ["Whether the vendor tax ID is unique", "Whether the material has a long description", "Whether the difference is valid and approved"] },
+      { prompt: "A date appears as 03/04/2026 in a file with no date-format note. What is the risk?", options: ["The day and month may be ambiguous", "The date is always invalid", "The value must be a transaction code"] },
+      { prompt: "A bank account number has spaces and dashes in one record but not another. What is a good first step?", options: ["Merge the records immediately", "Normalize the format and verify both records", "Delete the punctuation without checking"] },
     ],
   },
   {
@@ -70,14 +70,14 @@ const ACTIVITIES = [
     title: "ABAP Logic Sprint",
     description: "Practice reading simple ABAP logic without a live SAP system.",
     questions: [
-      { prompt: "What does `LOOP AT lt_items INTO DATA(ls_item)` do?", options: ["Visits each row in the internal table", "Deletes the whole table", "Creates a database table"], answer: 0 },
-      { prompt: "Which statement skips to the next loop iteration?", options: ["COMMIT WORK", "CONTINUE", "SELECT SINGLE"], answer: 1 },
-      { prompt: "What does `sy-subrc = 0` commonly indicate after a successful operation?", options: ["The program ended", "The operation succeeded", "The internal table is empty"], answer: 1 },
-      { prompt: "Which statement reads data from a database table?", options: ["WRITE", "CLEAR", "SELECT"], answer: 2 },
-      { prompt: "What does `CLEAR lv_count` do?", options: ["Deletes the database table", "Sets the variable to its initial value", "Starts a new loop"], answer: 1 },
-      { prompt: "Which statement adds a row to the end of a standard internal table?", options: ["DELETE DATABASE", "APPEND", "COMMIT WORK"], answer: 1 },
-      { prompt: "What is `IF ... ENDIF` used for?", options: ["Reading every database row", "Declaring a database connection", "Running code only when a condition is met"], answer: 2 },
-      { prompt: "In classic ABAP list processing, what does `WRITE` do?", options: ["Changes a purchase order", "Clears an internal table", "Outputs a value to a list"], answer: 2 },
+      { prompt: "What does `LOOP AT lt_items INTO DATA(ls_item)` do?", options: ["Visits each row in the internal table", "Deletes the whole table", "Creates a database table"] },
+      { prompt: "Which statement skips to the next loop iteration?", options: ["COMMIT WORK", "CONTINUE", "SELECT SINGLE"] },
+      { prompt: "What does `sy-subrc = 0` commonly indicate after a successful operation?", options: ["The program ended", "The operation succeeded", "The internal table is empty"] },
+      { prompt: "Which statement reads data from a database table?", options: ["WRITE", "CLEAR", "SELECT"] },
+      { prompt: "What does `CLEAR lv_count` do?", options: ["Deletes the database table", "Sets the variable to its initial value", "Starts a new loop"] },
+      { prompt: "Which statement adds a row to the end of a standard internal table?", options: ["DELETE DATABASE", "APPEND", "COMMIT WORK"] },
+      { prompt: "What is `IF ... ENDIF` used for?", options: ["Reading every database row", "Declaring a database connection", "Running code only when a condition is met"] },
+      { prompt: "In classic ABAP list processing, what does `WRITE` do?", options: ["Changes a purchase order", "Clears an internal table", "Outputs a value to a list"] },
     ],
   },
   {
@@ -85,14 +85,14 @@ const ACTIVITIES = [
     title: "SAP Module Match",
     description: "Match a business task to the SAP module that supports it.",
     questions: [
-      { prompt: "Which module focuses on financial accounting and external reporting?", options: ["FI", "MM", "PP"], answer: 0 },
-      { prompt: "Which module supports purchasing and inventory management?", options: ["SD", "MM", "HCM"], answer: 1 },
-      { prompt: "Which module handles sales orders and customer deliveries?", options: ["QM", "PP", "SD"], answer: 2 },
-      { prompt: "Which module supports production planning?", options: ["PP", "FI", "HCM"], answer: 0 },
-      { prompt: "Which module is focused on management accounting and cost control?", options: ["MM", "CO", "SD"], answer: 1 },
-      { prompt: "Which module is used for human resources and personnel processes?", options: ["FI", "QM", "HCM"], answer: 2 },
-      { prompt: "Which module supports quality inspections and quality processes?", options: ["CO", "SD", "QM"], answer: 2 },
-      { prompt: "Which module supports maintenance of equipment and technical assets?", options: ["PP", "PM", "FI"], answer: 1 },
+      { prompt: "Which module focuses on financial accounting and external reporting?", options: ["FI", "MM", "PP"] },
+      { prompt: "Which module supports purchasing and inventory management?", options: ["SD", "MM", "HCM"] },
+      { prompt: "Which module handles sales orders and customer deliveries?", options: ["QM", "PP", "SD"] },
+      { prompt: "Which module supports production planning?", options: ["PP", "FI", "HCM"] },
+      { prompt: "Which module is focused on management accounting and cost control?", options: ["MM", "CO", "SD"] },
+      { prompt: "Which module is used for human resources and personnel processes?", options: ["FI", "QM", "HCM"] },
+      { prompt: "Which module supports quality inspections and quality processes?", options: ["CO", "SD", "QM"] },
+      { prompt: "Which module supports maintenance of equipment and technical assets?", options: ["PP", "PM", "FI"] },
     ],
   },
 ];
@@ -139,6 +139,8 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
   const [attemptStatus, setAttemptStatus] = useState("idle");
   const [attemptError, setAttemptError] = useState("");
   const [serverResult, setServerResult] = useState(null);
+  const [builtInFeedback, setBuiltInFeedback] = useState(null);
+  const [checkingBuiltIn, setCheckingBuiltIn] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [tabViolations, setTabViolations] = useState(0);
   const [cameraStatus, setCameraStatus] = useState("Not Required");
@@ -341,6 +343,8 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
     setActivity(nextActivity);
     setQuestionIndex(0);
     setSelectedAnswer(null);
+    setBuiltInFeedback(null);
+    setCheckingBuiltIn(false);
     setAnswersMap({});
     answersMapRef.current = {};
     setScore(0);
@@ -356,7 +360,7 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
     attemptSavedRef.current = false;
   }
 
-  function chooseAnswer(answerIndex) {
+  async function chooseAnswer(answerIndex) {
     if (activity?.quizId) {
       const q = activity.questions[questionIndex];
       const qKey = q?.id || String(questionIndex);
@@ -366,10 +370,37 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
       setSelectedAnswer(answerIndex);
       return;
     }
-    if (selectedAnswer !== null) return;
+    if (selectedAnswer !== null || checkingBuiltIn) return;
     setSelectedAnswer(answerIndex);
-    if (answerIndex === activity.questions[questionIndex].answer) {
-      setScore((current) => current + 1);
+    setCheckingBuiltIn(true);
+    try {
+      if (!supabase) throw new Error("Supabase connection unavailable.");
+      const { data, error } = await supabase.functions.invoke("grade-built-in-activity", {
+        body: {
+          activityId: activity.id,
+          questionIndex,
+          selectedIndex: answerIndex,
+        },
+      });
+      if (error || data?.error) {
+        throw new Error(data?.error || error?.message || "Server grading failed.");
+      }
+      setBuiltInFeedback({
+        correct: Boolean(data.correct),
+        correctIndex: Number(data.correctIndex),
+        error: "",
+      });
+      if (data.correct) {
+        setScore((current) => current + 1);
+      }
+    } catch (err) {
+      setBuiltInFeedback({
+        correct: null,
+        correctIndex: null,
+        error: err?.message || "Could not verify answer on server (deploy grade-built-in-activity).",
+      });
+    } finally {
+      setCheckingBuiltIn(false);
     }
   }
 
@@ -390,6 +421,7 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
       setSelectedAnswer(answersMapRef.current[nextKey] ?? null);
     } else {
       setSelectedAnswer(null);
+      setBuiltInFeedback(null);
     }
   }
 
@@ -518,15 +550,15 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
       <div className="activity-options">
         {question.options.map((option, index) => {
           let optionClass = "activity-option";
-          if (!isCustom && selectedAnswer !== null) {
-            const isCorrect = index === question.answer;
+          if (!isCustom && builtInFeedback && builtInFeedback.correctIndex !== null) {
+            const isCorrect = index === builtInFeedback.correctIndex;
             const wasSelected = index === selectedAnswer;
             optionClass = isCorrect
               ? "activity-option correct"
               : wasSelected
               ? "activity-option incorrect"
               : "activity-option";
-          } else if (isCustom && selectedAnswer === index) {
+          } else if ((isCustom || checkingBuiltIn || builtInFeedback?.error) && selectedAnswer === index) {
             optionClass = "activity-option selected";
           }
           return (
@@ -535,7 +567,7 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
               key={`${question.id || questionIndex}-${index}`}
               type="button"
               onClick={() => chooseAnswer(index)}
-              disabled={!isCustom && selectedAnswer !== null}
+              disabled={!isCustom && (selectedAnswer !== null || checkingBuiltIn)}
             >
               <span>{String.fromCharCode(65 + index)}</span>{option}
             </button>
@@ -562,12 +594,27 @@ export default function StudentActivityView({ supabase, user, canRecordAttempts 
         </div>
       ) : (
         selectedAnswer !== null && (
-          <div className={`activity-feedback ${selectedAnswer === question.answer ? "correct" : "incorrect"}`} role="status">
-            {selectedAnswer === question.answer ? "Correct!" : `Not quite. The answer is ${question.options[question.answer]}.`}
-            <button className="button primary compact" type="button" onClick={advance}>
-              {questionIndex === activity.questions.length - 1 ? "See score" : "Next"} <ArrowRight size={13} />
-            </button>
-          </div>
+          checkingBuiltIn ? (
+            <div className="activity-feedback" role="status">
+              <span>Grading your answer securely on the server…</span>
+            </div>
+          ) : builtInFeedback?.error ? (
+            <div className="activity-feedback incorrect" role="status">
+              <span>{builtInFeedback.error}</span>
+              <button className="button primary compact" type="button" onClick={advance}>
+                {questionIndex === activity.questions.length - 1 ? "See score" : "Next"} <ArrowRight size={13} />
+              </button>
+            </div>
+          ) : builtInFeedback ? (
+            <div className={`activity-feedback ${builtInFeedback.correct ? "correct" : "incorrect"}`} role="status">
+              {builtInFeedback.correct
+                ? "Correct!"
+                : `Not quite. The answer is ${question.options[builtInFeedback.correctIndex]}.`}
+              <button className="button primary compact" type="button" onClick={advance}>
+                {questionIndex === activity.questions.length - 1 ? "See score" : "Next"} <ArrowRight size={13} />
+              </button>
+            </div>
+          ) : null
         )
       )}
     </section>

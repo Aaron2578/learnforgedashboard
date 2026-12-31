@@ -55,7 +55,7 @@ export function getCourseLabRecommendations(coursesList = []) {
         recommended.add("sql");
       }
     }
-    if (/DATA\s*ANALYTICS|PANDAS|NUMPY|DATA\s*SCIENCE/i.test(text)) {
+    if (/DATA\s*ANALY(?:TICS|ST)|PANDAS|NUMPY|DATA\s*SCIENCE/i.test(text)) {
       recommended.add("data-analytics");
       recommended.add("python");
       recommended.add("sql");

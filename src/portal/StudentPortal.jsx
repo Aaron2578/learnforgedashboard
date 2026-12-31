@@ -16,6 +16,7 @@ import KpiTimestampFooter from "../components/KpiTimestampFooter.jsx";
 import BackToTopButton from "../components/BackToTopButton.jsx";
 import StudentActivityView from "../components/StudentActivityView.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import { InstallAppButton } from "../components/InstallAppBanner.jsx";
 import FestivalBanner from "../components/FestivalBanner.jsx";
 import CourseDrilldownShell, { filterItemsByCourseSelection } from "../components/CourseDrilldownShell.jsx";
 import { useColorMode } from "../lib/colorMode.js";
@@ -31,6 +32,7 @@ import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, revie
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
 import { getTrainerAvailabilitySummary, msUntilNextMidnight, toLocalDateIso } from "../lib/trainerSessionUtils.js";
 import { lazyWithRetry } from "../lib/lazyWithRetry.js";
+import { guardQueryResult, formatQueryDiagnostics } from "../lib/queryDiagnostics.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
 
@@ -304,10 +306,13 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     setCourseDrilldownId(null);
   }, [activeView]);
 
-  const studentHubCourses = useMemo(
-    () => courses.filter((c) => enrolledCourseIds.has(c.id)),
-    [courses, enrolledCourseIds]
-  );
+  const studentHubCourses = useMemo(() => {
+    const referencedNoteCourseIds = new Set();
+    for (const n of notes) {
+      if (isNoteRecord(n) && n?.course_id) referencedNoteCourseIds.add(n.course_id);
+    }
+    return courses.filter((c) => enrolledCourseIds.has(c.id) || referencedNoteCourseIds.has(c.id));
+  }, [courses, enrolledCourseIds, notes]);
   const [selectedFileByAssignment, setSelectedFileByAssignment] = useState({});
   const [driveSubTab, setDriveSubTab] = useState("materials");
   const [newSubject, setNewSubject] = useState("");
@@ -487,6 +492,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       .select("assignment_id, can_download")
       .eq("student_id", studentId);
 
+    const queryWarnings = [];
     const [
       assignmentResult,
       submissionResult,
@@ -515,24 +521,24 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           return supabase.from("assignments").select("id, title, description, due_at, course_id, total_marks, question_file_path, question_file_name, question_file_type, question_url, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false });
         }
         return r;
-      }),
-      supabase.from("assignment_submissions").select("id, assignment_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").eq("student_id", studentId),
-      supabase.from("assessments").select("id, title, description, course_id, due_at, external_url, file_path, show_marks, duration_minutes, require_camera, allow_camera_off, track_tab_switches, max_tab_switches, passing_percentage, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }),
-      supabase.from("assessment_attempts").select("id, assessment_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").eq("student_id", studentId),
-      supabase.from("conversations").select("id, subject, created_at").eq("student_id", studentId).order("created_at", { ascending: false }),
-      supabase.from("courses").select("id, name, code, description, department, instructor, trainer_id, schedule, room").order("name"),
-      noteQuery,
-      supabase.from("attendance_records").select("id, course_id, attendance_date, status, note").eq("student_id", studentId).order("attendance_date", { ascending: false }),
-      supabase.from("student_notifications").select("id, title, body, read_at, created_at").eq("student_id", studentId).order("created_at", { ascending: false }),
-      supabase.from("course_materials").select("*").order("created_at", { ascending: false }),
-      supabase.from("download_requests").select("*").eq("student_id", studentId).order("requested_at", { ascending: false }),
+      }).then((r) => guardQueryResult(r, "Assignments", queryWarnings)),
+      supabase.from("assignment_submissions").select("id, assignment_id, answer_text, file_path, submission_type, submission_link, status, submitted_at, grade, feedback, graded_at").eq("student_id", studentId).then((r) => guardQueryResult(r, "Submissions", queryWarnings)),
+      supabase.from("assessments").select("id, title, description, course_id, due_at, external_url, file_path, show_marks, duration_minutes, require_camera, allow_camera_off, track_tab_switches, max_tab_switches, passing_percentage, created_at").eq("published", true).order("due_at", { ascending: true, nullsFirst: false }).then((r) => guardQueryResult(r, "Assessments", queryWarnings)),
+      supabase.from("assessment_attempts").select("id, assessment_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").eq("student_id", studentId).then((r) => guardQueryResult(r, "Test Attempts")),
+      supabase.from("conversations").select("id, subject, created_at").eq("student_id", studentId).order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Messages")),
+      supabase.from("courses").select("id, name, code, description, department, instructor, trainer_id, schedule, room").order("name").then((r) => guardQueryResult(r, "Courses", queryWarnings)),
+      noteQuery.then((r) => guardQueryResult(r, "Notes & Tasks", queryWarnings)),
+      supabase.from("attendance_records").select("id, course_id, attendance_date, status, note").eq("student_id", studentId).order("attendance_date", { ascending: false }).then((r) => guardQueryResult(r, "Attendance", queryWarnings)),
+      supabase.from("student_notifications").select("id, title, body, read_at, created_at").eq("student_id", studentId).order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Notifications")),
+      supabase.from("course_materials").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Materials")),
+      supabase.from("download_requests").select("*").eq("student_id", studentId).order("requested_at", { ascending: false }).then((r) => guardQueryResult(r, "Download Requests")),
       materialRecipientsQuery,
       assessmentRecipientsQuery,
-      fetchCourseEnrollmentsSafe(supabase, studentId).then((r) => (r.error ? { data: [] } : r)),
-      supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => (r.error ? { data: [] } : r)),
+      fetchCourseEnrollmentsSafe(supabase, studentId).then((r) => guardQueryResult(r, "Course Enrollments", queryWarnings)),
+      supabase.from("assignment_recipients").select("assignment_id, student_id").then((r) => guardQueryResult(r, "Assignment Recipients")),
       assignmentDownloadPermissionsQuery,
       supabase.rpc("get_trainer_student_assignments").then((r) => (r.error ? { data: null } : r)),
-      supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => (r.error ? { data: [] } : r)),
+      supabase.from("profiles").select("id, email, full_name, role, timing").eq("role", "trainer").then((r) => guardQueryResult(r, "Trainers")),
       supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       supabase
         .from("profiles")
@@ -556,11 +562,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         .order("attendance_date", { ascending: false })
         .order("login_at", { ascending: false, nullsFirst: false })
         .limit(90)
-        .then((r) => (r.error ? { data: [] } : r)),
+        .then((r) => guardQueryResult(r, "Trainer Sessions")),
     ]);
-    const failed = [assignmentResult, submissionResult, testResult, attemptResult, conversationResult, courseResult, noteResult, attendanceResult, notificationResult, materialResult, requestResult, assignmentDownloadPermissionResult].find((result) => result.error);
-    if (failed) {
-      console.warn("Portal coursework query warning:", failed.error);
+    if (queryWarnings.length > 0) {
+      setError(formatQueryDiagnostics(queryWarnings));
     }
 
     const loadedTests = testResult.data ?? [];
@@ -1607,6 +1612,137 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       await loadPortal(false);
     } catch (requestError) {
       setError(requestError.message || "Your assignment could not be submitted.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitCodeLabToAssignment({
+    assignmentId,
+    fileName,
+    mimeType,
+    codeContent,
+    stdout,
+    stderr,
+    runOk,
+    languageLabel,
+    note,
+  }) {
+    const assignment = allowedAssignments.find((a) => a.id === assignmentId);
+    if (!assignment) throw new Error("Selected assignment is not available.");
+    const previous = submissionByAssignment.get(assignment.id);
+    if (previous?.file_path) {
+      throw new Error("This assignment is already submitted and closed.");
+    }
+
+    const submissionStudentId =
+      isAdminPreview && activeStudent?.id ? activeStudent.id : user?.id || effectiveUser?.id;
+    if (!submissionStudentId) throw new Error("Student account session is missing.");
+
+    const allowFileStorage =
+      assignment.store_submission_in_storage !== false && assignment.submission_mode !== "link";
+    const subMode = allowFileStorage ? "file" : "link";
+
+    const safeFileName = String(fileName || "solution.txt").replace(/[^a-zA-Z0-9._-]/g, "_");
+    const objectPath = `${submissionStudentId}/${assignment.id}/${generateSafeUuid()}-${safeFileName}`;
+    const answerLines = [
+      `[Submitted via LearnForge Code Lab (${languageLabel || "Code"})]`,
+      note ? `Notes: ${note}` : "",
+      stdout ? `\n--- Execution Output ---\n${stdout}` : "",
+      stderr ? `\n--- Errors / Stderr ---\n${stderr}` : "",
+      !allowFileStorage ? `\n--- Source Code (${safeFileName}) ---\n${codeContent}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    let uploadedPath = null;
+
+    try {
+      if (allowFileStorage) {
+        const headerComment =
+          stdout || runOk !== null
+            ? `\n\n/* Code Lab Run (${runOk === false ? "Error" : "Executed"}):\n${(stdout || stderr || "").slice(0, 2000)}\n*/`
+            : "";
+        const payloadText = `${codeContent}${headerComment}`;
+        const codeFile = new File([payloadText], safeFileName, {
+          type: mimeType || "text/plain;charset=utf-8",
+        });
+
+        const { error: uploadError } = await supabase.storage
+          .from("assignment-files")
+          .upload(objectPath, codeFile, {
+            contentType: mimeType || "text/plain;charset=utf-8",
+            upsert: true,
+          });
+
+        if (!uploadError) {
+          uploadedPath = objectPath;
+        } else {
+          const fallbackPath = `${submissionStudentId}/${assignment.id}/submissions/${generateSafeUuid()}-${safeFileName}`;
+          const { error: cmErr } = await supabase.storage
+            .from("course-materials")
+            .upload(fallbackPath, codeFile, {
+              contentType: mimeType || "text/plain;charset=utf-8",
+              upsert: true,
+            });
+          if (cmErr) throw uploadError;
+          uploadedPath = fallbackPath;
+        }
+      }
+
+      const submissionPayload = {
+        assignment_id: assignment.id,
+        student_id: submissionStudentId,
+        answer_text: answerLines || `Submitted ${safeFileName} from Code Lab`,
+        submission_type: subMode === "link" ? "Link" : "File",
+        submission_link: subMode === "link" ? "https://codelab.learnforge.local/inline" : null,
+        file_path: uploadedPath,
+        status: "Completed",
+        submitted_at: new Date().toISOString(),
+      };
+
+      let { error: saveError } = await supabase
+        .from("assignment_submissions")
+        .upsert(submissionPayload, { onConflict: "assignment_id,student_id" });
+
+      if (saveError && (saveError.message?.includes("row-level security") || saveError.code === "42501")) {
+        if (previous?.id) {
+          const updateRes = await supabase
+            .from("assignment_submissions")
+            .update(submissionPayload)
+            .eq("id", previous.id);
+          saveError = updateRes.error;
+        } else {
+          const insertRes = await supabase
+            .from("assignment_submissions")
+            .insert(submissionPayload);
+          saveError = insertRes.error;
+        }
+      }
+
+      if (saveError) {
+        if (uploadedPath) {
+          const loc = parseStorageLocation(uploadedPath, "assignment-files");
+          if (loc.cleanPath) await supabase.storage.from(loc.bucket).remove([loc.cleanPath]).catch(() => {});
+        }
+        throw saveError;
+      }
+
+      setNotice(
+        uploadedPath
+          ? `Code Lab file "${safeFileName}" submitted for "${assignment.title}" and stored in Cloud Storage!`
+          : `Code Lab solution submitted for "${assignment.title}"!`
+      );
+      setSubmissions((prev) => {
+        const filtered = prev.filter(
+          (s) => !(s.assignment_id === assignment.id && s.student_id === submissionStudentId)
+        );
+        return [{ id: previous?.id || generateSafeUuid(), ...submissionPayload }, ...filtered];
+      });
+      await loadPortal(false);
     } finally {
       setBusy(false);
     }
@@ -3254,14 +3390,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
 
   function renderNotesOrTasks(mode) {
     const isNotesMode = mode === "notes";
-    const sessionItems = notes.filter((n) => {
-      if (!(isNotesMode ? isNoteRecord(n) : isTaskRecord(n))) return false;
-      // In Notes, strictly show only notes belonging to the student's assigned/enrolled courses
-      if (isNotesMode) {
-        return Boolean(n.course_id && enrolledCourseIds.has(n.course_id));
-      }
-      return true;
-    });
+    const sessionItems = notes.filter((n) => (isNotesMode ? isNoteRecord(n) : isTaskRecord(n)));
     const filtered = sessionItems.filter((note) =>
       `${note.title} ${note.body} ${note.category || ""} ${coursesById[note.course_id]?.name ?? ""}`
         .toLowerCase()
@@ -3277,6 +3406,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         <CourseDrilldownShell
           moduleKey={isNotesMode ? "notes" : "tasks"}
           courses={studentHubCourses}
+          fallbackCourses={courses}
           items={shellItems}
           getItemDone={isNotesMode ? null : (item) => item.status === "completed"}
           selectedCourseId={courseDrilldownId}
@@ -3736,7 +3866,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const submittedCount = submissions.length;
     const completedTests = attempts.length;
     const upcomingAssignments = allowedAssignments.filter((item) => !isPast(item.due_at) && !submissionByAssignment.has(item.id)).length;
-    const studentOnlyNotes = notes.filter((n) => isNoteRecord(n) && Boolean(n.course_id && enrolledCourseIds.has(n.course_id)));
+    const studentOnlyNotes = notes.filter(isNoteRecord);
     const studentOnlyTasks = notes.filter(isTaskRecord);
     const pendingTasksCount = studentOnlyTasks.filter((n) => n.status !== "completed").length;
 
@@ -5370,6 +5500,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          <InstallAppButton className="topbar-theme-btn" />
           <ColorModeToggle className="topbar-theme-btn" />
           <span
             className="top-avatar"
@@ -5505,7 +5636,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-        {loading ? <LoadingSkeleton variant="overview" label={`Loading coursework for ${activeStudent?.full_name || "student"}…`} /> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<LoadingSkeleton variant="cards" label="Loading IT Code Lab…" />}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <LoadingSkeleton variant="overview" label={`Loading coursework for ${activeStudent?.full_name || "student"}…`} /> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<LoadingSkeleton variant="cards" label="Loading IT Code Lab…" />}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} assignments={allowedAssignments.filter((a) => !submissionByAssignment.get(a.id)?.file_path)} onSubmitToAssignment={handleSubmitCodeLabToAssignment} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 

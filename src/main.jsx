@@ -4,7 +4,11 @@ import AuthGate from "./portal/AuthGate.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import ToastPopup from "./components/ToastPopup.jsx";
 import GlobalSavingOverlay from "./components/SavingOverlay.jsx";
+import InstallAppBanner from "./components/InstallAppBanner.jsx";
+import { initPwaLifecycle } from "./lib/pwaInstall.js";
 import "./tailwind.css";
+
+initPwaLifecycle();
 
 function RequiredFieldPopup() {
   const [message, setMessage] = useState("");
@@ -40,6 +44,7 @@ createRoot(document.getElementById("root")).render(
         <AuthGate />
         <RequiredFieldPopup />
         <GlobalSavingOverlay />
+        <InstallAppBanner />
       </>
     </ErrorBoundary>
   </StrictMode>,

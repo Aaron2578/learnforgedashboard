@@ -67,6 +67,7 @@ import LoadingSkeleton from "../components/LoadingSkeleton.jsx";
 import KpiTimestampFooter from "../components/KpiTimestampFooter.jsx";
 import BackToTopButton from "../components/BackToTopButton.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import { InstallAppButton } from "../components/InstallAppBanner.jsx";
 import FestivalBanner from "../components/FestivalBanner.jsx";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { extractDriveUrl, cleanNoteBody, getDriveDocTypeLabel, getDriveDownloadExportUrl, resolveStorageSignedUrl, uploadDocumentAttachment, triggerDocumentDownload, getSubmissionFileName, deleteStorageAttachment, downloadStorageBlob } from "../lib/driveUtils.js";
@@ -78,6 +79,9 @@ import { useSavingOverlay } from "../lib/savingOverlay.js";
 import EditTrainerModal from "../components/EditTrainerModal.jsx";
 import TrainerProfileReviewsModal, { StarRow } from "../components/TrainerProfileReviewsModal.jsx";
 import TrainerSessionToggleButton from "../components/TrainerSessionToggleButton.jsx";
+import TrainerNotificationMenu from "./sections/TrainerNotificationMenu.jsx";
+import { guardQueryResult, formatQueryDiagnostics } from "../lib/queryDiagnostics.js";
+import { loadReadNotificationKeys, markNotificationKeysRead } from "../lib/notificationSync.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadCsv, formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
 import {
@@ -277,6 +281,18 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       return [];
     }
   });
+  const notifSyncUserId = user?.id || profile?.id || "";
+
+  useEffect(() => {
+    if (!supabase || !notifSyncUserId) return undefined;
+    let active = true;
+    loadReadNotificationKeys(supabase, notifSyncUserId, "trainer_read_notif_ids").then((set) => {
+      if (active) setReadTrainerNotifIds(Array.from(set));
+    });
+    return () => {
+      active = false;
+    };
+  }, [supabase, notifSyncUserId]);
   const trainerNotificationRef = useRef(null);
   const trainerNotifContextRef = useRef({
     myTrainerAssignmentIds: new Set(),
@@ -443,6 +459,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
     setError("");
 
     try {
+      const queryWarnings = [];
       const [
         coursesRes,
         studentsRes,
@@ -464,23 +481,23 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
         reviewsRes,
         trainerSessionsRes,
       ] = await Promise.all([
-        supabase.from("courses").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("profiles").select("*").eq("role", "student").eq("is_approved", true).order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("trainer_students").select("trainer_id, student_id").then((r) => r.error ? { data: [] } : r),
-        supabase.from("profiles").select("id, email, full_name, timing, is_approved").eq("role", "trainer").order("full_name", { ascending: true }).then((r) => r.error ? { data: [] } : r),
-        fetchCourseEnrollmentsSafe(supabase).then((r) => (r.error ? { data: [] } : r)),
-        supabase.from("student_notes").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("course_materials").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("download_requests").select("*").order("requested_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("attendance_records").select("*").order("attendance_date", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("conversations").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("assessments").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("assessment_recipients").select("assessment_id, student_id").then((r) => r.error ? { data: [] } : r),
-        supabase.from("material_recipients").select("material_id, student_id").then((r) => r.error ? { data: [] } : r),
-        supabase.from("assessment_attempts").select("id, assessment_id, student_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").then((r) => r.error ? { data: [] } : r),
-        supabase.from("assignments").select("*").order("created_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("assignment_submissions").select("*").order("submitted_at", { ascending: false }).then((r) => r.error ? { data: [] } : r),
-        supabase.from("assignment_recipients").select("*").then((r) => r.error ? { data: [] } : r),
+        supabase.from("courses").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Courses", queryWarnings)),
+        supabase.from("profiles").select("*").eq("role", "student").eq("is_approved", true).order("full_name", { ascending: true }).then((r) => guardQueryResult(r, "Students", queryWarnings)),
+        supabase.from("trainer_students").select("trainer_id, student_id").then((r) => guardQueryResult(r, "Trainer Assignments")),
+        supabase.from("profiles").select("id, email, full_name, timing, is_approved").eq("role", "trainer").order("full_name", { ascending: true }).then((r) => guardQueryResult(r, "Trainers", queryWarnings)),
+        fetchCourseEnrollmentsSafe(supabase).then((r) => guardQueryResult(r, "Enrollments", queryWarnings)),
+        supabase.from("student_notes").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Notes & Tasks", queryWarnings)),
+        supabase.from("course_materials").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Drive Materials", queryWarnings)),
+        supabase.from("download_requests").select("*").order("requested_at", { ascending: false }).then((r) => guardQueryResult(r, "Download Requests")),
+        supabase.from("attendance_records").select("*").order("attendance_date", { ascending: false }).then((r) => guardQueryResult(r, "Attendance", queryWarnings)),
+        supabase.from("conversations").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Messages")),
+        supabase.from("assessments").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Tests", queryWarnings)),
+        supabase.from("assessment_recipients").select("assessment_id, student_id").then((r) => guardQueryResult(r, "Test Recipients")),
+        supabase.from("material_recipients").select("material_id, student_id").then((r) => guardQueryResult(r, "Material Recipients")),
+        supabase.from("assessment_attempts").select("id, assessment_id, student_id, answers, score, max_score, submitted_at, student_name, roll_number, time_taken_seconds, tab_switch_count, camera_status, submission_reason, proctoring_log, percentage, passed").then((r) => guardQueryResult(r, "Test Attempts")),
+        supabase.from("assignments").select("*").order("created_at", { ascending: false }).then((r) => guardQueryResult(r, "Assignments", queryWarnings)),
+        supabase.from("assignment_submissions").select("*").order("submitted_at", { ascending: false }).then((r) => guardQueryResult(r, "Assignment Submissions", queryWarnings)),
+        supabase.from("assignment_recipients").select("*").then((r) => guardQueryResult(r, "Assignment Recipients")),
         supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
         supabase
           .from("trainer_sessions")
@@ -488,10 +505,12 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
           .order("attendance_date", { ascending: false })
           .order("login_at", { ascending: false, nullsFirst: false })
           .limit(90)
-          .then((r) => (r.error ? { data: [] } : r)),
+          .then((r) => guardQueryResult(r, "Trainer Sessions")),
       ]);
 
-      if (coursesRes.error) console.warn("TrainerPortal courses query warning:", coursesRes.error);
+      if (queryWarnings.length > 0) {
+        setError(formatQueryDiagnostics(queryWarnings));
+      }
       setCourses(coursesRes.data || []);
       setStudents(studentsRes.data || []);
       setTrainerStudents(trainerStudentsRes.data || []);
@@ -1301,6 +1320,7 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
       } catch {}
       return next;
     });
+    void markNotificationKeysRead(supabase, notifSyncUserId, ids, "trainer_read_notif_ids");
   }
 
   function openStudentUploadView(notifId = null) {
@@ -8917,63 +8937,17 @@ export default function TrainerPortal({ user, profile, supabase, onSignOut, onEx
               )}
             </div>
 
+            <InstallAppButton className="topbar-theme-btn" />
             <ColorModeToggle className="topbar-theme-btn" />
-            <div className="notification-wrap" ref={trainerNotificationRef}>
-              <button
-                className="icon-button notification-button"
-                type="button"
-                aria-label={`Student upload notifications${unreadTrainerNotifCount ? `, ${unreadTrainerNotifCount} unread` : ""}`}
-                aria-expanded={trainerNotificationOpen}
-                onClick={() => setTrainerNotificationOpen((open) => !open)}
-                title="Student assignment upload notifications"
-              >
-                <Bell size={16} />
-                {unreadTrainerNotifCount > 0 && <span className="notification-dot" />}
-              </button>
-              {trainerNotificationOpen && (
-                <div className="notification-popover">
-                  <div className="popover-heading">
-                    <strong>Student Upload Alerts</strong>
-                    <button
-                      type="button"
-                      onClick={() => markTrainerNotifsRead(trainerUploadNotifications.map((n) => n.id))}
-                      disabled={!unreadTrainerNotifCount}
-                    >
-                      Mark all read
-                    </button>
-                  </div>
-                  {trainerUploadNotifications.map((item) => (
-                    <div
-                      key={item.id}
-                      className={`notification-item ${item.read ? "read" : ""}`}
-                      style={{ cursor: "pointer" }}
-                      onClick={() => openStudentUploadView(item.id)}
-                    >
-                      <span className="notification-symbol"><Upload size={14} /></span>
-                      <span>
-                        <strong>{item.title}</strong>
-                        <span>{item.body}</span>
-                        <small>{item.time} · Click to open Student Upload</small>
-                      </span>
-                      {!item.read && <i className="unread-dot" />}
-                    </div>
-                  ))}
-                  {!trainerUploadNotifications.length && (
-                    <div className="empty-state">No student assignment uploads yet.</div>
-                  )}
-                  <div style={{ paddingTop: "10px", marginTop: "8px", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "flex-end" }}>
-                    <button
-                      type="button"
-                      className="text-link"
-                      style={{ fontSize: "12px", fontWeight: 700 }}
-                      onClick={() => openStudentUploadView(null)}
-                    >
-                      Open Student Upload Tab →
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <TrainerNotificationMenu
+              notificationRef={trainerNotificationRef}
+              open={trainerNotificationOpen}
+              onToggle={() => setTrainerNotificationOpen((open) => !open)}
+              notifications={trainerUploadNotifications}
+              unreadCount={unreadTrainerNotifCount}
+              onMarkAllRead={() => markTrainerNotifsRead(trainerUploadNotifications.map((n) => n.id))}
+              onOpenStudentUploadView={openStudentUploadView}
+            />
             <span
               className="top-avatar"
               style={{ cursor: "pointer" }}

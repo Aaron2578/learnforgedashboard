@@ -26,6 +26,7 @@ import {
   Sun,
   Terminal,
   Upload,
+  X,
   XCircle,
 } from "lucide-react";
 import BiDashboardStudio from "./BiDashboardStudio.jsx";
@@ -71,6 +72,8 @@ export default function OnlineCompiler({
   recommendedModes = [],
   roleLabel = "Student",
   supabase = null,
+  assignments = [],
+  onSubmitToAssignment = null,
 }) {
   const recommendedSet = useMemo(() => new Set(recommendedModes), [recommendedModes]);
   const initialModeId = useMemo(() => {
@@ -125,6 +128,14 @@ export default function OnlineCompiler({
   const [execResult, setExecResult] = useState(null);
   const [sandboxFrame, setSandboxFrame] = useState(null); // { runId, srcDoc, mode }
   const activeRunIdRef = useRef(null);
+
+  // Code Lab -> Assignment submission modal state
+  const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState("");
+  const [submissionNote, setSubmissionNote] = useState("");
+  const [submittingAssignment, setSubmittingAssignment] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [submitSuccess, setSubmitSuccess] = useState("");
 
   const activeMode = useMemo(() => LAB_MODES.find((m) => m.id === modeId) || LAB_MODES[0], [modeId]);
 
@@ -376,6 +387,73 @@ export default function OnlineCompiler({
     });
   }
 
+  function getBundledSourceForSubmission() {
+    if (modeId === "web") {
+      return {
+        fileName: "codelab-web-project.html",
+        mimeType: "text/html",
+        sourceText: buildWebPreviewHtml({ html: webHtml, css: webCss, js: webJs }).srcDoc,
+      };
+    }
+    if (modeId === "react") {
+      return {
+        fileName: activeMode.fileExt || "App.jsx",
+        mimeType: "text/plain",
+        sourceText: reactCss?.trim()
+          ? `${code}\n\n/* styles.css */\n${reactCss}`
+          : code,
+      };
+    }
+    return {
+      fileName: activeMode.fileExt || "solution.txt",
+      mimeType: "text/plain",
+      sourceText: code,
+    };
+  }
+
+  function openSubmitAssignmentModal() {
+    setSubmitError("");
+    setSubmitSuccess("");
+    if (assignments.length > 0 && !assignments.some((a) => a.id === selectedAssignmentId)) {
+      setSelectedAssignmentId(assignments[0].id);
+    }
+    setSubmitModalOpen(true);
+  }
+
+  async function handleConfirmSubmitAssignment(e) {
+    e.preventDefault();
+    if (!onSubmitToAssignment || !selectedAssignmentId) return;
+    const { fileName, mimeType, sourceText } = getBundledSourceForSubmission();
+    if (!String(sourceText || "").trim()) {
+      setSubmitError("Write your solution code before submitting.");
+      return;
+    }
+    setSubmittingAssignment(true);
+    setSubmitError("");
+    try {
+      const stdoutSnippet = execResult?.stdout ? String(execResult.stdout).trim() : "";
+      const stderrSnippet = execResult?.stderr ? String(execResult.stderr).trim() : "";
+      await onSubmitToAssignment({
+        assignmentId: selectedAssignmentId,
+        fileName,
+        mimeType,
+        codeContent: sourceText,
+        stdout: stdoutSnippet,
+        stderr: stderrSnippet,
+        runOk: execResult ? Boolean(execResult.ok) : null,
+        languageLabel: activeMode.label,
+        note: submissionNote.trim(),
+      });
+      setSubmitSuccess(`Submitted ${fileName} directly from Code Lab!`);
+      setSubmitModalOpen(false);
+      setSubmissionNote("");
+    } catch (err) {
+      setSubmitError(err?.message || "Could not submit your Code Lab solution.");
+    } finally {
+      setSubmittingAssignment(false);
+    }
+  }
+
   function handleDownloadSource() {
     const content =
       modeId === "web"
@@ -593,6 +671,22 @@ export default function OnlineCompiler({
                 {isFullView ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                 <span>{isFullView ? "Exit Full View" : "Full View"}</span>
               </button>
+              {typeof onSubmitToAssignment === "function" && modeId !== "bi-studio" && (
+                <button
+                  type="button"
+                  className="button compact"
+                  onClick={openSubmitAssignmentModal}
+                  disabled={!assignments.length}
+                  title={
+                    assignments.length
+                      ? "Submit this Code Lab program directly to an open assignment"
+                      : "No open assignments available for Code Lab submission"
+                  }
+                >
+                  <Upload size={13} />
+                  <span>{assignments.length ? "Submit to Assignment" : "All Assigned Closed"}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="button primary compiler-run-btn"
@@ -605,6 +699,13 @@ export default function OnlineCompiler({
               </button>
             </div>
           </div>
+
+          {submitSuccess && (
+            <div className="portal-alert success" style={{ margin: "10px 14px 0" }} role="status">
+              <span>{submitSuccess}</span>
+              <button type="button" onClick={() => setSubmitSuccess("")}>Dismiss</button>
+            </div>
+          )}
 
           {/* SQL Schema Strip */}
           {modeId === "sql" && sqlSchema.length > 0 && (
@@ -831,6 +932,102 @@ export default function OnlineCompiler({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {submitModalOpen && typeof onSubmitToAssignment === "function" && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submittingAssignment) setSubmitModalOpen(false);
+          }}
+        >
+          <form
+            className="modal edit-course-modal w-full max-w-[520px] p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="codelab-submit-modal-title"
+            onSubmit={handleConfirmSubmitAssignment}
+          >
+            <div className="modal-heading">
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <span className="portal-item-icon assignment" style={{ width: "36px", height: "36px" }}>
+                  <Upload size={16} />
+                </span>
+                <div>
+                  <h2 id="codelab-submit-modal-title">Submit Code Lab Work</h2>
+                  <p>Attach your {activeMode.label} source code and latest console output directly to an assignment.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="quiet-icon"
+                onClick={() => setSubmitModalOpen(false)}
+                disabled={submittingAssignment}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {submitError && (
+              <div className="portal-alert error" style={{ marginBottom: "12px" }}>
+                <span>{submitError}</span>
+                <button type="button" onClick={() => setSubmitError("")}>Dismiss</button>
+              </div>
+            )}
+
+            <label className="form-field">
+              <span>Select Open Assignment *</span>
+              <select
+                required
+                value={selectedAssignmentId}
+                onChange={(e) => setSelectedAssignmentId(e.target.value)}
+              >
+                {assignments.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="form-field" style={{ marginTop: "12px" }}>
+              <span>Optional Notes for Trainer / Reviewer</span>
+              <textarea
+                rows={3}
+                maxLength={1000}
+                value={submissionNote}
+                onChange={(e) => setSubmissionNote(e.target.value)}
+                placeholder="Explain your approach or edge cases tested..."
+              />
+            </label>
+
+            <div className="assignment-modal-file-note" style={{ marginTop: "12px" }}>
+              <span>
+                Will attach <strong>{getBundledSourceForSubmission().fileName}</strong>
+                {execResult ? (execResult.ok ? " · Latest Run: Passed" : " · Latest Run: Has errors") : " · Not executed yet"}
+              </span>
+            </div>
+
+            <div className="modal-actions assignment-modal-footer" style={{ marginTop: "16px" }}>
+              <div />
+              <div className="assignment-modal-footer-right">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setSubmitModalOpen(false)}
+                  disabled={submittingAssignment}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="button primary" disabled={submittingAssignment || !selectedAssignmentId}>
+                  <Upload size={14} />
+                  <span>{submittingAssignment ? "Submitting…" : "Submit Assignment"}</span>
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
     </div>

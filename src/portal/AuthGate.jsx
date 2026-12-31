@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { ArrowRight, BookOpen, CheckCircle, Clock3, Database, GraduationCap, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
-import App from "../App.jsx";
 import { supabase } from "../lib/supabase.js";
-import StudentPortal from "./StudentPortal.jsx";
-import TrainerPortal from "./TrainerPortal.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import FestivalAnimations from "../components/FestivalAnimations.jsx";
 import ColorModeToggle from "../components/ColorModeToggle.jsx";
+import LoadingSkeleton from "../components/LoadingSkeleton.jsx";
 import { useFestivalTheme } from "../lib/festivalTheme.js";
 import { useColorMode } from "../lib/colorMode.js";
+import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 import AuthHeroArt from "../components/AuthHeroArt.jsx";
 import ToastPopup from "../components/ToastPopup.jsx";
+
+const App = lazyWithRetry(() => import("../App.jsx"));
+const StudentPortal = lazyWithRetry(() => import("./StudentPortal.jsx"));
+const TrainerPortal = lazyWithRetry(() => import("./TrainerPortal.jsx"));
 
 const pendingStudentPasswords = new Map();
 
@@ -362,7 +365,9 @@ export default function AuthGate() {
     return (
       <>
         <ErrorBoundary fallbackTitle="Student Portal Notice">
-          <StudentPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+          <Suspense fallback={<main className="p-4 sm:p-8 max-w-6xl mx-auto"><LoadingSkeleton variant="overview" label="Loading Student Portal…" /></main>}>
+            <StudentPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+          </Suspense>
         </ErrorBoundary>
         <FestivalAnimations />
       </>
@@ -395,7 +400,9 @@ export default function AuthGate() {
     return (
       <>
         <ErrorBoundary fallbackTitle="Trainer Portal Notice">
-          <TrainerPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+          <Suspense fallback={<main className="p-4 sm:p-8 max-w-6xl mx-auto"><LoadingSkeleton variant="overview" label="Loading Trainer Portal…" /></main>}>
+            <TrainerPortal user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+          </Suspense>
         </ErrorBoundary>
         <FestivalAnimations />
       </>
@@ -405,7 +412,9 @@ export default function AuthGate() {
     return (
       <>
         <ErrorBoundary fallbackTitle="Admin Portal Notice">
-          <App user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+          <Suspense fallback={<main className="p-4 sm:p-8 max-w-6xl mx-auto"><LoadingSkeleton variant="overview" label="Loading Admin Portal…" /></main>}>
+            <App user={session.user} profile={profile} supabase={supabase} onSignOut={signOut} />
+          </Suspense>
         </ErrorBoundary>
         <FestivalAnimations />
       </>
