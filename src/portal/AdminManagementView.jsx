@@ -30,6 +30,7 @@ import { isInternshipCourse, isItCourse, isSapCourse, getStudentCompletionSummar
 import { TASK_CATEGORY_OPTIONS, NOTE_CATEGORY_OPTIONS, isTaskRecord, isNoteRecord, groupTaskRecords } from "../lib/notesTasksUtils.js";
 import { formatReviewerMeta, getExtendedConsentFeedback, getReviewTimestamp, getTrainerStudentCount, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { formatDurationSeconds, formatStudentCode, matchesStudentQuery } from "../lib/exportUtils.js";
+import { hasResumeNotificationGrant, RESUME_ACCESS_MARKER_TITLE } from "../lib/resumeBuilderUtils.js";
 import {
   TRAINER_SESSION_STATUSES,
   computeTrainerSessionSeconds,
@@ -136,6 +137,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
   const [trainerReviews, setTrainerReviews] = useState([]);
   const [reviewsTableMissing, setReviewsTableMissing] = useState(false);
   const [togglingReviewId, setTogglingReviewId] = useState("");
+  const [togglingResumeId, setTogglingResumeId] = useState("");
   const [editingReview, setEditingReview] = useState(null);
   const [reviewEditDraft, setReviewEditDraft] = useState(null);
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
@@ -252,6 +254,7 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
         reviewsResult,
         trainerSessionsResult,
         studentCredCodesResult,
+        resumeAccessNotifResult,
       ] = await Promise.all([
         fetchStudentProfilesSafe(supabase),
         supabase.from("profiles").select("id, email, full_name, is_approved, timing, created_at").eq("role", "trainer").order("created_at", { ascending: false }),
@@ -288,6 +291,12 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           .limit(300)
           .then((r) => (r.error ? { data: [] } : r)),
         supabase.from("student_credentials").select("student_id, student_code").then((r) => (r.error ? { data: [] } : r)),
+        supabase
+          .from("student_notifications")
+          .select("student_id, title, body, created_at")
+          .eq("title", RESUME_ACCESS_MARKER_TITLE)
+          .order("created_at", { ascending: false })
+          .then((r) => (r.error ? { data: [] } : r)),
       ]);
       const failure = [studentResult, trainerResult, courseResult, enrollmentResult].find((result) => result?.error);
       let resolvedStudents = studentResult?.data ?? [];
@@ -312,6 +321,21 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
           }
         } catch {}
       }
+
+      const resumeNotifsByStudent = new Map();
+      for (const row of resumeAccessNotifResult?.data ?? []) {
+        if (!row?.student_id) continue;
+        if (!resumeNotifsByStudent.has(row.student_id)) {
+          resumeNotifsByStudent.set(row.student_id, []);
+        }
+        resumeNotifsByStudent.get(row.student_id).push(row);
+      }
+      resolvedStudents = resolvedStudents.map((s) => ({
+        ...s,
+        can_build_resume: Boolean(
+          s.can_build_resume || hasResumeNotificationGrant(resumeNotifsByStudent.get(s.id) || [])
+        ),
+      }));
 
       setStudents(resolvedStudents);
       const nextCodes = {};
@@ -856,6 +880,11 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
     );
   }
 
+  function isStudentResumeUnlocked(student) {
+    if (!student?.id) return false;
+    return Boolean(student.can_build_resume);
+  }
+
   function openAddReviewModal() {
     const defaultTrainer = trainers[0] || null;
     setEditingReview({ isNew: true });
@@ -1244,6 +1273,169 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
 
   async function allowAllStudentsReviewForTrainer(targetStudents = []) {
     return toggleAllStudentsReviewPermission(targetStudents, true);
+  }
+
+  async function syncResumePermissionMarker(studentId, allowed) {
+    const { error: delErr } = await supabase
+      .from("student_notifications")
+      .delete()
+      .eq("student_id", studentId)
+      .eq("title", RESUME_ACCESS_MARKER_TITLE);
+
+    if (allowed) {
+      const { error: insErr } = await supabase.from("student_notifications").insert({
+        student_id: studentId,
+        title: RESUME_ACCESS_MARKER_TITLE,
+        body: "ALLOW",
+        read_at: new Date().toISOString(),
+      });
+      if (insErr) throw insErr;
+    } else if (delErr) {
+      const { error: denyErr } = await supabase.from("student_notifications").insert({
+        student_id: studentId,
+        title: RESUME_ACCESS_MARKER_TITLE,
+        body: "DENY",
+        read_at: new Date().toISOString(),
+      });
+      if (denyErr) throw denyErr;
+    }
+  }
+
+  async function toggleStudentResumePermission(student, allowed) {
+    if (!student?.id) return;
+    setBusy(true);
+    setTogglingResumeId(student.id);
+    setError("");
+    try {
+      let persistedInProfile = false;
+      const { error: rpcErr } = await supabase.rpc("set_student_resume_permission", {
+        p_student_id: student.id,
+        p_allowed: Boolean(allowed),
+      });
+
+      if (!rpcErr) {
+        persistedInProfile = true;
+      } else {
+        const { error: profErr } = await supabase
+          .from("profiles")
+          .update({ can_build_resume: Boolean(allowed) })
+          .eq("id", student.id);
+        if (!profErr) {
+          persistedInProfile = true;
+        }
+      }
+
+      try {
+        await syncResumePermissionMarker(student.id, Boolean(allowed));
+      } catch (markerErr) {
+        if (!persistedInProfile) throw markerErr;
+      }
+
+      setStudents((prev) =>
+        prev.map((s) => (s.id === student.id ? { ...s, can_build_resume: Boolean(allowed) } : s))
+      );
+
+      if (allowed) {
+        try {
+          await supabase.from("student_notifications").insert({
+            student_id: student.id,
+            title: "ATS Resume Builder Enabled",
+            body: "Your administrator has permitted access to the ATS Resume Builder. Open Resume Builder in your portal to generate and download your 10/10 ATS resume!",
+          });
+        } catch {}
+      }
+
+      onToast(
+        allowed
+          ? `Resume Builder enabled for ${student.full_name || student.email}!`
+          : `Resume Builder locked for ${student.full_name || student.email}.`
+      );
+      await loadData();
+    } catch (err) {
+      const msg = err.message || "Could not update Resume Builder permission.";
+      setError(msg);
+      onToast(msg);
+    } finally {
+      setBusy(false);
+      setTogglingResumeId("");
+    }
+  }
+
+  async function toggleAllStudentsResumePermission(targetStudents = null, allowed = true) {
+    const scopeList = Array.isArray(targetStudents) ? targetStudents : students;
+    const toChange = scopeList.filter((s) => Boolean(isStudentResumeUnlocked(s)) !== Boolean(allowed));
+    if (!toChange.length) return;
+    const targetIds = toChange.map((s) => s.id);
+    const idSet = new Set(targetIds);
+
+    setBusy(true);
+    setTogglingResumeId("all");
+    setError("");
+    try {
+      let persistedInProfiles = false;
+      const { error: bulkRpcErr } = await supabase.rpc("set_all_students_resume_permission", {
+        p_allowed: Boolean(allowed),
+        p_student_ids: targetIds,
+      });
+
+      if (!bulkRpcErr) {
+        persistedInProfiles = true;
+      }
+
+      for (const s of toChange) {
+        let rowPersistedInProfile = persistedInProfiles;
+        if (!rowPersistedInProfile) {
+          const { error: rpcErr } = await supabase.rpc("set_student_resume_permission", {
+            p_student_id: s.id,
+            p_allowed: Boolean(allowed),
+          });
+          if (!rpcErr) {
+            rowPersistedInProfile = true;
+          } else {
+            const { error: profErr } = await supabase
+              .from("profiles")
+              .update({ can_build_resume: Boolean(allowed) })
+              .eq("id", s.id);
+            if (!profErr) rowPersistedInProfile = true;
+          }
+        }
+        try {
+          await syncResumePermissionMarker(s.id, Boolean(allowed));
+        } catch (markerErr) {
+          if (!rowPersistedInProfile) throw markerErr;
+        }
+      }
+
+      setStudents((prev) =>
+        prev.map((s) => (idSet.has(s.id) ? { ...s, can_build_resume: Boolean(allowed) } : s))
+      );
+
+      if (allowed) {
+        for (const s of toChange) {
+          try {
+            await supabase.from("student_notifications").insert({
+              student_id: s.id,
+              title: "ATS Resume Builder Enabled",
+              body: "Your administrator has permitted access to the ATS Resume Builder. Open Resume Builder in your portal to generate and download your 10/10 ATS resume!",
+            });
+          } catch {}
+        }
+      }
+
+      onToast(
+        allowed
+          ? `Resume Builder enabled for ${toChange.length} student${toChange.length === 1 ? "" : "s"}.`
+          : `Resume Builder locked for ${toChange.length} student${toChange.length === 1 ? "" : "s"}.`
+      );
+      await loadData();
+    } catch (err) {
+      const msg = err.message || "Could not update bulk Resume Builder permissions.";
+      setError(msg);
+      onToast(msg);
+    } finally {
+      setBusy(false);
+      setTogglingResumeId("");
+    }
   }
 
   async function copyInviteLink(student) {
@@ -4135,6 +4327,30 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                 <Lock size={13} /> All Rating OFF
               </button>
             )}
+            {students.some((s) => !isStudentResumeUnlocked(s)) && (
+              <button
+                type="button"
+                className="button compact"
+                disabled={busy}
+                onClick={() => toggleAllStudentsResumePermission(filteredStudents, true)}
+                style={{ background: "#eff6ff", color: "#1d4ed8", borderColor: "#bfdbfe" }}
+                title="Allow ATS Resume Builder for all currently listed students"
+              >
+                <FileText size={13} /> Allow Resume (All)
+              </button>
+            )}
+            {students.some((s) => isStudentResumeUnlocked(s)) && (
+              <button
+                type="button"
+                className="button compact"
+                disabled={busy}
+                onClick={() => toggleAllStudentsResumePermission(filteredStudents, false)}
+                style={{ background: "#f8fafc", color: "#475569", borderColor: "#cbd5e1" }}
+                title="Hide ATS Resume Builder for all currently listed students"
+              >
+                <Lock size={13} /> Lock Resume (All)
+              </button>
+            )}
           </div>
         </div>
         {(() => {
@@ -4395,6 +4611,31 @@ function AdminManagementView({ view, supabase, user, query, onToast = () => {}, 
                         >
                           <Star size={13} fill={reviewUnlocked ? "#f59e0b" : "none"} style={{ color: "#f59e0b" }} />
                           <span>{reviewUnlocked ? "Rating: ON ✓" : "Rating: OFF"}</span>
+                        </button>
+                      );
+                    })()}
+
+                    {(() => {
+                      const resumeUnlocked = isStudentResumeUnlocked(student);
+                      return (
+                        <button
+                          className="button compact"
+                          type="button"
+                          disabled={busy || togglingResumeId === student.id}
+                          style={{
+                            background: resumeUnlocked ? "#dbeafe" : "#f8fafc",
+                            color: resumeUnlocked ? "#1d4ed8" : "#475569",
+                            borderColor: resumeUnlocked ? "#93c5fd" : "#cbd5e1",
+                          }}
+                          onClick={() => toggleStudentResumePermission(student, !resumeUnlocked)}
+                          title={
+                            resumeUnlocked
+                              ? "ATS Resume Builder is visible to this student. Click to hide."
+                              : "ATS Resume Builder is hidden from this student. Click to permit."
+                          }
+                        >
+                          {resumeUnlocked ? <FileText size={13} /> : <Lock size={13} />}
+                          <span>{resumeUnlocked ? "Resume: ON ✓" : "Resume: OFF"}</span>
                         </button>
                       );
                     })()}

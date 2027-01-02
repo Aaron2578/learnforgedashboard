@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, Award, BadgeCheck, BookOpen, Briefcase, CalendarCheck, CalendarClock, Camera, Check, CheckCircle2, ClipboardList, Clock3, Code2,
-  Copy, Download, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
+  Copy, Download, ExternalLink, Eye, EyeOff, FileCheck2, FileSpreadsheet, FileText, GraduationCap, HardDrive, KeyRound, LayoutDashboard, Link2,
   Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Monitor, Moon, Paperclip, Plus, RotateCcw, Send, Gamepad2,
   Settings, Shield, ShieldCheck, Sparkles, Star, Sun, Trash2, Unlock, Upload, User, Users, X,
 } from "lucide-react";
@@ -27,6 +27,11 @@ import { getCourseLabRecommendations, isInternshipCourse, isItCourse, isLabEligi
 import { formatStudentCode } from "../lib/exportUtils.js";
 import { isTaskRecord, isNoteRecord } from "../lib/notesTasksUtils.js";
 import { buildScoreCardSummary, formatSeconds } from "../lib/quizUtils.js";
+import {
+  hasResumeNotificationGrant,
+  hasStudentResumeAccess,
+  isVisibleStudentNotification,
+} from "../lib/resumeBuilderUtils.js";
 import { useSavingOverlay } from "../lib/savingOverlay.js";
 import { formatReviewerMeta, getReviewTimestamp, mergeWithBaselineReviews, reviewMatchesTrainer, sortReviewsNewestFirst } from "../lib/reviewUtils.js";
 import { downloadScoreCardPdf } from "../lib/scoreCardPdf.js";
@@ -35,6 +40,7 @@ import { lazyWithRetry } from "../lib/lazyWithRetry.js";
 import { guardQueryResult, formatQueryDiagnostics } from "../lib/queryDiagnostics.js";
 
 const OnlineCompiler = lazyWithRetry(() => import("../components/OnlineCompiler.jsx"));
+const StudentResumeBuilder = lazyWithRetry(() => import("../components/StudentResumeBuilder.jsx"));
 
 const STUDENT_NAV = [
   { label: "My learning", icon: LayoutDashboard },
@@ -46,6 +52,7 @@ const STUDENT_NAV = [
   { label: "Attendance", icon: Clock3 },
   { label: "Syllabus", icon: FileSpreadsheet },
   { label: "Code Lab", icon: Code2 },
+  { label: "Resume Builder", icon: FileCheck2 },
   { label: "Drive & Files", icon: HardDrive },
   { label: "Courses", icon: GraduationCap },
   { label: "Internships", icon: Briefcase },
@@ -236,9 +243,17 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     async function fetchStudents() {
       let { data, error: err } = await supabase
         .from("profiles")
-        .select("id, email, full_name, timing, batch_type, is_approved, trainer_id, can_review_trainer")
+        .select("id, email, full_name, timing, batch_type, is_approved, trainer_id, can_review_trainer, can_build_resume")
         .eq("role", "student")
         .order("full_name", { ascending: true });
+
+      if (err && /can_build_resume|batch_type|can_review_trainer|column/i.test(err.message || "")) {
+        ({ data, error: err } = await supabase
+          .from("profiles")
+          .select("id, email, full_name, timing, batch_type, is_approved, trainer_id, can_review_trainer")
+          .eq("role", "student")
+          .order("full_name", { ascending: true }));
+      }
 
       if (err && /batch_type|can_review_trainer|column/i.test(err.message || "")) {
         ({ data, error: err } = await supabase
@@ -280,6 +295,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   const [portalStudentsRoster, setPortalStudentsRoster] = useState([]);
   const [portalEnrollmentsRoster, setPortalEnrollmentsRoster] = useState([]);
   const [studentCanReviewGlobal, setStudentCanReviewGlobal] = useState(false);
+  const [studentCanBuildResumeGlobal, setStudentCanBuildResumeGlobal] = useState(false);
   const [studentClassesCompletedGlobal, setStudentClassesCompletedGlobal] = useState(false);
   const [studentBatchTypeGlobal, setStudentBatchTypeGlobal] = useState("weekday");
   const [selfProfileLoaded, setSelfProfileLoaded] = useState(false);
@@ -542,17 +558,23 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       supabase.from("trainer_reviews").select("*").order("created_at", { ascending: false }),
       supabase
         .from("profiles")
-        .select("id, trainer_id, batch_type, can_review_trainer, classes_completed, classes_completed_at")
+        .select("id, trainer_id, batch_type, can_review_trainer, can_build_resume, classes_completed, classes_completed_at")
         .eq("id", studentId)
         .maybeSingle()
         .then(async (r) => {
           if (r.error) {
+            const fb1 = await supabase
+              .from("profiles")
+              .select("id, trainer_id, batch_type, can_review_trainer, classes_completed, classes_completed_at")
+              .eq("id", studentId)
+              .maybeSingle();
+            if (!fb1.error) return fb1;
             return supabase
               .from("profiles")
               .select("id, trainer_id, can_review_trainer")
               .eq("id", studentId)
               .maybeSingle()
-              .then((fb) => (fb.error ? { data: null } : fb));
+              .then((fb2) => (fb2.error ? { data: null } : fb2));
           }
           return r;
         }),
@@ -643,6 +665,10 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       ? Boolean(selfProf.can_review_trainer)
       : Boolean(rpcStudentMatch?.can_review_trainer);
     setStudentCanReviewGlobal(resolvedCanReview);
+    const resolvedCanBuildResume = selfProf
+      ? Boolean(selfProf.can_build_resume)
+      : Boolean(rpcStudentMatch?.can_build_resume);
+    setStudentCanBuildResumeGlobal(resolvedCanBuildResume);
     setSelfProfileLoaded(Boolean(selfProf || rpcStudentMatch));
     setStudentClassesCompletedGlobal(Boolean(selfProf?.classes_completed || rpcStudentMatch?.classes_completed));
     setStudentBatchTypeGlobal(selfProf?.batch_type || rpcStudentMatch?.batch_type || "weekday");
@@ -782,12 +808,14 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
         debouncedReload();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "student_notifications" }, (payload) => {
-        // Instant optimistic patch for incoming notifications
+        // Instant optimistic patch for incoming/removed notifications
         if (payload.new && payload.new.student_id === studentId) {
           setNotifications((prev) => {
             const filtered = prev.filter((n) => n.id !== payload.new.id);
             return [payload.new, ...filtered];
           });
+        } else if (payload.eventType === "DELETE" && payload.old?.id) {
+          setNotifications((prev) => prev.filter((n) => n.id !== payload.old.id));
         }
         debouncedReload();
       })
@@ -1030,25 +1058,44 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     () => getCourseLabRecommendations(enrolledItCourses),
     [enrolledItCourses]
   );
+  const visibleNotifications = useMemo(
+    () => notifications.filter(isVisibleStudentNotification),
+    [notifications]
+  );
+
+  const notifResumeGrant = useMemo(
+    () => hasResumeNotificationGrant(notifications),
+    [notifications]
+  );
+
+  const hasResumeAccess = useMemo(
+    () => hasStudentResumeAccess(activeStudent, studentCanBuildResumeGlobal, selfProfileLoaded, notifResumeGrant),
+    [activeStudent, studentCanBuildResumeGlobal, selfProfileLoaded, notifResumeGrant]
+  );
+
   const visibleStudentNav = useMemo(
     () =>
       STUDENT_NAV.filter((item) => {
         if (item.label === "Code Lab" && !hasItLabAccess) return false;
+        if (item.label === "Resume Builder" && !hasResumeAccess) return false;
         if (item.label === "Internships" && !hasInternshipAccess && activeView !== "Internships") return false;
         if (item.label === "Activity" && !activityEnabled) return false;
         return true;
       }),
-    [hasItLabAccess, hasInternshipAccess, activeView, activityEnabled]
+    [hasItLabAccess, hasResumeAccess, hasInternshipAccess, activeView, activityEnabled]
   );
 
   useEffect(() => {
     if (!loading && activeView === "Code Lab" && !hasItLabAccess) {
       setActiveView("My learning");
     }
+    if (!loading && activeView === "Resume Builder" && !hasResumeAccess) {
+      setActiveView("My learning");
+    }
     if (!loading && activitySettingsLoaded && activeView === "Activity" && !activityEnabled) {
       setActiveView("My learning");
     }
-  }, [loading, activeView, hasItLabAccess, activitySettingsLoaded, activityEnabled]);
+  }, [loading, activeView, hasItLabAccess, hasResumeAccess, activitySettingsLoaded, activityEnabled]);
   const requestByMaterial = useMemo(() => {
     const map = new Map();
     for (const r of (downloadRequests || [])) {
@@ -3830,7 +3877,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
   }
 
   function renderUpdates() {
-    const filtered = notifications.filter((item) => `${item.title} ${item.body}`.toLowerCase().includes(query.trim().toLowerCase()));
+    const filtered = visibleNotifications.filter((item) => `${item.title} ${item.body}`.toLowerCase().includes(query.trim().toLowerCase()));
     return <section className="portal-list">{filtered.map((item) => <article className="card portal-item" key={item.id}><div className="portal-item-heading"><span className="portal-item-icon test"><Mail size={17} /></span><span className="portal-item-title"><strong>{item.title}</strong><small>{dateLabel(item.created_at)}</small></span><span className={`portal-status ${item.read_at ? "submitted" : "pending"}`}>{item.read_at ? "Read" : "New"}</span></div><p className="portal-description">{item.body}</p>{!item.read_at && <button className="text-link" type="button" onClick={async () => {
       const { error: updateError } = await supabase.from("student_notifications").update({ read_at: new Date().toISOString() }).eq("id", item.id);
       if (updateError) setError(`Could not mark update as read: ${updateError.message}`);
@@ -4876,7 +4923,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     const portalUrl = typeof window !== "undefined" ? window.location.origin : "";
     const lastSignInRaw = !isAdminPreview ? effectiveUser?.last_sign_in_at : null;
     const authProvider = !isAdminPreview ? (effectiveUser?.app_metadata?.provider || "email") : "email";
-    const unreadNotifsCount = notifications.filter((n) => !n.read_at).length;
+    const unreadNotifsCount = visibleNotifications.filter((n) => !n.read_at).length;
     const studentIdCode = formatStudentCode(activeStudent);
     const joinedDate = activeStudent?.created_at || (!isAdminPreview ? effectiveUser?.created_at : null);
 
@@ -5373,6 +5420,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
     "My Trainer": ["Faculty & Mentorship", "My Trainer & Reviews", "View your assigned trainer profile and share your review."],
     Syllabus: ["Academic syllabus", "Course Syllabus", "Access comprehensive course outlines, syllabus documents, and learning roadmaps."],
     "Code Lab": ["IT Practice Environment", "Code Lab & Compiler", "Run Python, Java, C/C++, SQL, Data Analytics, React JSX, HTML/CSS/JS, Unit Tests, and BI visuals."],
+    "Resume Builder": ["Career Studio", "ATS Resume Builder", "Generate a human-crafted, 10/10 ATS-friendly PDF resume from your coursework, projects, and skills."],
     Activity: ["Offline practice", "SAP Activities", "Play short SAP learning games without connecting to a live SAP server."],
     Tasks: ["Academic coursework", "My Tasks", "Review tasks, practice exercises, and project milestones assigned to you."],
     Notes: ["Academic coursework", "My Notes", "Access class notes, study guides, and permitted learning documents."],
@@ -5390,7 +5438,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
       {mobileNavOpen && <button className="drawer-close icon-button" type="button" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)}><X size={16} /></button>}
       <div className="brand" style={{ cursor: "pointer" }} onClick={() => navigate("My learning")}><span className="brand-mark"><GraduationCap size={21} /></span><span className="brand-copy"><strong>LearnForge</strong><small>Student portal</small></span></div>
       <div className="nav-label">My campus</div>
-      <nav className="side-nav">{visibleStudentNav.map((item) => <button key={item.label} className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" onClick={() => navigate(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}><item.icon className="nav-icon" size={18} /><span>{item.label}</span>{item.label === "Messages" && unreadConversations > 0 && <span className="nav-count">{unreadConversations}</span>}{item.label === "Updates" && notifications.filter((notification) => !notification.read_at).length > 0 && <span className="nav-count">{notifications.filter((notification) => !notification.read_at).length}</span>}</button>)}</nav>
+      <nav className="side-nav">{visibleStudentNav.map((item) => <button key={item.label} className={`nav-link ${activeView === item.label ? "active" : ""}`} type="button" onClick={() => navigate(item.label)} aria-current={activeView === item.label ? "page" : undefined} title={item.label}><item.icon className="nav-icon" size={18} /><span>{item.label}</span>{item.label === "Messages" && unreadConversations > 0 && <span className="nav-count">{unreadConversations}</span>}{item.label === "Updates" && visibleNotifications.filter((notification) => !notification.read_at).length > 0 && <span className="nav-count">{visibleNotifications.filter((notification) => !notification.read_at).length}</span>}</button>)}</nav>
       <div className="sidebar-spacer" />
       <div className="student-support"><ShieldCheck size={16} /><span><strong>Your work is private</strong><small>Only you and your institution can view your submissions.</small></span></div>
       <div
@@ -5607,7 +5655,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
               item.label === "Messages"
                 ? unreadConversations
                 : item.label === "Updates"
-                ? notifications.filter((n) => !n.read_at).length
+                ? visibleNotifications.filter((n) => !n.read_at).length
                 : 0;
             return (
               <button
@@ -5636,7 +5684,7 @@ function StudentPortal({ user, profile, supabase, onSignOut, isAdminPreview, onE
           )}
         <div className="page-heading"><div><div className="eyebrow">{heading[0]}</div><h1>{heading[1]}</h1><p>{heading[2]}</p></div>{activeView === "Messages" && <button className="button primary" onClick={() => { setSelectedConversation(""); setNewSubject(""); }}><Plus size={14} />New message</button>}</div>
         {error && <div className="portal-alert error" role="alert">{error}<button type="button" onClick={() => setError("")}>Dismiss</button></div>}
-        {loading ? <LoadingSkeleton variant="overview" label={`Loading coursework for ${activeStudent?.full_name || "student"}…`} /> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<LoadingSkeleton variant="cards" label="Loading IT Code Lab…" />}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} assignments={allowedAssignments.filter((a) => !submissionByAssignment.get(a.id)?.file_path)} onSubmitToAssignment={handleSubmitCodeLabToAssignment} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
+        {loading ? <LoadingSkeleton variant="overview" label={`Loading coursework for ${activeStudent?.full_name || "student"}…`} /> : activeView === "Activity" && activityEnabled ? <StudentActivityView supabase={supabase} user={user} canRecordAttempts={!isAdminPreview && profile?.role === "student" && profile?.is_approved === true} /> : activeView === "Profile" ? renderProfile() : activeView === "Drive & Files" ? renderMaterials() : activeView === "Assignments" ? renderAssignments() : activeView === "Tests" ? renderTests() : activeView === "Courses" ? renderCourses() : activeView === "Internships" ? renderInternships() : activeView === "My Trainer" ? renderMyTrainer() : activeView === "Syllabus" ? renderSyllabus() : activeView === "Code Lab" && hasItLabAccess ? <Suspense fallback={<LoadingSkeleton variant="cards" label="Loading IT Code Lab…" />}><OnlineCompiler key={activeStudentId} enrolledItCourses={enrolledItCourses} recommendedModes={recommendedLabModes} roleLabel="Student" supabase={supabase} assignments={allowedAssignments.filter((a) => !submissionByAssignment.get(a.id)?.file_path)} onSubmitToAssignment={handleSubmitCodeLabToAssignment} /></Suspense> : activeView === "Resume Builder" && hasResumeAccess ? <Suspense fallback={<LoadingSkeleton variant="overview" label="Loading ATS Resume Builder…" />}><StudentResumeBuilder student={activeStudent} courses={courses.filter((c) => enrolledCourseIds.has(c.id))} attempts={attempts} tests={tests} /></Suspense> : activeView === "Tasks" ? renderTasks() : activeView === "Notes" ? renderNotes() : activeView === "Attendance" ? renderAttendance() : activeView === "Updates" ? renderUpdates() : activeView === "Messages" ? renderMessages() : renderOverview()}
       </div>
     </main>
 

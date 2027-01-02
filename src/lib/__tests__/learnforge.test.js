@@ -24,6 +24,18 @@ import { csvCell, formatDurationSeconds } from "../exportUtils.js";
 import { groupTaskRecords, isNoteRecord, isTaskRecord } from "../notesTasksUtils.js";
 import { formatQueryDiagnostics, guardQueryResult } from "../queryDiagnostics.js";
 import { detectStandaloneMode, shouldOfferPwaPrompt } from "../pwaInstall.js";
+import {
+  createInitialResumeDraft,
+  DEFAULT_RESUME_DECLARATION,
+  evaluateResumeAts,
+  hasResumeNotificationGrant,
+  hasStudentResumeAccess,
+  humanizeBulletText,
+  isVisibleStudentNotification,
+  RESUME_ACCESS_MARKER_TITLE,
+  sanitizeResumeBranding,
+  suggestHumanSummary,
+} from "../resumeBuilderUtils.js";
 import { getSampleQuizJsonText, validateAndNormalizeQuizJson } from "../quizUtils.js";
 
 describe("activityQuizUtils strict JSON validation", () => {
@@ -191,5 +203,103 @@ describe("pwaInstall readiness & prompt logic", () => {
     expect(shouldOfferPwaPrompt({ isInstalled: false, canInstall: true, isIos: false, dismissedAt: now - 1000, now })).toBe(false);
     expect(shouldOfferPwaPrompt({ isInstalled: false, canInstall: true, isIos: false, dismissedAt: 0, now })).toBe(true);
     expect(shouldOfferPwaPrompt({ isInstalled: false, canInstall: false, isIos: true, dismissedAt: 0, now })).toBe(true);
+  });
+});
+
+describe("resumeBuilderUtils ATS 10/10 scoring & humanizer", () => {
+  it("scores a complete human-crafted resume as 10/10 on ATS checks", () => {
+    const draft = createInitialResumeDraft({
+      student: { full_name: "Priya Nair", email: "priya.nair@learnforge.edu.in" },
+      courses: [{ code: "TMIT01", name: "Python Full Stack" }],
+    });
+    draft.phone = "+91 98765 43210";
+    draft.linkedin = "linkedin.com/in/priya-nair";
+    draft.education = [
+      {
+        id: "edu-1",
+        degree: "B.E. Computer Science",
+        institution: "Anna University",
+        year: "2025",
+        score: "CGPA: 8.6 / 10",
+      },
+    ];
+    draft.projects.push({
+      id: "proj-2",
+      name: "Automated Student Portal API",
+      techStack: "Python, PostgreSQL, REST API, Unit Testing, Git, JSON",
+      link: "github.com/priya/portal-api",
+      bullets: [
+        "Automated regression test suites across 40+ REST API endpoints, reducing manual QA time by 35%.",
+        "Optimized PostgreSQL indexing and Pandas batch exports for 1,500+ student records.",
+      ],
+    });
+    draft.skillGroups.frameworks.push("Pandas", "Unit Testing", "OOP", "Data Structures", "JSON");
+    draft.summary = suggestHumanSummary(draft);
+
+    const ats = evaluateResumeAts(draft);
+    expect(ats.score).toBe(10);
+    expect(ats.checks.every((c) => c.passed)).toBe(true);
+  });
+
+  it("flags first-person pronouns, clichés, and passive bullets cleanly", () => {
+    const draft = createInitialResumeDraft({
+      student: { full_name: "Aarav", email: "bad-email" },
+    });
+    draft.summary = "I am a hardworking rockstar looking for a role.";
+    const ats = evaluateResumeAts(draft);
+    expect(ats.score).toBeLessThan(10);
+    expect(ats.checks.find((c) => c.id === "tone")?.passed).toBe(false);
+
+    const polished = humanizeBulletText("I was responsible for making SQL reports", "Data Analyst");
+    expect(polished).toMatch(/^(Analyzed|Configured|Designed)/);
+    expect(polished).not.toMatch(/\bI\b/);
+    expect(polished).toMatch(/\d/);
+  });
+
+  it("hides Resume Builder by default and unlocks only when admin permits", () => {
+    expect(hasStudentResumeAccess(null)).toBe(false);
+    expect(hasStudentResumeAccess({ id: "stu-1" })).toBe(false);
+    expect(hasStudentResumeAccess({ id: "stu-1", can_build_resume: false }, false, false)).toBe(false);
+    expect(hasStudentResumeAccess({ id: "stu-1", can_build_resume: true }, false, false)).toBe(true);
+    expect(hasStudentResumeAccess({ id: "stu-1", can_build_resume: true }, false, true)).toBe(false);
+    expect(hasStudentResumeAccess({ id: "stu-1", can_build_resume: false }, true, true)).toBe(true);
+    expect(hasStudentResumeAccess({ id: "stu-1", can_build_resume: false }, false, true, true)).toBe(true);
+
+    const markerAllow = { title: RESUME_ACCESS_MARKER_TITLE, body: "ALLOW", created_at: "2027-01-02T09:00:00Z" };
+    const markerDeny = { title: RESUME_ACCESS_MARKER_TITLE, body: "DENY", created_at: "2027-01-02T10:00:00Z" };
+    const normalNotif = { title: "ATS Resume Builder Enabled", body: "Ready", created_at: "2027-01-02T10:05:00Z" };
+    expect(hasResumeNotificationGrant([markerAllow])).toBe(true);
+    expect(hasResumeNotificationGrant([markerAllow, markerDeny])).toBe(false);
+    expect(isVisibleStudentNotification(markerAllow)).toBe(false);
+    expect(isVisibleStudentNotification(normalNotif)).toBe(true);
+  });
+
+  it("omits LearnForge branding and certificate/course IDs from generated resumes", () => {
+    const generated = createInitialResumeDraft({
+      student: { full_name: "Priya Nair", email: "priya@example.com" },
+      courses: [{ code: "TMIT01", name: "Python Full Stack" }],
+      attempts: [{ assessment_id: "a1", passed: true, percentage: 90 }],
+      testsById: { a1: { title: "Core Python" } },
+    });
+    expect(generated.includeDeclaration).toBe(true);
+    expect(generated.declarationText).toBe(DEFAULT_RESUME_DECLARATION);
+    const combined = [generated.experience[0]?.company || "", ...(generated.certifications || [])].join(" | ");
+    expect(combined).not.toMatch(/LearnForge/i);
+    expect(combined).not.toContain("TMIT01");
+
+    const sanitized = sanitizeResumeBranding({
+      experience: [{ role: "Trainee", company: "LearnForge Technical Training" }],
+      certifications: [
+        "LearnForge Verified Assessment: Core Python (90%)",
+        "Python Full Stack (TMIT01) — LearnForge Institute",
+        "Certificate ID: LF-12345 SQL Mastery",
+      ],
+    });
+    expect(sanitized.experience[0].company).toBe("Technical Training Program");
+    expect(sanitized.certifications).toEqual([
+      "Core Python (90%)",
+      "Python Full Stack",
+      "SQL Mastery",
+    ]);
   });
 });
